@@ -30,8 +30,12 @@
 //   - Position/Duration: seconds within the current track; 0 when idle.
 //   - Volume: 0-100, as reported by mpv.
 //   - Error: sanitized description of the last playback failure — never a
-//     URL, token, credential or local path; cleared on the next successful
-//     load. Prefetch failures are intentionally not surfaced there.
+//     URL, token, credential or known client-local path; cleared on the next successful
+//     load. When a server answers a track URL with a Subsonic JSON failure
+//     envelope (e.g. the file is missing server-side), the sanitized inner
+//     server error is shown instead of mpv's generic decode failure. Server-side
+//     paths are retained to explain missing-file failures.
+//     Prefetch failures are intentionally not surfaced there.
 //
 // # Concurrency and responsiveness
 //
@@ -50,8 +54,13 @@
 // in-flight command is deferred, so a natural end and a user Next can never
 // double-advance. Every IPC request carries a request_id; replies are
 // correlated and stale replies dropped. All player-issued errors are
-// sanitized (URLs, credentials and local paths redacted) before they are
-// stored or returned. Close terminates mpv gracefully (SIGTERM → SIGKILL),
+// sanitized (URLs, credentials and known client-local paths redacted) before they are
+// stored or returned. Subsonic JSON failure envelopes returned instead of
+// audio are detected: the prefetcher refuses to cache them, and when a
+// direct stream fails the player probes the URL once (byte- and time-
+// bounded, cancelled by shutdown or any newer load) to show the server's
+// own sanitized error message in State.Error — streaming startup itself is
+// never delayed. Close terminates mpv gracefully (SIGTERM → SIGKILL),
 // cancels prefetches and removes temporary state. A crashed mpv surfaces as
 // a sanitized State.Error; there is no auto-restart (MVP caveat).
 //
@@ -154,6 +163,18 @@ type Player struct {
 	loadPending    bool   // a loadfile has been sent and not landed yet
 	eofConsumed    bool   // current file already produced its one natural EOF
 	tune           tuning // immutable after New
+
+	// stream-failure diagnosis (engine goroutine only): curRemote is the
+	// remote URL mpv was last told to stream (empty when a cached file was
+	// used), loadSeq counts load attempts and guards probe results against
+	// newer loads, probeCancel aborts an in-flight diagnosis probe. Anything
+	// that stops or replaces playback without a loadCurrent (a future
+	// queue-retaining Stop) must invalidate the probe: cancelProbe() plus a
+	// loadSeq++ on the engine goroutine; end-file "stop" events cancel it
+	// defensively already.
+	curRemote   string
+	loadSeq     int
+	probeCancel context.CancelFunc
 }
 
 // tuning holds internal bounds; tests shrink them to keep tests fast.
@@ -172,6 +193,7 @@ type tuning struct {
 	cmdTimeout           time.Duration
 	initTimeout          time.Duration
 	dialTimeout          time.Duration
+	probeTimeout         time.Duration // stream-failure diagnosis probe
 }
 
 func defaultTuning() tuning {
@@ -190,6 +212,7 @@ func defaultTuning() tuning {
 		cmdTimeout:           5 * time.Second,
 		initTimeout:          5 * time.Second,
 		dialTimeout:          8 * time.Second,
+		probeTimeout:         10 * time.Second,
 	}
 }
 
@@ -236,6 +259,9 @@ func (t tuning) withDefaults() tuning {
 	}
 	if t.dialTimeout <= 0 {
 		t.dialTimeout = d.dialTimeout
+	}
+	if t.probeTimeout <= 0 {
+		t.probeTimeout = d.probeTimeout
 	}
 	return t
 }
@@ -462,6 +488,7 @@ const (
 	evPrefetch                  // background download finished
 	evEOF                       // deferred natural end-of-file advance
 	evDead                      // IPC connection lost
+	evDiagnose                  // stream-failure probe found the server's error
 )
 
 type event struct {
@@ -469,6 +496,7 @@ type event struct {
 	fn   func() error
 	msg  []byte
 	pref prefetchResult
+	diag diagResult
 	err  error
 }
 
@@ -476,6 +504,14 @@ type prefetchResult struct {
 	gen int
 	key string
 	err error
+}
+
+// diagResult carries a stream-failure diagnosis: the load sequence the probe
+// was started for (results for superseded loads are dropped) and the
+// sanitized server error message to display.
+type diagResult struct {
+	seq int
+	msg string
 }
 
 // run is the engine goroutine: the single writer of player state and the
@@ -519,6 +555,19 @@ func (p *Player) dispatch(ev event) {
 		// are deliberately not surfaced in State.Error.
 	case evEOF:
 		p.advanceEOF()
+	case evDiagnose:
+		// Stale results are dropped: any newer load bumped loadSeq, and a
+		// successful load cleared Error — a diagnosis may only refine a
+		// playback failure that is still on display, never touch newer
+		// state.
+		if ev.diag.seq != p.loadSeq {
+			break
+		}
+		p.mutate(func(st *State) {
+			if st.Error != "" {
+				st.Error = ev.diag.msg
+			}
+		})
 	case evDead:
 		if p.closedCtx.Err() == nil {
 			p.mutate(func(st *State) {
@@ -605,8 +654,23 @@ func (p *Player) handleIPC(b []byte) {
 				st.Loading = false
 				st.Error = msg
 			})
+			// mpv cannot demux the JSON error envelope Subsonic servers
+			// return in place of audio, so its message is usually useless.
+			// Probe the track URL once (byte- and time-bounded, cancelled by
+			// any newer load or shutdown) to recover the server's own
+			// sanitized error text. Only failures of remote streams are
+			// diagnosed; the happy path never issues this request.
+			if url := p.curRemote; url != "" {
+				p.startFailureProbe(url, p.loadSeq)
+			}
 		default:
-			// "stop", "redirect", "quit", …: never advance the queue.
+			// "stop", "redirect", "quit", …: never advance the queue. A stop
+			// also means any in-flight stream-failure diagnosis is obsolete
+			// (e.g. a queue-retaining Stop): cancel the probe AND invalidate
+			// its sequence, so a result that already raced past cancellation
+			// can never refine the error of stopped playback.
+			p.cancelProbe()
+			p.loadSeq++
 		}
 	}
 }
@@ -681,6 +745,7 @@ func (p *Player) advanceEOF() {
 // loadCurrent loads the track at the current index, preferring a cached file
 // over the remote URL. Engine goroutine only.
 func (p *Player) loadCurrent() error {
+	p.cancelProbe() // a new load invalidates any in-flight failure diagnosis
 	p.mu.RLock()
 	index, n := p.st.Index, len(p.st.Queue)
 	p.mu.RUnlock()
@@ -692,10 +757,18 @@ func (p *Player) loadCurrent() error {
 	p.mu.RUnlock()
 
 	target := t.URL
+	remote := true
 	if key := cacheKey(t.URL); key != "" {
 		p.cache.setActive(key) // protect from eviction before mpv opens it
 		if path, hit := p.cache.get(key); hit {
-			target = path
+			if isJSONFile(path) {
+				// Poisoned entry from an older version, before Subsonic JSON
+				// failure responses were detected: drop it and fall back to
+				// streaming, whose failure path surfaces the server's error.
+				_ = os.Remove(path)
+			} else {
+				target, remote = path, false
+			}
 		}
 	}
 	if _, err := p.command(p.tune.cmdTimeout, "loadfile", target); err != nil {
@@ -709,6 +782,14 @@ func (p *Player) loadCurrent() error {
 	}
 	p.loadPending = true
 	p.eofConsumed = false
+	// loadSeq advances for every accepted load — successful or not — so a
+	// failure diagnosis can never be attributed to a newer attempt.
+	p.loadSeq++
+	if remote {
+		p.curRemote = t.URL
+	} else {
+		p.curRemote = ""
+	}
 	p.mutate(func(st *State) { st.Loading = true })
 	p.startPrefetch()
 	return nil

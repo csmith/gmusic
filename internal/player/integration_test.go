@@ -12,12 +12,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"fmt"
 	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -162,6 +164,77 @@ func TestIntegrationPlayPauseVolumeNextEOFTeardown(t *testing.T) {
 	}
 	if _, err := os.Stat(p.socketPath); !os.IsNotExist(err) {
 		t.Errorf("IPC socket left behind: %v", err)
+	}
+}
+
+// TestIntegrationSubsonicJSONFailureEndToEnd drives the real failure path:
+// the server answers a stream request with a Subsonic JSON error envelope
+// (HTTP 200, the shape Navidrome returns for a file missing on disk). mpv
+// cannot demux it, the prefetcher must refuse to cache it, and after the
+// failed transition the player must surface the server's own error message
+// instead of a generic decode failure.
+func TestIntegrationSubsonicJSONFailureEndToEnd(t *testing.T) {
+	const inner = "Internal Server Error: open /music/missing/13 See You Go.flac: no such file or directory"
+	envelope := fmt.Sprintf(`{"subsonic-response":{"status":"failed","error":{"code":0,"message":%q}}}`, inner)
+	var badHits atomic.Int64
+	mux := http.NewServeMux()
+	mux.HandleFunc("/t0", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/wav")
+		_, _ = w.Write(wavPCM(2.5, 330))
+	})
+	mux.HandleFunc("/t2", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "audio/wav")
+		_, _ = w.Write(wavPCM(1.0, 550))
+	})
+	mux.HandleFunc("/bad", func(w http.ResponseWriter, r *http.Request) {
+		badHits.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(envelope))
+	})
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+
+	cacheDir := t.TempDir()
+	p := newIntegrationPlayer(t, Options{CacheDir: cacheDir})
+	bad := Track{ID: "bad", Title: "Bad", URL: ts.URL + "/bad"}
+	tracks := []Track{
+		{ID: "0", URL: ts.URL + "/t0"},
+		bad,
+		{ID: "2", URL: ts.URL + "/t2"},
+	}
+	if err := p.Play(context.Background(), tracks, 0); err != nil {
+		t.Fatalf("Play: %v", err)
+	}
+	waitFor(t, p, "track 0 playing", func(s State) bool {
+		return s.Index == 0 && s.Playing && !s.Loading
+	})
+
+	// Prefetch fetched the good next track but must have refused to cache
+	// the JSON failure response for /bad.
+	_ = waitForCacheHit(t, p, tracks[2].URL)
+	if _, err := os.Stat(p.cache.path(cacheKey(bad.URL))); !os.IsNotExist(err) {
+		t.Errorf("JSON failure response cached as audio: %v", err)
+	}
+
+	// Transition onto the broken track: mpv fails to demux the JSON, and
+	// the diagnosis probe refines the error with the server's message.
+	if err := p.Next(context.Background()); err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	st := waitFor(t, p, "inner server error surfaced", func(s State) bool {
+		return strings.Contains(s.Error, "no such file or directory")
+	})
+	if strings.Contains(st.Error, "http") || strings.Contains(st.Error, ts.URL) {
+		t.Errorf("State.Error leaks the stream URL: %q", st.Error)
+	}
+	if st.Playing || st.Loading || st.Index != 1 {
+		t.Errorf("unexpected state after failure: %+v", st)
+	}
+	if n := badHits.Load(); n < 2 {
+		t.Errorf("/bad hits = %d, want at least prefetch + playback attempt", n)
+	}
+	if err := p.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
 	}
 }
 

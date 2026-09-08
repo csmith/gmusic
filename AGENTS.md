@@ -34,7 +34,12 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 - `internal/player/` — mpv-backed playback process: queue, pause/next/prev,
   volume, hybrid stream cache (uncached plays immediately, next tracks
   prefetched, local files preferred); reports state via `Snapshot()` and a
-  `Updates()` channel
+  `Updates()` channel. Subsonic JSON failure envelopes returned instead of
+  audio are detected: the prefetcher never caches them, stale JSON cache
+  entries from older versions are purged at load time, and a failed direct
+  stream is diagnosed with one bounded background probe so the sanitized
+  inner server error (e.g. a missing file on the server) surfaces in
+  `State.Error` — streaming startup is never delayed by it
 - `internal/ui/` — the Gio window
 
 ## Key details

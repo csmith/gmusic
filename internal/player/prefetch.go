@@ -1,12 +1,14 @@
 package player
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -43,6 +45,13 @@ func isTransientStatus(code int) bool {
 	return code == http.StatusRequestTimeout ||
 		code == http.StatusTooManyRequests ||
 		code >= 500
+}
+
+// readHead consumes up to sniffLen leading bytes of resp.Body.
+func readHead(resp *http.Response) []byte {
+	head := make([]byte, sniffLen)
+	n, _ := io.ReadFull(resp.Body, head)
+	return head[:n]
 }
 
 // fetch downloads rawURL into the cache under key. It returns nil once the
@@ -100,8 +109,14 @@ func (d *downloader) fetchOnce(ctx context.Context, rawURL, key string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 8<<10))
+		// The error body may still carry a Subsonic JSON envelope (servers
+		// answer some stream failures with non-200 plus JSON); surface its
+		// inner message when recognisable. Arbitrary non-Subsonic bodies are
+		// never echoed — only the fixed status text is used then.
 		msg := fmt.Sprintf("server returned HTTP %d", resp.StatusCode)
+		if inner, ok := subsonicFailureMessage(readHead(resp)); ok {
+			msg = fmt.Sprintf("server error (HTTP %d): %s", resp.StatusCode, d.redact(inner))
+		}
 		if isTransientStatus(resp.StatusCode) {
 			return transientError{errors.New(msg)}
 		}
@@ -111,16 +126,47 @@ func (d *downloader) fetchOnce(ctx context.Context, rawURL, key string) error {
 		return permanentError{fmt.Errorf("track size %d exceeds prefetch limit %d bytes", resp.ContentLength, d.maxFile)}
 	}
 
+	// Sniff for a Subsonic JSON failure envelope before caching: servers
+	// answer a failed stream with JSON (often HTTP 200) instead of audio,
+	// and caching that body would poison the cache with an unplayable file.
+	// Any JSON head is rejected — real audio never begins with '{' — so a
+	// truncated read can never misclassify a response as audio. Only the
+	// parsed server message is used; the raw body is never echoed.
 	tmpPath, err := d.cache.newTmpFile(key)
 	if err != nil {
 		return err
 	}
-	n, werr := func() (int64, error) {
-		f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
-		if err != nil {
-			return 0, err
+	// The .part file must exist before the first blocking body read so a
+	// stalled download is visible in the tmp dir (and cleaned by Close).
+	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	// Sniff for a Subsonic JSON failure envelope before trusting the body:
+	// servers answer a failed stream with JSON (often HTTP 200) instead of
+	// audio, and caching that body would poison the cache with an
+	// unplayable file. Any JSON head is rejected — real audio never begins
+	// with '{' — so a truncated read can never misclassify a response as
+	// audio. Only the parsed server message is used; the raw body is never
+	// echoed.
+	head := readHead(resp)
+	if isJSONHead(head) {
+		_ = f.Close()
+		d.cache.abandon(tmpPath)
+		if inner, ok := subsonicFailureMessage(head); ok {
+			return permanentError{errors.New("server: " + d.redact(inner))}
 		}
-		n, err := io.Copy(f, io.LimitReader(resp.Body, d.maxFile+1))
+		return permanentError{errors.New("server returned JSON instead of audio")}
+	}
+	if ct := strings.ToLower(resp.Header.Get("Content-Type")); strings.Contains(ct, "json") {
+		_ = f.Close()
+		d.cache.abandon(tmpPath)
+		return permanentError{errors.New("server returned JSON instead of audio")}
+	}
+	body := io.MultiReader(bytes.NewReader(head), resp.Body)
+
+	n, werr := func() (int64, error) {
+		n, err := io.Copy(f, io.LimitReader(body, d.maxFile+1))
 		if err != nil {
 			_ = f.Close()
 			return n, err

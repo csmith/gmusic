@@ -94,6 +94,10 @@ CI (Forgejo) runs `go build` and `go test` on every push.
   hard-capped at 64 MiB in memory, and the player prefetches the next two
   queue tracks to disk (up to 96 MiB each); seeking far ahead depends on
   the server's transcoding and network speed.
+- When the server answers a stream with a Subsonic JSON error envelope
+  (for example a file that is missing on the server), gmusic shows the
+  server's own error message in the transport bar instead of a cryptic
+  decode failure, and the JSON is never cached as if it were audio.
 - The stream cache lives in `~/.cache/gmusic` and is capped at 512 MiB with
   least-recently-used eviction (the track currently playing is kept).
 - Playlists are read-only: creating, editing or reordering is left to the
