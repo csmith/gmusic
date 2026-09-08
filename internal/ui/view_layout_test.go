@@ -10,6 +10,7 @@ import (
 	"gioui.org/op"
 	"gioui.org/op/paint"
 	"gioui.org/unit"
+	"gioui.org/widget"
 
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/navidrome"
@@ -522,6 +523,53 @@ func TestAlbumArtSquareWithoutBorder(t *testing.T) {
 	a.snap.curArt = paint.NewImageOp(image.NewNRGBA(image.Rect(0, 0, 8, 8)))
 	if d := lay(); d.Size != want {
 		t.Errorf("small cover = %v, want the fixed square %v", d.Size, want)
+	}
+}
+
+// TestTransportEditControlsGeometry is the regression test for the
+// live-test report that the transport love/rating controls were all but
+// invisible: their highlight and clip geometry was derived from inherited
+// Constraints.Min, which inset parents do not zero, so the clip collapsed
+// to a zero rect and the whole control shrank to the bare icon plus a
+// 2 dp pad. Every control must now be a full editTargetDp square, and the
+// assembled widget must report that real size.
+func TestTransportEditControlsGeometry(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	goOnline(a) // queue plays t1
+	a.mu.Lock()
+	a.metaByID = map[string]navidrome.Track{
+		"t1": {ID: "t1", Rating: 3, Starred: "2024-05-01T10:00:00Z"},
+	}
+	a.mu.Unlock()
+	a.snapshotState()
+
+	var m unit.Metric
+	sq := m.Dp(editTargetDp)
+
+	// Each control alone: an exact square, in a context that does not
+	// constrain it.
+	hit := func(cl *widget.Clickable, kind iconKind, iconDp int) image.Point {
+		var ops op.Ops
+		gtx := rigidSlotContext(&ops, windowWidthDp, windowHeightDp)
+		return a.editControl(gtx, cl, kind, iconDp, a.cols.accent, "test").Size
+	}
+	if s := hit(&a.w.loveBtn, iconHeart, editHeartDp); s != image.Pt(sq, sq) {
+		t.Errorf("love control = %v, want %dx%d square", s, sq, sq)
+	}
+	for k := range a.w.ratingBtns {
+		if s := hit(&a.w.ratingBtns[k], iconStar, editStarDp); s != image.Pt(sq, sq) {
+			t.Errorf("star control %d = %v, want %dx%d square", k, s, sq, sq)
+		}
+	}
+
+	// The assembled widget: heart + 5 stars, all full squares, plus gaps.
+	md := a.layoutTransportMeta(rigidSlotContext(&op.Ops{}, windowWidthDp, windowHeightDp))
+	minX := 6*sq + m.Dp(4) + 4*m.Dp(2) // heart + spacer + 5 stars + 4 star gaps
+	if md.Size.X < minX {
+		t.Errorf("meta widget width = %d, want at least %d (6 full targets + gaps)", md.Size.X, minX)
+	}
+	if md.Size.Y != sq {
+		t.Errorf("meta widget height = %d, want exactly the %d dp target", md.Size.Y, sq)
 	}
 }
 

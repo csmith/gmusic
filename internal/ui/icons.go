@@ -29,6 +29,15 @@ const (
 
 	iconButtonSizeDp = 36
 	iconSizeDp       = 20
+
+	// The transport bar's love/rating edit controls: a full square hit
+	// target with a centred icon. The original implementation derived its
+	// highlight and clip geometry from inherited constraints, which inset
+	// parents do not zero, and collapsed to an invisible few-pixel
+	// speck; editTargetDp is the true, clickable size of each control.
+	editTargetDp = 28
+	editHeartDp  = 15
+	editStarDp   = 12
 )
 
 // starPoints is a five-pointed star in the 24-unit design space: outer

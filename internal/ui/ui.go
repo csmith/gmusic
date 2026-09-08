@@ -141,6 +141,8 @@ type widgets struct {
 	pauseBtn              widget.Clickable
 	nextBtn               widget.Clickable
 	settingsBtn           widget.Clickable
+	loveBtn               widget.Clickable
+	ratingBtns            [5]widget.Clickable
 	volume                widget.Float
 	plList                widget.List
 	trackList             widget.List
@@ -183,6 +185,7 @@ type App struct {
 	artSeq       int
 	artInflight  string
 	artFailAfter map[string]time.Time
+	editSeq      int // optimistic track-edit token; bumped per edit
 
 	// Debounce timers fire on timer goroutines; they only read
 	// mutex-guarded fields and are stopped during shutdown so no stale
@@ -403,6 +406,22 @@ func (a *App) handleEvents(gtx layout.Context) {
 	}
 	for a.w.nextBtn.Clicked(gtx) {
 		a.playerOp("next", (*player.Player).Next)
+	}
+
+	// Loved heart toggles; clicking a star sets that rating, clicking the
+	// star matching the current rating clears it. Both drain every click
+	// event the frame was handed, as all clickables here do.
+	for a.w.loveBtn.Clicked(gtx) {
+		a.editCurrentTrack(editStarred, map[bool]int{true: 0, false: 1}[a.snap.curMeta.IsStarred()])
+	}
+	for k := range a.w.ratingBtns {
+		if a.w.ratingBtns[k].Clicked(gtx) {
+			v := k + 1
+			if a.snap.curMeta.Rating == v {
+				v = 0
+			}
+			a.editCurrentTrack(editRating, v)
+		}
 	}
 
 	a.ensureRowWidgets()

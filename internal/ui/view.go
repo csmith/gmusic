@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"math"
 
+	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
@@ -647,26 +648,68 @@ func (a *App) layoutTransport(gtx layout.Context) layout.Dimensions {
 
 // layoutTransportMeta shows the playing track's loved heart and rating
 // stars when its server metadata is known this session; it renders nothing
-// otherwise (no metadata, nothing queued). Display-only here: editing
-// arrives with the interactive controls.
+// otherwise. The heart and stars are real buttons — each a full
+// editTargetDp square that is entirely clickable and hover-lit, with the
+// icon centred and unclipped. The heart toggles loved, a star sets that
+// rating, and clicking the star matching the current rating clears it.
+// Edits apply optimistically and revert if the server rejects them.
 func (a *App) layoutTransportMeta(gtx layout.Context) layout.Dimensions {
 	if !a.snap.curMetaOK || len(a.snap.ps.Queue) == 0 {
 		return layout.Dimensions{}
 	}
-	return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				col := a.cols.divider // unloved: the quiet placeholder heart
-				if a.snap.curMeta.IsStarred() {
-					col = a.cols.love
+	heartCol := a.cols.divider // unloved: the quiet placeholder heart
+	if a.snap.curMeta.IsStarred() {
+		heartCol = a.cols.love
+	}
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return a.editControl(gtx, &a.w.loveBtn, iconHeart, editHeartDp, heartCol, "Toggle loved")
+		}),
+		layout.Rigid(spacer(4)),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			children := make([]layout.FlexChild, 0, 9)
+			for k := 0; k < 5; k++ {
+				k := k
+				col := a.cols.divider
+				if k < a.snap.curMeta.Rating {
+					col = a.cols.accent
 				}
-				return paintIcon(gtx, col, unit.Dp(14), iconHeart)
-			}),
-			layout.Rigid(spacer(7)),
-			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				return a.layoutStars(gtx, a.snap.curMeta.Rating, a.cols.accent)
-			}),
-		)
+				if k > 0 {
+					children = append(children, layout.Rigid(spacer(2)))
+				}
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					return a.editControl(gtx, &a.w.ratingBtns[k], iconStar, editStarDp, col,
+						"Rate "+itoa(k+1)+" of 5 stars")
+				}))
+			}
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
+		}),
+	)
+}
+
+// editControl is one of the transport bar's editable metadata buttons: a
+// fixed editTargetDp square that is entirely clickable and hover-lit, the
+// icon centred inside. The square is sized explicitly — never from
+// inherited constraints: inset-style parents do not zero Constraints.Min,
+// so a clip or fill derived from them collapses to a zero rect, the bug
+// that left these controls invisible. The description is published as a
+// semantic description for screen readers.
+func (a *App) editControl(gtx layout.Context, cl *widget.Clickable, kind iconKind, iconDp int, col color.NRGBA, description string) layout.Dimensions {
+	sz := gtx.Dp(editTargetDp)
+	gtx.Constraints.Min.X, gtx.Constraints.Max.X = sz, sz
+	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = sz, sz
+	return cl.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		bg := color.NRGBA{}
+		if cl.Hovered() {
+			bg = a.cols.hoverBg
+		}
+		defer clip.UniformRRect(image.Rectangle{Max: image.Pt(sz, sz)}, gtx.Dp(5)).Push(gtx.Ops).Pop()
+		semantic.DescriptionOp(description).Add(gtx.Ops)
+		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
+		paint.Fill(gtx.Ops, bg)
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return paintIcon(gtx, col, unit.Dp(iconDp), kind)
+		})
 	})
 }
 
@@ -746,6 +789,9 @@ func (a *App) layoutVolume(gtx layout.Context) layout.Dimensions {
 // ---------------------------------------------------------------------------
 
 // iconButton is a square hover-highlighted button around a vector icon.
+// The square is sized explicitly — inherited constraints are not relied
+// on for clips or fills (see editControl) — and the description is
+// published as a semantic description for screen readers.
 func (a *App) iconButton(gtx layout.Context, cl *widget.Clickable, kind iconKind, col color.NRGBA, description string) layout.Dimensions {
 	size := gtx.Dp(iconButtonSizeDp)
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = size, size
@@ -755,7 +801,9 @@ func (a *App) iconButton(gtx layout.Context, cl *widget.Clickable, kind iconKind
 		if cl.Hovered() {
 			bg = a.cols.hoverBg
 		}
-		defer clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Min}, gtx.Dp(6)).Push(gtx.Ops).Pop()
+		defer clip.UniformRRect(image.Rectangle{Max: image.Pt(size, size)}, gtx.Dp(6)).Push(gtx.Ops).Pop()
+		semantic.DescriptionOp(description).Add(gtx.Ops)
+		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
 		paint.Fill(gtx.Ops, bg)
 		if !gtx.Enabled() {
 			col = a.cols.secondary

@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,13 @@ type tracksResp struct {
 type scrobbleRec struct {
 	id         string
 	submission bool
+}
+
+// editRec is one observed rating/star/unstar request.
+type editRec struct {
+	kind   string // "rating" | "star" | "unstar"
+	id     string
+	rating int
 }
 
 // fakeServer is a minimal Subsonic server: fixed password (token auth is
@@ -60,12 +68,23 @@ type fakeServer struct {
 	// contract: wrong method, parameters in the URL query, or missing auth
 	// fields in the body. Tests assert it stays at zero.
 	badScrobbleReqs atomic.Int32
+	// badEditReqs counts rating/star/unstar requests that violate the same
+	// POST form contract. Tests assert it stays at zero.
+	badEditReqs atomic.Int32
 
 	cover          []byte
 	coverGate      chan bool
 	coverRequests  atomic.Int32
 	failCover      atomic.Bool
 	lastCoverQuery url.Values
+
+	editMu         sync.Mutex
+	editLog        []editRec
+	ratingRequests atomic.Int32
+	starRequests   atomic.Int32
+	failRating     atomic.Bool
+	failStar       atomic.Bool
+	editGate       chan bool
 }
 
 func startFakeServer(t *testing.T) *fakeServer {
@@ -180,6 +199,68 @@ func (s *fakeServer) lastCoverQueryOf() url.Values {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.lastCoverQuery
+}
+
+// queueEditResponse arms the next rating/star/unstar request to block
+// until released; the released value decides ok vs an HTTP 500 failure.
+func (s *fakeServer) queueEditResponse() chan bool {
+	ch := make(chan bool)
+	s.mu.Lock()
+	s.editGate = ch
+	s.mu.Unlock()
+	return ch
+}
+
+func (s *fakeServer) editLogCopy() []editRec {
+	s.editMu.Lock()
+	defer s.editMu.Unlock()
+	return append([]editRec(nil), s.editLog...)
+}
+
+func (s *fakeServer) setFailRating(v bool) { s.failRating.Store(v) }
+
+func (s *fakeServer) setFailStar(v bool) { s.failStar.Store(v) }
+
+// handleEdit records and answers one rating/star/unstar request. The
+// client posts these edits: every parameter — token auth included — is
+// form-encoded in the body and the URL query stays empty, exactly like
+// scrobbles. Requests that violate the contract are counted in
+// badEditReqs (their id may be blank), never silently accepted.
+func (s *fakeServer) handleEdit(w http.ResponseWriter, r *http.Request, kind string) {
+	if err := r.ParseForm(); err != nil {
+		s.badEditReqs.Add(1)
+	}
+	form := r.PostForm
+	if r.Method != http.MethodPost || len(r.URL.Query()) != 0 ||
+		form.Get("u") == "" || form.Get("t") == "" || form.Get("s") == "" ||
+		form.Get("v") == "" || form.Get("c") == "" || form.Get("f") != "json" {
+		s.badEditReqs.Add(1)
+	}
+	rating, _ := strconv.Atoi(form.Get("rating"))
+	rec := editRec{kind: kind, id: form.Get("id"), rating: rating}
+	s.mu.Lock()
+	gate := s.editGate
+	s.editGate = nil // single-shot
+	s.mu.Unlock()
+	s.editMu.Lock()
+	s.editLog = append(s.editLog, rec)
+	s.editMu.Unlock()
+	switch kind {
+	case "rating":
+		s.ratingRequests.Add(1)
+	default:
+		s.starRequests.Add(1)
+	}
+	ok := true
+	if gate != nil {
+		ok = <-gate
+	}
+	switch {
+	case !ok, kind == "rating" && s.failRating.Load(), kind != "rating" && s.failStar.Load():
+		w.WriteHeader(http.StatusInternalServerError)
+	default:
+		s.writeSubsonic(w, map[string]any{"status": "ok"})
+	}
 }
 
 func (s *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
@@ -297,6 +378,15 @@ func (s *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set("Content-Type", "image/png")
 			w.Write(cover)
 		}
+
+	case "/rest/setRating":
+		s.handleEdit(w, r, "rating")
+
+	case "/rest/star":
+		s.handleEdit(w, r, "star")
+
+	case "/rest/unstar":
+		s.handleEdit(w, r, "unstar")
 
 	case "/rest/getPlaylist":
 		id := r.URL.Query().Get("id")
