@@ -203,7 +203,7 @@ type App struct {
 	artSeq       int
 	artInflight  string
 	artFailAfter map[string]time.Time
-	editSeq      int // optimistic track-edit token; bumped per edit
+	editSeq      map[editKey]int // optimistic token per track/field
 
 	// playQueue hands a resolved queue to the player under the play timeout.
 	// New installs the real player.Play call; both handovers — the
@@ -258,6 +258,7 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 		ctx:          ctx,
 		cancel:       cancel,
 		urlCache:     make(map[string]string),
+		editSeq:      make(map[editKey]int),
 		artCache:     make(map[string]paint.ImageOp),
 		artFailAfter: make(map[string]time.Time),
 		theme:        newTheme(defaultColors()),

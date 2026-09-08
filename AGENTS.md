@@ -98,7 +98,7 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 - The transport bar's loved heart and rating stars are editable for the
   playing track (gated on the queue belonging to the live session). Edits
   apply optimistically to the session metadata index and the visible table
-  rows, are sequenced (`editSeq` + generation) so stale results are dropped
+  rows, are sequenced per track/field (`editSeq` + generation) so stale results are dropped
   wholesale, and revert on rejection — never clobbering a track-list
   refetch that landed meanwhile (an accepted edit re-applies just its
   field on top of the fresher rows); failures surface in the transport bar

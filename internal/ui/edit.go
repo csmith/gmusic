@@ -16,6 +16,11 @@ import (
 // editKind names which metadata field an edit touches.
 type editKind int
 
+type editKey struct {
+	id   string
+	kind editKind
+}
+
 const (
 	editRating editKind = iota
 	editStarred
@@ -56,15 +61,10 @@ func (a *App) editCurrentTrack(kind editKind, value int) {
 // session has taken over. Unlike editCurrentTrack there is no playGen gate
 // — the table exists whenever a session is live — but the same generation
 // sequencing drops an in-flight result whose session died.
-func (a *App) editTableRow(i int, kind editKind, value int) {
+func (a *App) editTableRow(tr navidrome.Track, snapGen int, kind editKind, value int) {
 	a.mu.Lock()
 	client, gen := a.st.client, a.st.gen
-	if client == nil || i < 0 || i >= len(a.st.tracks) {
-		a.mu.Unlock()
-		return
-	}
-	tr := a.st.tracks[i]
-	if !editChangesField(tr, kind, value) {
+	if client == nil || snapGen != gen || tr.ID == "" || !editChangesField(tr, kind, value) {
 		a.mu.Unlock()
 		return
 	}
@@ -97,10 +97,18 @@ func (a *App) editTrack(id string, tr navidrome.Track, kind editKind, value int,
 		a.mu.Unlock()
 		return
 	}
+	if fresh, ok := a.metaByID[id]; ok {
+		tr = fresh
+	}
+	if !editChangesField(tr, kind, value) {
+		a.mu.Unlock()
+		return
+	}
 	prev := tr
 	tr = withEditedField(tr, kind, value)
-	a.editSeq++
-	seq := a.editSeq
+	key := editKey{id: id, kind: kind}
+	a.editSeq[key]++
+	seq := a.editSeq[key]
 	a.applyTrackEditLocked(id, tr)
 	a.mu.Unlock()
 	a.invalidate()
@@ -117,23 +125,17 @@ func (a *App) editTrack(id string, tr navidrome.Track, kind editKind, value int,
 		}
 
 		a.mu.Lock()
-		current := seq == a.editSeq && gen == a.st.gen && a.ctx.Err() == nil
+		current := seq == a.editSeq[editKey{id: id, kind: kind}] && gen == a.st.gen && a.ctx.Err() == nil
 		if current {
-			if cur, known := a.metaByID[id]; known && cur != tr {
-				// A track-list refetch replaced the metadata while the
-				// request was on the wire. Its rows are the server's own
-				// fresher answer, so a stale local snapshot must never
-				// clobber them wholesale. An accepted edit whose value the
-				// refetch does not show yet (it raced the server's own
-				// processing of the edit) re-applies just the edited field
-				// on top of the fresh row; a rejected one needs nothing —
-				// the fresh rows already carry the server's unchanged value.
+			if cur, known := a.metaByID[id]; known {
+				// Preserve fresher fields from a refetch or another edit; only
+				// this request's field may be healed or rolled back.
 				if err == nil && !trackHasEditValue(cur, kind, value) {
 					a.applyTrackEditLocked(id, withEditedField(cur, kind, value))
+				} else if err != nil && trackHasEditValue(cur, kind, value) {
+					a.applyTrackEditLocked(id, withEditedField(cur, kind, editFieldValue(prev, kind)))
 				}
 			} else if err != nil {
-				// Rejected and the optimistic value is still displayed:
-				// undo it everywhere it was applied.
 				a.applyTrackEditLocked(id, prev)
 			}
 		}
@@ -165,6 +167,16 @@ func withEditedField(tr navidrome.Track, kind editKind, value int) navidrome.Tra
 
 // trackHasEditValue reports whether tr already carries the value an edit
 // of the given kind would set.
+func editFieldValue(tr navidrome.Track, kind editKind) int {
+	if kind == editRating {
+		return tr.Rating
+	}
+	if tr.IsStarred() {
+		return 1
+	}
+	return 0
+}
+
 func trackHasEditValue(tr navidrome.Track, kind editKind, value int) bool {
 	if kind == editRating {
 		return tr.Rating == value
