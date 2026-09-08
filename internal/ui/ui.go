@@ -149,6 +149,11 @@ type widgets struct {
 	trackList             widget.List
 	plRows                []widget.Clickable
 	trackRows             []widget.Clickable
+	// Track table row edit controls and the wheel-scroll interceptor; all
+	// frame-goroutine-only. See input.go for how they are driven.
+	rowLoveBtns  []widget.Clickable
+	rowStarsBtns [][5]widget.Clickable
+	tableWheel   tableScrollState
 }
 
 // App is the whole gmusic window.
@@ -193,6 +198,11 @@ type App struct {
 	// transport's playFrom and the media-key queue restart — go through it,
 	// and tests replace it so they can be observed without spawning mpv.
 	playQueue func(p *player.Player, queue []player.Track, index int) error
+
+	// transportPause toggles transport pause/resume. New installs the real
+	// playerOp call; the Space shortcut goes through it, and tests replace
+	// it so keyboard dispatch is observable without spawning mpv.
+	transportPause func()
 
 	// Debounce timers fire on timer goroutines; they only read
 	// mutex-guarded fields and are stopped during shutdown so no stale
@@ -246,6 +256,9 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 	a.w.passEd.SetText(cfg.Password)
 	a.w.volume.Value = float32(clamp01(cfg.Volume / 100))
 	a.media = media.New("gmusic", &mediaAdapter{app: a}, log)
+	a.transportPause = func() {
+		a.playerOp("pause", (*player.Player).Pause)
+	}
 	a.playQueue = func(p *player.Player, queue []player.Track, index int) error {
 		ctx, cancel := context.WithTimeout(a.ctx, playTimeout)
 		defer cancel()
@@ -370,6 +383,10 @@ func (a *App) handleEvents(gtx layout.Context) {
 		}
 	}
 
+	// Space toggles transport play/pause unless text is being entered or
+	// the connection form covers the app.
+	a.handleSpaceKey(gtx)
+
 	for {
 		ev, ok := a.w.urlEd.Update(gtx)
 		if !ok {
@@ -449,11 +466,10 @@ func (a *App) handleEvents(gtx layout.Context) {
 			a.selectPlaylist(i)
 		}
 	}
-	for i := range a.w.trackRows {
-		if a.w.trackRows[i].Clicked(gtx) {
-			a.playFrom(i)
-		}
-	}
+	// Row clicks and the table's accelerated wheel scrolling; the row
+	// handler routes play clicks around the rows' edit controls.
+	a.handleTableRowEvents(gtx)
+	a.handleTableWheel(gtx)
 
 	// The slider is the source of truth while it moves; the debounced
 	// timers carry the value out to mpv and the config file.

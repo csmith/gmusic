@@ -40,6 +40,15 @@ func playlistSummary(count, durationSeconds int) string {
 	return itoa(count) + " " + noun + " · " + formatDuration(durationSeconds)
 }
 
+// trackPositionTag renders a track's album position as a "#N" tag for the
+// album column. An unknown position (0 or less) yields no tag.
+func trackPositionTag(n int) string {
+	if n <= 0 {
+		return ""
+	}
+	return "#" + itoa(n)
+}
+
 // clamp01 confines a progress ratio to [0, 1]; positions can briefly exceed
 // the reported duration while mpv buffers ahead.
 func clamp01(v float64) float64 {
