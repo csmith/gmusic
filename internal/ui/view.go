@@ -187,7 +187,6 @@ func (a *App) layoutSidebar(gtx layout.Context) layout.Dimensions {
 				}),
 				layout.Flexed(1, a.layoutPlaylistList),
 				layout.Rigid(a.layoutNowPlayingArt),
-				layout.Rigid(a.layoutSidebarFooter),
 			)
 		}),
 		layout.Stacked(a.sidebarDivider),
@@ -235,13 +234,36 @@ func (a *App) layoutSidebarHeader(gtx layout.Context) layout.Dimensions {
 					return t.Layout(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if a.snap.playlistsLoading {
-						return material.Loader(a.theme).Layout(gtx)
+					actions := a.sidebarHeaderActions()
+					children := make([]layout.FlexChild, 0, len(actions)*2)
+					for k, action := range actions {
+						if k > 0 {
+							children = append(children, layout.Rigid(spacer(2)))
+						}
+						children = append(children, layout.Rigid(action))
 					}
-					return a.iconButton(gtx, &a.w.refreshBtn, iconRefresh, a.cols.secondary, "Refresh playlists")
+					return layout.Flex{}.Layout(gtx, children...)
 				}),
 			)
 		})
+}
+
+// sidebarHeaderActions returns the header's trailing buttons: the playlist
+// refresh and — where the old "Server…" footer button used to sit — the
+// server settings cog. Both are square icon buttons with semantic
+// descriptions; the settings button keeps the exact behaviour of the
+// former footer button (open the connection form over the live session).
+func (a *App) sidebarHeaderActions() []layout.Widget {
+	refresh := func(gtx layout.Context) layout.Dimensions {
+		if a.snap.playlistsLoading {
+			return material.Loader(a.theme).Layout(gtx)
+		}
+		return a.iconButton(gtx, &a.w.refreshBtn, iconRefresh, a.cols.secondary, "Refresh playlists")
+	}
+	settings := func(gtx layout.Context) layout.Dimensions {
+		return a.iconButton(gtx, &a.w.settingsBtn, iconCog, a.cols.secondary, "Server settings")
+	}
+	return []layout.Widget{refresh, settings}
 }
 
 func (a *App) layoutPlaylistList(gtx layout.Context) layout.Dimensions {
@@ -292,17 +314,6 @@ func (a *App) layoutPlaylistRow(gtx layout.Context, i int, pl navidrome.Playlist
 				})
 		})
 	})
-}
-
-func (a *App) layoutSidebarFooter(gtx layout.Context) layout.Dimensions {
-	return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(8), Left: unit.Dp(8), Right: unit.Dp(8)}.Layout(gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			btn := material.Button(a.theme, &a.w.settingsBtn, "Server…")
-			btn.Background = color.NRGBA{}
-			btn.Color = a.cols.secondary
-			btn.TextSize = a.theme.TextSize * 13.0 / 16.0
-			return btn.Layout(gtx)
-		})
 }
 
 // ---------------------------------------------------------------------------

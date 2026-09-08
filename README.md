@@ -14,11 +14,13 @@ browse your playlists and play them through local mpv playback in a single
   Play counts, ratings and loved marks are exactly what the server last
   reported — gmusic never derives or optimistically bumps them
 - Transport bar: previous / play-pause / next, position and duration, the
-  current track's loved heart and star rating as reported by the server,
-  and a volume slider that is debounced to mpv and persisted
-- Connection form on first run (and via "Server…" in the sidebar): server
-  URL, username and a masked password; credentials are only written to the
-  private config file after the server has answered a successful Ping
+  current track's loved heart and star rating as reported by the server
+  (both editable as full-size hover-lit buttons), and a volume slider that
+  is debounced to mpv and persisted
+- Connection form on first run (and via the settings cog beside the
+  playlist refresh): server URL, username and a masked password;
+  credentials are only written to the private config file after the server
+  has answered a successful Ping
 - Playback resolves each track's stream URL once and hands the whole queue
   to the player, which streams through mpv with look-ahead caching
 - ReplayGain track tags are applied when a file carries them, with

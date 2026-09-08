@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"image"
+	"image/color"
 	"testing"
 	"time"
 
@@ -570,6 +571,60 @@ func TestTransportEditControlsGeometry(t *testing.T) {
 	}
 	if md.Size.Y != sq {
 		t.Errorf("meta widget height = %d, want exactly the %d dp target", md.Size.Y, sq)
+	}
+}
+
+// TestPaintIconRendersEveryShape guards icon geometry: each known icon
+// must report exactly its requested box, for every kind in the enum —
+// a kind that fell out of paintIcon's switch would render an invisible
+// empty box of the right size. (Gio v0.10 exposes no way to introspect
+// recorded ops in tests, so the drawn-pixels proof is the Xvfb smoke.)
+func TestPaintIconRendersEveryShape(t *testing.T) {
+	for kind := iconPlay; kind <= iconDisc; kind++ {
+		var ops op.Ops
+		gtx := headlessContext(&ops, 64, 64)
+		d := paintIcon(gtx, color.NRGBA{A: 0xff}, unit.Dp(20), kind)
+		if d.Size != (image.Pt(20, 20)) {
+			t.Errorf("icon %d size = %v, want 20x20", kind, d.Size)
+		}
+	}
+}
+
+// TestSidebarHeaderActionsRender checks the header carries exactly two
+// action buttons — playlist refresh and the settings cog that replaced the
+// "Server…" footer button — each rendering as a full icon-button square.
+func TestSidebarHeaderActionsRender(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	goOnline(a)
+
+	actions := a.sidebarHeaderActions()
+	if len(actions) != 2 {
+		t.Fatalf("sidebar header has %d actions, want 2 (refresh + settings)", len(actions))
+	}
+	var m unit.Metric
+	want := image.Pt(m.Dp(iconButtonSizeDp), m.Dp(iconButtonSizeDp))
+	for k, action := range actions {
+		var ops op.Ops
+		gtx := rigidSlotContext(&ops, sidebarWidthDp, windowHeightDp)
+		if d := action(gtx); d.Size != want {
+			t.Errorf("action %d = %v, want the %v icon-button square", k, d.Size, want)
+		}
+	}
+
+	// While playlists reload, the refresh slot shows the loader; the
+	// settings cog stays a steady square beside it.
+	a.mu.Lock()
+	a.st.playlistsLoading = true
+	a.mu.Unlock()
+	a.snapshotState()
+	actions = a.sidebarHeaderActions()
+	var ops op.Ops
+	gtx := rigidSlotContext(&ops, sidebarWidthDp, windowHeightDp)
+	if d := actions[0](gtx); d.Size.X <= 0 || d.Size.Y <= 0 {
+		t.Errorf("loading slot = %v, want a rendered loader", d.Size)
+	}
+	if d := actions[1](gtx); d.Size != want {
+		t.Errorf("settings cog while loading = %v, want %v", d.Size, want)
 	}
 }
 

@@ -106,7 +106,8 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   play retries the constructor (installed-while-running)
 - Stream URLs embed auth tokens, so every error shown or logged goes
   through `sanitizeErr`/`redactURLs`; never log config contents or URLs
-- The connection form doubles as first-run view and settings ("Server…"
-  in the sidebar footer, Escape closes when online)
+- The connection form doubles as first-run view and settings (the settings
+  cog beside the playlist refresh in the sidebar header, Escape closes when
+  online)
 - Transport icons are hand-drawn vectors (`internal/ui/icons.go`), not font
   glyphs or an icon dependency

@@ -3,6 +3,7 @@ package ui
 import (
 	"image"
 	"image/color"
+	"math"
 
 	"gioui.org/f32"
 	"gioui.org/layout"
@@ -23,6 +24,7 @@ const (
 	iconPrev
 	iconNext
 	iconRefresh
+	iconCog
 	iconHeart
 	iconStar
 	iconDisc
@@ -72,6 +74,18 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 		defer clip.Stroke{Path: spec, Width: width}.Op().Push(gtx.Ops).Pop()
 		paint.Fill(gtx.Ops, col)
 	}
+	circle := func(cx, cy, r float32) clip.PathSpec {
+		const k = 0.5523 // circle-approximating cubic factor
+		var p clip.Path
+		p.Begin(gtx.Ops)
+		p.MoveTo(f32.Pt((cx-r)*px, cy*px))
+		p.CubeTo(f32.Pt((cx-r)*px, (cy-r*k)*px), f32.Pt((cx-r*k)*px, (cy-r)*px), f32.Pt(cx*px, (cy-r)*px))
+		p.CubeTo(f32.Pt((cx+r*k)*px, (cy-r)*px), f32.Pt((cx+r)*px, (cy-r*k)*px), f32.Pt((cx+r)*px, cy*px))
+		p.CubeTo(f32.Pt((cx+r)*px, (cy+r*k)*px), f32.Pt((cx+r*k)*px, (cy+r)*px), f32.Pt(cx*px, (cy+r)*px))
+		p.CubeTo(f32.Pt((cx-r*k)*px, (cy+r)*px), f32.Pt((cx-r)*px, (cy+r*k)*px), f32.Pt((cx-r)*px, cy*px))
+		p.Close()
+		return p.End()
+	}
 	rect := func(x0, y0, x1, y1 float32) {
 		r := clip.Rect{Min: image.Pt(int(x0*px), int(y0*px)), Max: image.Pt(int(x1*px), int(y1*px))}
 		defer r.Push(gtx.Ops).Pop()
@@ -115,6 +129,28 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 		p.CubeTo(f32.Pt((12+r)*px, (12+k)*px), f32.Pt((12+k)*px, (12+r)*px), f32.Pt(12*px, (12+r)*px))
 		stroke(p.End(), 2.2*px)
 		tri(f32.Pt(11.2, 5.4), f32.Pt(16.2, 2.6), f32.Pt(16.2, 8.2))
+	case iconCog:
+		// A gear: eight teeth around a stroked ring with a centre hole,
+		// the usual "settings" glyph.
+		const rIn, rOut, halfW = 5.0, 9.4, 1.35
+		var p clip.Path
+		p.Begin(gtx.Ops)
+		for i := 0; i < 8; i++ {
+			ang := float32(i) * (2 * math.Pi / 8)
+			dir := f32.Pt(float32(math.Cos(float64(ang))), float32(math.Sin(float64(ang))))
+			perp := f32.Pt(-dir.Y, dir.X)
+			corner := func(r, s float32) f32.Point {
+				return f32.Pt((12+dir.X*r+perp.X*s)*px, (12+dir.Y*r+perp.Y*s)*px)
+			}
+			p.MoveTo(corner(rIn, halfW))
+			p.LineTo(corner(rOut, halfW))
+			p.LineTo(corner(rOut, -halfW))
+			p.LineTo(corner(rIn, -halfW))
+			p.Close()
+		}
+		fill(p.End())
+		stroke(circle(12, 12, 6.4), 2.2*px)
+		stroke(circle(12, 12, 2.5), 1.8*px)
 	case iconStar:
 		poly(starPoints)
 	case iconHeart:
@@ -131,17 +167,7 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 		fill(p.End())
 	case iconDisc:
 		// An album: an outer disc ring with a centre hole.
-		const r = 8.2
-		const k = r * 0.5523
-		var p clip.Path
-		p.Begin(gtx.Ops)
-		p.MoveTo(f32.Pt(12*px, (12-r)*px))
-		p.CubeTo(f32.Pt((12+k)*px, (12-r)*px), f32.Pt((12+r)*px, (12-k)*px), f32.Pt((12+r)*px, 12*px))
-		p.CubeTo(f32.Pt((12+r)*px, (12+k)*px), f32.Pt((12+k)*px, (12+r)*px), f32.Pt(12*px, (12+r)*px))
-		p.CubeTo(f32.Pt((12-k)*px, (12+r)*px), f32.Pt((12-r)*px, (12+k)*px), f32.Pt((12-r)*px, 12*px))
-		p.CubeTo(f32.Pt((12-r)*px, (12-k)*px), f32.Pt((12-k)*px, (12-r)*px), f32.Pt(12*px, (12-r)*px))
-		p.Close()
-		stroke(p.End(), 1.8*px)
+		stroke(circle(12, 12, 8.2), 1.8*px)
 		tri(f32.Pt(10.6, 10.6), f32.Pt(13.4, 12), f32.Pt(10.6, 13.4))
 	}
 	return layout.Dimensions{Size: image.Pt(sz, sz)}
