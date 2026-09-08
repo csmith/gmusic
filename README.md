@@ -8,15 +8,17 @@ browse your playlists and play them through local mpv playback in a single
 
 - Playlist sidebar with refresh, showing track counts and total duration
 - Track table with Title / Artist / Album — the album column folds in the
-  track's position within the album ("Wavetable · Track 3") — plus loved
-  heart, star rating, play count and duration; click-to-play on any
-  row, and a Play button that starts the loaded playlist from the top.
-  Play counts, ratings and loved marks are exactly what the server last
-  reported — gmusic never derives or optimistically bumps them
+  track's position within the album ("Wavetable #3", with a muted number) —
+  plus clickable loved hearts and star ratings, play count and duration;
+  click elsewhere on a row to play it. Wheel scrolling moves roughly one
+  row per notch. The Play button starts the loaded playlist from the top.
+  Metadata comes from the server; explicit love/rating edits appear
+  immediately and revert if rejected. Play counts are never bumped locally
 - Transport bar: previous / play-pause / next, position and duration, the
   current track's loved heart and star rating as reported by the server
   (both editable as full-size hover-lit buttons), and a volume slider that
-  is debounced to mpv and persisted
+  is debounced to mpv and persisted. Space toggles play/pause while browsing
+  (without interfering with text entry in settings)
 - Connection form on first run (and via the settings cog beside the
   playlist refresh): server URL, username and a masked password;
   credentials are only written to the private config file after the server
