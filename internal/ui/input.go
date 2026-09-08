@@ -118,7 +118,7 @@ func (a *App) handleTableRowEvents(gtx layout.Context) {
 			if i >= len(a.snap.tracks) {
 				continue
 			}
-			a.editTableRow(i, editStarred, starredToggleValue(a.snap.tracks[i].IsStarred()))
+			a.editTableRow(a.snap.tracks[i], a.snap.gen, editStarred, starredToggleValue(a.snap.tracks[i].IsStarred()))
 		}
 	}
 	for i := range a.w.rowStarsBtns {
@@ -130,7 +130,7 @@ func (a *App) handleTableRowEvents(gtx layout.Context) {
 			if i >= len(a.snap.tracks) {
 				continue
 			}
-			a.editTableRow(i, editRating, ratingToggleValue(k+1, a.snap.tracks[i].Rating))
+			a.editTableRow(a.snap.tracks[i], a.snap.gen, editRating, ratingToggleValue(k+1, a.snap.tracks[i].Rating))
 		}
 	}
 	for i := range a.w.trackRows {
