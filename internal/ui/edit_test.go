@@ -166,6 +166,132 @@ func TestEditDroppedOnReconnect(t *testing.T) {
 	}
 }
 
+func TestEditRejectTrackADoesNotRollbackTrackB(t *testing.T) {
+	a, s, _ := newScrobbleApp(t)
+	playQueue(a, 0)
+	a.mu.Lock()
+	rows := append([]navidrome.Track(nil), a.st.tracks...)
+	gen := a.st.gen
+	origA := rows[0].Rating
+	a.mu.Unlock()
+	gate := s.queueEditResponse()
+	s.setFailRating(true)
+	a.editTableRow(rows[0], gen, editRating, 4)
+	waitFor(t, "track A request", func() bool { return s.ratingRequests.Load() == 1 })
+	// Independent track B edit must survive A's rejection.
+	s.setFailRating(false)
+	a.editTableRow(rows[1], gen, editRating, 5)
+	waitFor(t, "track B request", func() bool { return s.ratingRequests.Load() == 2 })
+	gate <- false
+	waitFor(t, "track A rejection", func() bool { return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "rating") }) })
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.metaByID[rows[0].ID].Rating != origA {
+		t.Errorf("track A rating = %d, want rollback to %d", a.metaByID[rows[0].ID].Rating, origA)
+	}
+	if a.metaByID[rows[1].ID].Rating != 5 {
+		t.Errorf("track B rating = %d, want independent edit 5", a.metaByID[rows[1].ID].Rating)
+	}
+}
+
+func TestEditRejectRatingPreservesConcurrentLoved(t *testing.T) {
+	a, s, _ := newScrobbleApp(t)
+	playQueue(a, 0)
+	a.mu.Lock()
+	origRating := a.metaByID["t1"].Rating
+	a.mu.Unlock()
+	gate := s.queueEditResponse()
+	s.setFailRating(true)
+	a.editCurrentTrack(editRating, 4)
+	waitFor(t, "rating request", func() bool { return s.ratingRequests.Load() == 1 })
+	a.editCurrentTrack(editStarred, 1)
+	waitFor(t, "loved request", func() bool { return s.starRequests.Load() == 1 })
+	gate <- false
+	waitFor(t, "rating rejection", func() bool { return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "rating") }) })
+	if !editStarredOf(a) {
+		t.Error("rejected rating cleared concurrent loved edit")
+	}
+	if got, _ := editRatingOf(a); got != origRating {
+		t.Errorf("rating after rejection = %d, want %d", got, origRating)
+	}
+}
+
+func TestEditStarRollbackPreservesExactTimestamp(t *testing.T) {
+	a, s, _ := newScrobbleApp(t)
+	playQueue(a, 0)
+	const stamp = "2024-01-02T03:04:05Z"
+	a.mu.Lock()
+	tr := a.metaByID["t1"]
+	tr.Starred = stamp
+	a.metaByID["t1"] = tr
+	a.st.tracks[0].Starred = stamp
+	a.mu.Unlock()
+	gate := s.queueEditResponse()
+	s.setFailStar(true)
+	a.editCurrentTrack(editStarred, 0)
+	waitFor(t, "unstar request", func() bool { return s.starRequests.Load() == 1 })
+	gate <- false
+	waitFor(t, "star rejection", func() bool { return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "loved") }) })
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if got := a.metaByID["t1"].Starred; got != stamp {
+		t.Errorf("star timestamp = %q, want %q", got, stamp)
+	}
+}
+
+func TestEditDisplayedRowUsesIDAfterReorder(t *testing.T) {
+	a, s, _ := newScrobbleApp(t)
+	playQueue(a, 0)
+	a.mu.Lock()
+	displayed := a.st.tracks[0]
+	a.st.tracks[0], a.st.tracks[1] = a.st.tracks[1], a.st.tracks[0]
+	gen := a.st.gen
+	a.mu.Unlock()
+	a.editTableRow(displayed, gen, editRating, 4)
+	waitFor(t, "reordered row edit", func() bool { return s.ratingRequests.Load() == 1 })
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.metaByID[displayed.ID].Rating != 4 {
+		t.Errorf("edited row by position, metadata rating=%d", a.metaByID[displayed.ID].Rating)
+	}
+}
+
+func TestEditDisplayedRowOldGenerationNoRequest(t *testing.T) {
+	a, s, _ := newScrobbleApp(t)
+	playQueue(a, 0)
+	a.mu.Lock()
+	row, gen := a.st.tracks[0], a.st.gen
+	a.st.gen++
+	a.mu.Unlock()
+	a.editTableRow(row, gen, editRating, 4)
+	time.Sleep(20 * time.Millisecond)
+	if s.ratingRequests.Load() != 0 {
+		t.Error("old-generation displayed row produced request")
+	}
+}
+
+func TestEditRejectDoesNotClobberSameValueRefetch(t *testing.T) {
+	a, s, _ := newScrobbleApp(t)
+	playQueue(a, 0)
+	gate := s.queueEditResponse()
+	s.setFailRating(true)
+	a.editCurrentTrack(editRating, 4)
+	waitFor(t, "edit parked", func() bool { return s.ratingRequests.Load() == 1 })
+	// Refetch returns the same optimistic rating but authoritative newer fields.
+	a.mu.Lock()
+	fresh := []navidrome.Track{{ID: "t1", Title: "One", Rating: 4, PlayCount: 99}, {ID: "t2", Title: "Two"}}
+	a.st.tracks = fresh
+	a.indexTracksLocked(fresh)
+	a.mu.Unlock()
+	gate <- false
+	waitFor(t, "rejection", func() bool { return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "rating") }) })
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.metaByID["t1"].Rating != 4 || a.metaByID["t1"].PlayCount != 99 {
+		t.Errorf("same-value refetch clobbered: %+v", a.metaByID["t1"])
+	}
+}
+
 func TestEditGatedWithoutSessionOrValue(t *testing.T) {
 	a, s, _ := newScrobbleApp(t)
 	playQueue(a, 0)

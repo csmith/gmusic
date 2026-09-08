@@ -105,6 +105,7 @@ func (a *App) editTrack(id string, tr navidrome.Track, kind editKind, value int,
 		return
 	}
 	prev := tr
+	metaRevision := a.metaRevision
 	tr = withEditedField(tr, kind, value)
 	key := editKey{id: id, kind: kind}
 	a.editSeq[key]++
@@ -132,11 +133,9 @@ func (a *App) editTrack(id string, tr navidrome.Track, kind editKind, value int,
 				// this request's field may be healed or rolled back.
 				if err == nil && !trackHasEditValue(cur, kind, value) {
 					a.applyTrackEditLocked(id, withEditedField(cur, kind, value))
-				} else if err != nil && trackHasEditValue(cur, kind, value) {
-					a.applyTrackEditLocked(id, withEditedField(cur, kind, editFieldValue(prev, kind)))
+				} else if err != nil && metaRevision == a.metaRevision && trackHasEditValue(cur, kind, value) {
+					a.applyTrackEditLocked(id, restoreEditedField(cur, prev, kind))
 				}
-			} else if err != nil {
-				a.applyTrackEditLocked(id, prev)
 			}
 		}
 		a.mu.Unlock()
@@ -161,6 +160,17 @@ func withEditedField(tr navidrome.Track, kind editKind, value int) navidrome.Tra
 		} else {
 			tr.Starred = ""
 		}
+	}
+	return tr
+}
+
+// restoreEditedField restores the exact prior field value, including the
+// original starred timestamp (rather than fabricating a new local timestamp).
+func restoreEditedField(tr, prev navidrome.Track, kind editKind) navidrome.Track {
+	if kind == editRating {
+		tr.Rating = prev.Rating
+	} else {
+		tr.Starred = prev.Starred
 	}
 	return tr
 }

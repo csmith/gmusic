@@ -198,6 +198,7 @@ type App struct {
 	// is keyed by track id and only ever replaced wholesale; artCache maps
 	// cover ids to decoded, frame-ready images with FIFO eviction.
 	metaByID     map[string]navidrome.Track
+	metaRevision uint64 // increments whenever server metadata is refetched
 	artCache     map[string]paint.ImageOp
 	artOrder     []string
 	artSeq       int
@@ -800,6 +801,7 @@ func (a *App) indexTracksLocked(tracks []navidrome.Track) {
 		next[tr.ID] = tr
 	}
 	a.metaByID = next
+	a.metaRevision++
 }
 
 // playFrom resolves the stream URL of every track in the selected playlist
