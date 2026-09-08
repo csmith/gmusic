@@ -89,12 +89,9 @@ func (a *App) handleTableWheel(gtx layout.Context) {
 		if !ok || e.Scroll.Y == 0 {
 			continue
 		}
-		// One row per notch instead of gio's raw 10 dp: the list's own
-		// gesture never sees wheel events (this handler consumes them), so
-		// the scaled delta is the only one applied. ScrollBy scrolls by
-		// items and keeps the First/Offset pair normalized; smooth
-		// trackpad deltas arrive as fractional notches and scroll
-		// proportionally.
+		// Pass-through affects hit testing for presses, while this bounded
+		// scroll filter still claims wheel events ahead of the list's own
+		// gesture. ScrollBy therefore remains the sole scroll operation.
 		a.w.trackList.ScrollBy(e.Scroll.Y / wheelNotchUnits)
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"image"
 	"sync"
+	"sync/atomic"
 
 	"testing"
 	"time"
@@ -271,6 +272,58 @@ func (h *rowHarness) click(p f32.Point) {
 // pointer areas' events to parents too, an edit click also completes the
 // row's own click — which must be suppressed, or loving a track would
 // start playing it.
+// TestTableRowsWithWheelInterceptorRouteAllPointerTargets lays out the full
+// table (including the pass-through wheel interceptor), then exercises a row
+// play click, love/rating controls, and scrollbar drag through the real router.
+func TestTableRowsWithWheelInterceptorRouteAllPointerTargets(t *testing.T) {
+	a, s, _ := newScrobbleApp(t)
+	seedTracks(a, 40)
+	var plays atomic.Int32
+	a.playQueue = func(_ *player.Player, _ []player.Track, index int) error { plays.Add(1); return nil }
+	et := newEventTest(t, a)
+	et.frame()
+	click := func(p f32.Point) {
+		et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: p})
+		et.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p})
+		et.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p})
+		et.frame()
+	}
+	// First visible row sits below the table header; these points are in the
+	// actual laid-out cells at the standard test window size.
+	click(f32.Pt(sidebarWidthDp+80, 220))
+	waitFor(t, "full-table row play", func() bool { return plays.Load() == 1 })
+	// Probe the first-row vertical span; exact header height is theme-dependent.
+	for y := float32(120); y <= 320 && s.starRequests.Load() == 0; y += 8 {
+		click(f32.Pt(895, y)) // loved column
+	}
+	if s.starRequests.Load() == 0 {
+		t.Fatal("full-table heart request was not routed")
+	}
+	for y := float32(120); y <= 320 && s.ratingRequests.Load() == 0; y += 8 {
+		click(f32.Pt(930, y)) // rating stars
+	}
+	if s.ratingRequests.Load() == 0 {
+		t.Fatal("full-table rating request was not routed")
+	}
+	// Probe the scrollbar strip (material reserves a narrow right gutter);
+	// a successful indicator/track drag changes the list position.
+	moved := false
+	for x := float32(windowWidthDp - 40); x < windowWidthDp && !moved; x += 4 {
+		a.w.trackList.Position.First, a.w.trackList.Position.Offset = 0, 0
+		before := a.w.trackList.Position.First*10000 + a.w.trackList.Position.Offset
+		et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(x, 180)})
+		et.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, 180)})
+		et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, 420)})
+		et.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, 420)})
+		et.frame()
+		after := a.w.trackList.Position.First*10000 + a.w.trackList.Position.Offset
+		moved = after != before
+	}
+	if !moved {
+		t.Fatal("scrollbar drag did not move the full table")
+	}
+}
+
 func TestTableRowClicksPlayButEditClicksDoNot(t *testing.T) {
 	a, s, _ := newScrobbleApp(t)
 	seedTracks(a, 2)

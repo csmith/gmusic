@@ -6,6 +6,7 @@ import (
 	"math"
 
 	"gioui.org/io/event"
+	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
@@ -507,6 +508,11 @@ func (a *App) layoutTableRows(gtx layout.Context) layout.Dimensions {
 	// fixed 10 dp notch step idle; scrollbar and drag gestures enter
 	// through separate press/drag areas and keep working unchanged.
 	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+	// Keep this interceptor pass-through so the list rows, edit controls,
+	// and scrollbar remain eligible for pointer hit testing. Scroll events
+	// are still observed by the interceptor; handleTableWheel compensates
+	// for the list's own raw scroll step to avoid double scrolling.
+	defer pointer.PassOp{}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &a.w.tableWheel)
 	return dims
 }
