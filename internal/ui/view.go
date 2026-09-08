@@ -510,8 +510,8 @@ func (a *App) layoutTableRows(gtx layout.Context) layout.Dimensions {
 	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
 	// Keep this interceptor pass-through so the list rows, edit controls,
 	// and scrollbar remain eligible for pointer hit testing. Scroll events
-	// are still observed by the interceptor; handleTableWheel compensates
-	// for the list's own raw scroll step to avoid double scrolling.
+	// are still claimed by the interceptor's scroll filter, so the list
+	// does not also apply its own raw scroll step.
 	defer pointer.PassOp{}.Push(gtx.Ops).Pop()
 	event.Op(gtx.Ops, &a.w.tableWheel)
 	return dims

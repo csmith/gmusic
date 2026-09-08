@@ -272,6 +272,7 @@ func (h *rowHarness) click(p f32.Point) {
 // pointer areas' events to parents too, an edit click also completes the
 // row's own click — which must be suppressed, or loving a track would
 // start playing it.
+//
 // TestTableRowsWithWheelInterceptorRouteAllPointerTargets lays out the full
 // table (including the pass-through wheel interceptor), then exercises a row
 // play click, love/rating controls, and scrollbar drag through the real router.
@@ -292,34 +293,67 @@ func TestTableRowsWithWheelInterceptorRouteAllPointerTargets(t *testing.T) {
 	// actual laid-out cells at the standard test window size.
 	click(f32.Pt(sidebarWidthDp+80, 220))
 	waitFor(t, "full-table row play", func() bool { return plays.Load() == 1 })
-	// Probe the first-row vertical span; exact header height is theme-dependent.
-	for y := float32(120); y <= 320 && s.starRequests.Load() == 0; y += 8 {
-		click(f32.Pt(895, y)) // loved column
+	findTarget := func(x float32, hovered func() bool) f32.Point {
+		t.Helper()
+		for y := float32(120); y < 320; y += 2 {
+			p := f32.Pt(x, y)
+			et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: p})
+			et.frame()
+			if hovered() {
+				return p
+			}
+		}
+		t.Fatal("pointer target not found in table")
+		return f32.Point{}
 	}
-	if s.starRequests.Load() == 0 {
-		t.Fatal("full-table heart request was not routed")
+	click(findTarget(895, func() bool {
+		for i := range a.w.rowLoveBtns {
+			if a.w.rowLoveBtns[i].Hovered() {
+				return true
+			}
+		}
+		return false
+	}))
+	waitFor(t, "full-table heart", func() bool { return s.starRequests.Load() == 1 })
+	click(findTarget(930, func() bool {
+		for i := range a.w.rowStarsBtns {
+			for k := range a.w.rowStarsBtns[i] {
+				if a.w.rowStarsBtns[i][k].Hovered() {
+					return true
+				}
+			}
+		}
+		return false
+	}))
+	waitFor(t, "full-table rating", func() bool { return s.ratingRequests.Load() == 1 })
+	if plays.Load() != 1 {
+		t.Fatal("editing metadata started playback")
 	}
-	for y := float32(120); y <= 320 && s.ratingRequests.Load() == 0; y += 8 {
-		click(f32.Pt(930, y)) // rating stars
-	}
-	if s.ratingRequests.Load() == 0 {
-		t.Fatal("full-table rating request was not routed")
-	}
-	// Probe the scrollbar strip (material reserves a narrow right gutter);
-	// a successful indicator/track drag changes the list position.
-	moved := false
-	for x := float32(windowWidthDp - 40); x < windowWidthDp && !moved; x += 4 {
-		a.w.trackList.Position.First, a.w.trackList.Position.Offset = 0, 0
-		before := a.w.trackList.Position.First*10000 + a.w.trackList.Position.Offset
-		et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(x, 180)})
-		et.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, 180)})
-		et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, 420)})
-		et.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: f32.Pt(x, 420)})
+	// Locate the actual indicator rather than accidentally testing a content drag.
+	var indicator f32.Point
+	found := false
+	for x := float32(windowWidthDp - 40); x < windowWidthDp && !found; x += 2 {
+		indicator = f32.Pt(x, 180)
+		et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: indicator})
 		et.frame()
-		after := a.w.trackList.Position.First*10000 + a.w.trackList.Position.Offset
-		moved = after != before
+		found = a.w.trackList.IndicatorHovered()
 	}
-	if !moved {
+	if !found {
+		t.Fatal("scrollbar indicator is not reachable")
+	}
+	before := a.w.trackList.Position
+	et.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: indicator})
+	et.frame()
+	end := indicator.Add(f32.Pt(0, 200))
+	et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: end})
+	et.frame()
+	if !a.w.trackList.Scrollbar.Dragging() {
+		t.Fatal("scrollbar did not receive drag")
+	}
+	et.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: end})
+	et.frame()
+	after := a.w.trackList.Position
+	if before.First == after.First && before.Offset == after.Offset {
 		t.Fatal("scrollbar drag did not move the full table")
 	}
 }
