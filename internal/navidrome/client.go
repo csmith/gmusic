@@ -20,6 +20,7 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -124,6 +125,25 @@ func (c *Client) Playlist(ctx context.Context, id string) ([]Track, error) {
 	return r.Playlist.Tracks, nil
 }
 
+// Scrobble registers playback of the track with the given id. With
+// submission false the server marks the track "now playing"; with
+// submission true the play is recorded (play counts and statistics). The
+// submission time is always "now". Both flavours go out as an HTTP POST
+// with every parameter — token auth included — form-encoded in the request
+// body, so the authenticated URL carries no secrets at all and the token
+// never appears in a URL (or therefore in any URL-embedding error or log).
+func (c *Client) Scrobble(ctx context.Context, id string, submission bool) error {
+	if id == "" {
+		return errors.New("navidrome: track id is empty")
+	}
+	_, err := c.post(ctx, "scrobble", url.Values{
+		"id":         []string{id},
+		"time":       []string{strconv.FormatInt(time.Now().UnixMilli(), 10)},
+		"submission": []string{strconv.FormatBool(submission)},
+	})
+	return err
+}
+
 // StreamURL returns a pre-authenticated streaming URL for the track with the
 // given id. Each call embeds a fresh salt.
 func (c *Client) StreamURL(id string) (string, error) {
@@ -181,13 +201,70 @@ func (c *Client) get(ctx context.Context, endpoint string, extra url.Values) (*s
 		return nil, transportError(endpoint, err)
 	}
 	defer resp.Body.Close()
+	return decodeEnvelope(endpoint, resp)
+}
 
-	// Use the numeric status only: the reason phrase is server-controlled
-	// text that could reflect request credentials back to us.
+// post performs an authenticated POST against endpoint: every parameter,
+// token auth included, is form-encoded into the request body
+// (application/x-www-form-urlencoded, as Subsonic/OpenSubsonic servers
+// accept alongside the GET query form), leaving the URL free of secrets.
+// The scrobble endpoints use this: play announcements and submissions are
+// writes, and their credentials therefore have no business riding in a
+// URL. The body — which carries the token — is never echoed into an
+// error. Both the HTTP client timeout and ctx bound the request; the
+// response body is size-limited.
+func (c *Client) post(ctx context.Context, endpoint string, extra url.Values) (*subsonicResponse, error) {
+	form, err := c.authForm()
+	if err != nil {
+		return nil, err
+	}
+	for k, vs := range extra {
+		for _, v := range vs {
+			form.Add(k, v)
+		}
+	}
+	u := *c.base
+	u.Path = joinPath(u.Path, "rest", endpoint)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u.String(), strings.NewReader(form.Encode()))
+	if err != nil {
+		// *url.Error embeds the URL; unreachable for the URLs built here,
+		// but never wrap it regardless.
+		return nil, fmt.Errorf("navidrome: build %s request", endpoint)
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, transportError(endpoint, err)
+	}
+	defer resp.Body.Close()
+	return decodeEnvelope(endpoint, resp)
+}
+
+// authForm returns the form values every authenticated request carries: a
+// fresh salt with its token, plus the client identification.
+func (c *Client) authForm() (url.Values, error) {
+	salt, err := newSalt()
+	if err != nil {
+		return nil, fmt.Errorf("navidrome: generate salt: %w", err)
+	}
+	f := url.Values{}
+	f.Set("u", c.username)
+	f.Set("t", token(c.password, salt))
+	f.Set("s", salt)
+	f.Set("v", apiVersion)
+	f.Set("c", clientName)
+	f.Set("f", "json")
+	return f, nil
+}
+
+// decodeEnvelope reads and validates the Subsonic JSON envelope. The
+// numeric status alone is used (the reason phrase is server-controlled
+// text that could reflect request credentials back to us), the body is
+// size-limited, and server error text is reduced to a fixed code name.
+func decodeEnvelope(endpoint string, resp *http.Response) (*subsonicResponse, error) {
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
 		return nil, fmt.Errorf("navidrome: %s returned HTTP status %d", endpoint, resp.StatusCode)
 	}
-
 	var envelope struct {
 		Response subsonicResponse `json:"subsonic-response"`
 	}

@@ -8,7 +8,8 @@
 //
 //	type Track   struct{ ID, Title, Artist, Album string; Duration int; URL string }
 //	type State   struct{ Queue []Track; Index int; Playing, Paused, Loading bool;
-//	                     Position, Duration, Volume float64; Error string }
+//	                     Position, Duration, Volume float64; Error string;
+//	                     PlaySeq uint64 }
 //	type Options struct{ CacheDir, MPVPath string; Volume float64 }
 //
 //	New(ctx, Options) (*Player, error)
@@ -36,6 +37,11 @@
 //     server error is shown instead of mpv's generic decode failure. Server-side
 //     paths are retained to explain missing-file failures.
 //     Prefetch failures are intentionally not surfaced there.
+//   - PlaySeq: bumped once per file load the player actually starts (a play
+//     occurrence). It never changes on seeks, pauses or repeated snapshots,
+//     so consumers can treat any change as a coalescing-proof signal that
+//     a genuine new play began. A load that fails before starting never
+//     announces a new sequence.
 //
 // # Concurrency and responsiveness
 //
@@ -106,6 +112,14 @@ type State struct {
 	Duration float64
 	Volume   float64
 	Error    string
+
+	// PlaySeq identifies the current play occurrence. The player bumps it
+	// once for every file load it actually starts — a Play handover, Next,
+	// Previous (including a restart of the first track) and natural
+	// end-of-file advance. Seeks, pauses and repeated snapshots never
+	// touch it, so any change is proof a new play began, even when a
+	// consumer coalesces snapshots and misses the loading window.
+	PlaySeq uint64
 }
 
 // Options configures New. Zero values select defaults: CacheDir falls back
@@ -793,7 +807,13 @@ func (p *Player) loadCurrent() error {
 	} else {
 		p.curRemote = ""
 	}
-	p.mutate(func(st *State) { st.Loading = true })
+	// The load was accepted: a play occurrence begins. Bumping PlaySeq in
+	// the same mutation as Loading keeps the two atomically ordered for
+	// consumers, and a failed load (the error branch above) never bumps.
+	p.mutate(func(st *State) {
+		st.Loading = true
+		st.PlaySeq++
+	})
 	p.startPrefetch()
 	return nil
 }

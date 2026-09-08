@@ -359,6 +359,101 @@ func TestNextPreviousMoveThroughQueue(t *testing.T) {
 	}
 }
 
+// PlaySeq must behave as a coalescing-proof play identity: exactly one bump
+// per file load actually started, across every path that starts one, and no
+// bump for pauses, no-op transport commands or failed loads.
+func TestPlaySeqTracksPlayOccurrences(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	ctx := context.Background()
+	tracks := sampleQueue("http://media.invalid", 3)
+
+	if err := env.p.Play(ctx, tracks, 0); err != nil {
+		t.Fatalf("Play: %v", err)
+	}
+	st := waitFor(t, env.p, "first play started", func(s State) bool {
+		return s.Playing && !s.Loading
+	})
+	if st.PlaySeq != 1 {
+		t.Fatalf("PlaySeq after first play = %d, want 1", st.PlaySeq)
+	}
+
+	// Pause toggles and repeated snapshots never bump the sequence.
+	if err := env.p.Pause(ctx); err != nil {
+		t.Fatalf("Pause: %v", err)
+	}
+	if err := env.p.Pause(ctx); err != nil {
+		t.Fatalf("resume: %v", err)
+	}
+	if st := env.p.Snapshot(); st.PlaySeq != 1 {
+		t.Errorf("PlaySeq after pause/resume = %d, want 1", st.PlaySeq)
+	}
+
+	// Next, Previous and a restart of the first track each bump exactly once.
+	// The waits include the expected PlaySeq: during a transition the old
+	// track's Playing flag is still up while the index has already moved, so
+	// only the sequence proves the new file actually started.
+	if err := env.p.Next(ctx); err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	st = waitFor(t, env.p, "track 1 playing", func(s State) bool {
+		return s.PlaySeq == 2 && s.Index == 1 && s.Playing && !s.Loading
+	})
+	if st.Index != 1 {
+		t.Errorf("Index = %d, want 1", st.Index)
+	}
+	if err := env.p.Previous(ctx); err != nil {
+		t.Fatalf("Previous: %v", err)
+	}
+	waitFor(t, env.p, "back on track 0", func(s State) bool {
+		return s.PlaySeq == 3 && s.Index == 0 && s.Playing && !s.Loading
+	})
+	if err := env.p.Previous(ctx); err != nil {
+		t.Fatalf("Previous (restart): %v", err)
+	}
+	waitFor(t, env.p, "track 0 restarted", func(s State) bool {
+		return s.PlaySeq == 4 && s.Index == 0 && s.Playing && !s.Loading
+	})
+	if loads := env.mpv.LoadFiles(); len(loads) != 4 {
+		t.Errorf("loadfile count = %d, want 4 (restart must actually reload)", len(loads))
+	}
+
+	// A natural end-of-file advance is a new play occurrence too.
+	env.mpv.EndFile("eof")
+	waitFor(t, env.p, "advanced to track 1", func(s State) bool {
+		return s.PlaySeq == 5 && s.Index == 1 && s.Playing && !s.Loading
+	})
+
+	// A load that fails before starting never announces a new sequence:
+	// the scrobbler keys now-playing on a successful start for the sequence.
+	env.mpv.mu.Lock()
+	env.mpv.failLoadfile = "cannot open"
+	env.mpv.mu.Unlock()
+	if err := env.p.Play(ctx, tracks, 2); err == nil {
+		t.Fatal("Play with failing loadfile: got nil error, want error")
+	}
+	waitFor(t, env.p, "failure surfaced", func(s State) bool { return s.Error != "" })
+	if st := env.p.Snapshot(); st.PlaySeq != 5 {
+		t.Errorf("PlaySeq after failed load = %d, want 5 (failed loads must not bump)", st.PlaySeq)
+	}
+
+	env.mpv.mu.Lock()
+	env.mpv.failLoadfile = ""
+	env.mpv.mu.Unlock()
+	if err := env.p.Play(ctx, tracks, 2); err != nil {
+		t.Fatalf("Play after failure cleared: %v", err)
+	}
+	waitFor(t, env.p, "track 2 playing", func(s State) bool {
+		return s.PlaySeq == 6 && s.Index == 2 && s.Playing && !s.Loading && s.Error == ""
+	})
+
+	// Reaching the end of the queue stops playback without a new play.
+	env.mpv.EndFile("eof")
+	st = waitFor(t, env.p, "end of queue", func(s State) bool { return !s.Playing && !s.Loading })
+	if st.PlaySeq != 6 {
+		t.Errorf("PlaySeq after final EOF = %d, want 6 (queue end is not a play)", st.PlaySeq)
+	}
+}
+
 func TestPlayRejectsInvalidArguments(t *testing.T) {
 	env := newTestPlayer(t, nil)
 	if err := env.p.Play(context.Background(), nil, 0); err == nil {

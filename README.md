@@ -19,6 +19,10 @@ browse your playlists and play them through local mpv playback in a single
 - ReplayGain track tags are applied when a file carries them, with
   clipping prevented by lowering the gain; files without tags play at
   unity gain
+- Navidrome scrobbling: every play is announced as "now playing" when it
+  starts and recorded once it has actually been listened to for min(50% of
+  its duration, 4 minutes) — only tracks longer than 30 seconds count, and
+  seeking or pausing never earns listening time
 
 ## Requirements
 

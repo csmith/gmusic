@@ -30,7 +30,10 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   (volume 70). Saved atomically, dir 0700 / file 0600, **password in
   plaintext by design**
 - `internal/navidrome/` — minimal Subsonic REST client: ping, playlists,
-  playlist tracks, stream URLs (token+salt auth, secrets never in errors)
+  playlist tracks, stream URLs (token+salt auth, secrets never in errors).
+  Scrobbles (now-playing and submissions) go out as HTTP POSTs with every
+  parameter — token auth included — form-encoded in the body, so no secret
+  ever rides in a URL
 - `internal/player/` — mpv-backed playback process: queue, pause/next/prev,
   volume, hybrid stream cache (uncached plays immediately, next tracks
   prefetched, local files preferred); reports state via `Snapshot()` and a
@@ -64,6 +67,15 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 - Stream URLs are resolved once per track when play is pressed (cached in
   `urlCache`) and the whole queue is handed to the player in one call; the
   buffering/prefetch strategy lives entirely in `internal/player`
+- Scrobbling keys off the player's `State.PlaySeq` (bumped once per file
+  load the player starts): any change is a new play occurrence — now-playing
+  (`scrobble`, submission=false) fires once the track actually plays,
+  and the play is recorded (submission=true) once actually listened to for
+  min(50% duration, 4 minutes), tracks ≤30s ineligible. Listening credit is
+  position advance that does not outrun elapsed wall time, so seeks, pauses
+  and wake-from-sleep jumps earn nothing; submissions retry throttled while
+  the play is current, are dropped when superseded or across a reconnect
+  (`playGen` binds scrobbling to the session that resolved the queue)
 - Volume slider changes are debounced (150 ms) before reaching mpv and
   again (1 s) before persisting to the config; debounce timers are stopped
   during shutdown so no save outlives the window. All config saves are

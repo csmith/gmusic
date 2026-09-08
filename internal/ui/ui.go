@@ -10,6 +10,11 @@
 // (connectSeq, playlistsSeq, tracksSeq, playSeq), and playback is also bound
 // to the connection generation so a reconnect drops whatever an older
 // client was still resolving.
+//
+// Scrobbling lives in scrobble.go: watchPlayer feeds each player snapshot
+// into the scrobbler, which announces new plays (submission=false) and
+// records them once actually listened to for min(50% duration, 4 minutes)
+// (submission=true), with seeks and pauses earning nothing.
 package ui
 
 import (
@@ -71,6 +76,11 @@ type state struct {
 
 	client *navidrome.Client
 	gen    int // connection generation; bumped on every successful connect
+	// playGen is the generation whose client resolved the queue the player
+	// is running. Scrobbling only happens while playGen == gen: a queue
+	// resolved by an older session goes silent rather than posting track
+	// ids the live client may not understand.
+	playGen int
 
 	playlists        []navidrome.Playlist
 	playlistsErr     string
@@ -159,6 +169,7 @@ type App struct {
 	playSeq      int
 	ensuring     bool // a player.New attempt is in flight
 	urlCache     map[string]string
+	scr          scrobbler // play tracking for Navidrome scrobbling (a.mu-guarded)
 
 	// Debounce timers fire on timer goroutines; they only read
 	// mutex-guarded fields and are stopped during shutdown so no stale
@@ -186,6 +197,7 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 		theme:        newTheme(defaultColors()),
 		cols:         defaultColors(),
 		lastSelected: -1,
+		scr:          newScrobbler(),
 	}
 	a.st.creds = cfg
 	a.st.conn = connForm
@@ -509,6 +521,7 @@ func (a *App) closeSettings() {
 // held right after a successful (re)connect.
 func (a *App) resetSessionLocked() {
 	a.urlCache = make(map[string]string)
+	a.st.playGen = 0
 	a.st.playlists = nil
 	a.st.playlistsErr = ""
 	a.st.playlistsLoading = false
@@ -698,6 +711,11 @@ func (a *App) playFrom(i int) {
 		queue, resErr := a.resolveQueueLocked(a.st.client, tracks)
 		stale := resErr == nil &&
 			(seq != a.playSeq || tracksSeq != a.tracksSeq || gen != a.st.gen)
+		if resErr == nil && !stale {
+			// The handover will go ahead: this queue belongs to this
+			// session, so scrobbling may proceed for it.
+			a.st.playGen = gen
+		}
 		a.mu.Unlock()
 		if resErr != nil {
 			a.setOpErr("stream: " + sanitizeErr(resErr))
@@ -789,8 +807,16 @@ func (a *App) ensurePlayer() {
 // watchPlayer folds player updates into the UI state. It exits when the
 // player closes its updates channel during shutdown.
 func (a *App) watchPlayer(p *player.Player) {
+	// A fresh player instance starts its PlaySeq from zero, so reset the
+	// scrobbler: a sequence number left over from a previous player must
+	// never be mistaken for this one's plays.
+	a.mu.Lock()
+	a.scr = newScrobbler()
+	a.mu.Unlock()
 	for range p.Updates() {
-		a.update(func(s *state) { s.ps = p.Snapshot() })
+		ps := p.Snapshot()
+		a.update(func(s *state) { s.ps = ps })
+		a.scrobbleTick(ps)
 		a.invalidate()
 	}
 }

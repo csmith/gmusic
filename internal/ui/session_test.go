@@ -22,6 +22,12 @@ type tracksResp struct {
 	fail   bool // respond with HTTP 500
 }
 
+// scrobbleRec is one observed /rest/scrobble request.
+type scrobbleRec struct {
+	id         string
+	submission bool
+}
+
 // fakeServer is a minimal Subsonic server: fixed password (token auth is
 // verified), a mutable playlist/track library, and optional response gates
 // that let a test hold requests open and release them in a chosen order.
@@ -37,10 +43,22 @@ type fakeServer struct {
 	playlistGate chan chan []navidrome.Playlist
 	trackGate    chan tracksResp
 	pingGate     chan bool // non-nil: next ping blocks; released value = auth ok
+	scrobbleGate chan bool // non-nil: next scrobble blocks; released value = ok
 
-	plRequests atomic.Int32
-	trRequests atomic.Int32
-	pingReqs   atomic.Int32
+	plRequests  atomic.Int32
+	trRequests  atomic.Int32
+	pingReqs    atomic.Int32
+	npRequests  atomic.Int32 // submission=false scrobbles
+	subRequests atomic.Int32 // submission=true scrobbles
+
+	scrMu          sync.Mutex
+	scrLog         []scrobbleRec
+	failNowPlaying atomic.Bool
+	failSubmission atomic.Bool
+	// badScrobbleReqs counts scrobble requests that violate the POST form
+	// contract: wrong method, parameters in the URL query, or missing auth
+	// fields in the body. Tests assert it stays at zero.
+	badScrobbleReqs atomic.Int32
 }
 
 func startFakeServer(t *testing.T) *fakeServer {
@@ -108,6 +126,29 @@ func (s *fakeServer) queuePingResponse() chan bool {
 	return ch
 }
 
+// queueScrobbleResponse arms the next scrobble request to block until
+// released through the returned channel; the released value decides ok vs
+// an HTTP 500 failure.
+func (s *fakeServer) queueScrobbleResponse() chan bool {
+	ch := make(chan bool)
+	s.mu.Lock()
+	s.scrobbleGate = ch
+	s.mu.Unlock()
+	return ch
+}
+
+// scrobbleLog returns a copy of every scrobble request seen so far, in
+// arrival order.
+func (s *fakeServer) scrobbleLog() []scrobbleRec {
+	s.scrMu.Lock()
+	defer s.scrMu.Unlock()
+	return append([]scrobbleRec(nil), s.scrLog...)
+}
+
+func (s *fakeServer) setFailNowPlaying(v bool) { s.failNowPlaying.Store(v) }
+
+func (s *fakeServer) setFailSubmission(v bool) { s.failSubmission.Store(v) }
+
 func (s *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/rest/ping":
@@ -160,6 +201,49 @@ func (s *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 			"status":    "ok",
 			"playlists": map[string]any{"playlist": pls},
 		})
+
+	case "/rest/scrobble":
+		// gmusic posts scrobbles: every parameter — token auth included —
+		// is form-encoded in the body and the URL query stays empty.
+		if err := r.ParseForm(); err != nil {
+			s.badScrobbleReqs.Add(1)
+		}
+		body := r.PostForm
+		if r.Method != http.MethodPost || len(r.URL.Query()) != 0 ||
+			body.Get("u") == "" || body.Get("t") == "" || body.Get("s") == "" ||
+			body.Get("v") == "" || body.Get("c") == "" || body.Get("f") != "json" {
+			s.badScrobbleReqs.Add(1)
+		}
+		rec := scrobbleRec{id: body.Get("id"), submission: body.Get("submission") == "true"}
+		s.mu.Lock()
+		gate := s.scrobbleGate
+		s.scrobbleGate = nil // single-shot
+		s.mu.Unlock()
+		// Counted and logged after taking a gate slot, so a test waiting on
+		// the counters knows the request is parked on its release channel.
+		if rec.submission {
+			s.subRequests.Add(1)
+		} else {
+			s.npRequests.Add(1)
+		}
+		s.scrMu.Lock()
+		scrobbles := append(s.scrLog, rec)
+		s.scrLog = scrobbles
+		s.scrMu.Unlock()
+		ok := true
+		if gate != nil {
+			ok = <-gate
+		}
+		switch {
+		case !ok:
+			w.WriteHeader(http.StatusInternalServerError)
+		case rec.submission && s.failSubmission.Load():
+			w.WriteHeader(http.StatusInternalServerError)
+		case !rec.submission && s.failNowPlaying.Load():
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			s.writeSubsonic(w, map[string]any{"status": "ok"})
+		}
 
 	case "/rest/getPlaylist":
 		id := r.URL.Query().Get("id")
