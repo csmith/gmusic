@@ -13,8 +13,9 @@ browse your playlists and play them through local mpv playback in a single
   row, and a Play button that starts the loaded playlist from the top.
   Play counts, ratings and loved marks are exactly what the server last
   reported — gmusic never derives or optimistically bumps them
-- Transport bar: previous / play-pause / next, position and duration, and a
-  volume slider that is debounced to mpv and persisted
+- Transport bar: previous / play-pause / next, position and duration, the
+  current track's loved heart and star rating as reported by the server,
+  and a volume slider that is debounced to mpv and persisted
 - Connection form on first run (and via "Server…" in the sidebar): server
   URL, username and a masked password; credentials are only written to the
   private config file after the server has answered a successful Ping

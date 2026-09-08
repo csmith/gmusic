@@ -636,11 +636,38 @@ func (a *App) layoutTransport(gtx layout.Context) layout.Dimensions {
 						layout.Rigid(spacer(14)),
 						layout.Flexed(1, a.layoutTransportInfo),
 						layout.Rigid(spacer(14)),
+						layout.Rigid(a.layoutTransportMeta),
+						layout.Rigid(spacer(14)),
 						layout.Rigid(a.layoutVolume),
 					)
 				})
 		}),
 	)
+}
+
+// layoutTransportMeta shows the playing track's loved heart and rating
+// stars when its server metadata is known this session; it renders nothing
+// otherwise (no metadata, nothing queued). Display-only here: editing
+// arrives with the interactive controls.
+func (a *App) layoutTransportMeta(gtx layout.Context) layout.Dimensions {
+	if !a.snap.curMetaOK || len(a.snap.ps.Queue) == 0 {
+		return layout.Dimensions{}
+	}
+	return layout.Inset{Right: unit.Dp(2)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				col := a.cols.divider // unloved: the quiet placeholder heart
+				if a.snap.curMeta.IsStarred() {
+					col = a.cols.love
+				}
+				return paintIcon(gtx, col, unit.Dp(14), iconHeart)
+			}),
+			layout.Rigid(spacer(7)),
+			layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				return a.layoutStars(gtx, a.snap.curMeta.Rating, a.cols.accent)
+			}),
+		)
+	})
 }
 
 // layoutTransportInfo shows the current track, the position, or — taking

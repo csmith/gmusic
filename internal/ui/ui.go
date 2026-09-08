@@ -124,8 +124,10 @@ type snapshot struct {
 	playerErr        string
 	ps               player.State
 	opErr            string
-	curCover         string        // cover id of the playing track, "" if unknown
-	curArt           paint.ImageOp // decoded cover for curCover, zero if not fetched
+	curCover         string          // cover id of the playing track, "" if unknown
+	curArt           paint.ImageOp   // decoded cover for curCover, zero if not fetched
+	curMeta          navidrome.Track // playing track's server metadata, valid when curMetaOK
+	curMetaOK        bool            // the playing track's metadata is known this session
 }
 
 // widgets holds every Gio widget. Only the frame goroutine touches it.
@@ -300,7 +302,7 @@ func (a *App) frame(gtx layout.Context) {
 func (a *App) snapshotState() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	cover, art := a.currentArtLocked()
+	meta, metaOK, cover, art := a.currentArtLocked()
 	a.snap = snapshot{
 		conn:             a.st.conn,
 		connecting:       a.st.connecting,
@@ -323,6 +325,8 @@ func (a *App) snapshotState() {
 		opErr:            a.st.opErr,
 		curCover:         cover,
 		curArt:           art,
+		curMeta:          meta,
+		curMetaOK:        metaOK,
 	}
 }
 

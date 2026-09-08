@@ -67,7 +67,9 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 - The track table's play count, rating, loved mark and album track
   position are server-authoritative values from `getPlaylist` entries,
   displayed verbatim; nothing in the UI derives or optimistically bumps
-  them, so they change only through server responses
+  them, so they change only through server responses. The transport bar
+  shows the same metadata for the playing track when the session has it
+  (`snapshot.curMeta`/`curMetaOK`, resolved alongside the album art)
 - Current-track album art (sidebar bottom) is resolved from the playing
   track's `coverArt`/`albumId` metadata (session-wide `metaByID` index,
   replaced wholesale on every track load), fetched with a sequenced

@@ -195,6 +195,53 @@ func TestTableMetadataColumnsRender(t *testing.T) {
 	}
 }
 
+// TestTransportShowsCurrentTrackMeta checks the transport bar's rating and
+// loved display: it renders when the playing track's session metadata is
+// known (reflecting its values) and collapses entirely when it is not.
+func TestTransportShowsCurrentTrackMeta(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	goOnline(a) // queue plays t1
+
+	// No metadata yet: the widget renders nothing and the transport keeps
+	// its bounded shape.
+	if d := a.layoutTransportMeta(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp)); d.Size != (image.Point{}) {
+		t.Fatalf("meta widget without metadata = %v, want empty", d.Size)
+	}
+	d := a.layoutTransport(rigidSlotContext(&op.Ops{}, windowWidthDp, windowHeightDp))
+	if d.Size.Y <= 0 || d.Size.Y > windowHeightDp/4 {
+		t.Fatalf("transport height = %d, want bounded", d.Size.Y)
+	}
+
+	// Metadata known: loved + 4 stars render.
+	a.mu.Lock()
+	a.metaByID = map[string]navidrome.Track{
+		"t1": {ID: "t1", Rating: 4, Starred: "2024-05-01T10:00:00Z", CoverArt: "cv-1"},
+	}
+	a.mu.Unlock()
+	a.snapshotState()
+	if !a.snap.curMetaOK || a.snap.curMeta.Rating != 4 || !a.snap.curMeta.IsStarred() {
+		t.Fatalf("snapshot meta = %+v ok=%v, want loved 4-star track", a.snap.curMeta, a.snap.curMetaOK)
+	}
+	md := a.layoutTransportMeta(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp))
+	if md.Size.X <= 0 || md.Size.Y <= 0 {
+		t.Fatalf("meta widget with metadata = %v, want positive", md.Size)
+	}
+
+	// Unloved, unrated metadata still renders (placeholder heart, dim stars).
+	a.mu.Lock()
+	a.metaByID["t1"] = navidrome.Track{ID: "t1"}
+	a.mu.Unlock()
+	a.snapshotState()
+	if md := a.layoutTransportMeta(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp)); md.Size.X <= 0 {
+		t.Fatal("meta widget with unrated metadata collapsed")
+	}
+
+	// The full frame still fills the window with the widget present.
+	if d := frameApp(a, windowWidthDp, windowHeightDp); d.Size != (image.Pt(windowWidthDp, windowHeightDp)) {
+		t.Errorf("frame with meta = %v", d.Size)
+	}
+}
+
 // TestFillRowListElementSize guards the row background: material.List lays
 // each element out with an effectively unbounded main axis, and a fill that
 // reports Constraints.Max would turn every row into a million-pixel monster

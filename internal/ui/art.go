@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"gioui.org/op/paint"
+
+	"chameth.com/gmusic/internal/navidrome"
 )
 
 // Album art for the current track appears at the bottom of the sidebar.
@@ -29,24 +31,26 @@ const (
 	artRetryDelay = time.Minute
 )
 
-// currentArtLocked resolves the playing track's cover id and the cached
-// decoded cover, if one has been fetched. Call with a.mu held.
-func (a *App) currentArtLocked() (string, paint.ImageOp) {
+// currentArtLocked resolves the playing track's metadata, its cover id and
+// the cached decoded cover, if one has been fetched. ok reports whether the
+// playing track's session metadata is known at all (it may be known even
+// when the track carries no art ids). Call with a.mu held.
+func (a *App) currentArtLocked() (meta navidrome.Track, ok bool, cover string, art paint.ImageOp) {
 	id := nowPlayingID(a.st.ps)
 	if id == "" {
-		return "", paint.ImageOp{}
+		return navidrome.Track{}, false, "", paint.ImageOp{}
 	}
-	tr, ok := a.metaByID[id]
+	meta, ok = a.metaByID[id]
 	if !ok {
 		// The playing track belongs to a list this session has not (or no
 		// longer) loaded: show the placeholder rather than guess.
-		return "", paint.ImageOp{}
+		return navidrome.Track{}, false, "", paint.ImageOp{}
 	}
-	cover := tr.CoverArt
+	cover = meta.CoverArt
 	if cover == "" {
-		cover = tr.AlbumID
+		cover = meta.AlbumID
 	}
-	return cover, a.artCache[cover]
+	return meta, true, cover, a.artCache[cover]
 }
 
 // maybeFetchArt kicks off the cover fetch for the current track when its
