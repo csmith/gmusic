@@ -40,14 +40,29 @@ type Playlist struct {
 	Duration  int    `json:"duration"`
 }
 
-// Track is a single song entry within a playlist.
+// Track is a single song entry within a playlist. PlayCount, Rating,
+// Starred and TrackNum are the server-authoritative metadata shown in the
+// track table; they are never derived locally, so the table only changes
+// through server responses.
+//
+// Rating is the logged-in user's own rating, carried by the userRating
+// JSON field: the Subsonic/OpenSubsonic song schema has no "rating"
+// field at all — the average rating lives in a separate averageRating
+// (float) field that must not be mistaken for the user's own stars.
 type Track struct {
-	ID       string `json:"id"`
-	Title    string `json:"title"`
-	Artist   string `json:"artist"`
-	Album    string `json:"album"`
-	Duration int    `json:"duration"`
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	Artist    string `json:"artist"`
+	Album     string `json:"album"`
+	Duration  int    `json:"duration"`
+	TrackNum  int    `json:"track"`      // position within its album, 0 when unknown
+	PlayCount int64  `json:"playCount"`  // server-recorded play count
+	Rating    int    `json:"userRating"` // 0–5; absent when unrated, so 0 means unrated
+	Starred   string `json:"starred"`    // server timestamp when loved; "" when not
 }
+
+// IsStarred reports whether the track is loved (starred) on the server.
+func (t Track) IsStarred() bool { return t.Starred != "" }
 
 // Client talks to a Navidrome (Subsonic-compatible) server. It is safe for
 // concurrent use.

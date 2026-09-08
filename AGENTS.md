@@ -64,6 +64,10 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   session reset (stream-URL cache, playlists, selection, tracks) under one
   lock, and the selection is tracked by playlist ID so refreshes survive
   reorders
+- The track table's play count, rating, loved mark and album track
+  position are server-authoritative values from `getPlaylist` entries,
+  displayed verbatim; nothing in the UI derives or optimistically bumps
+  them, so they change only through server responses
 - Stream URLs are resolved once per track when play is pressed (cached in
   `urlCache`) and the whole queue is handed to the player in one call; the
   buffering/prefetch strategy lives entirely in `internal/player`

@@ -23,10 +23,31 @@ const (
 	iconPrev
 	iconNext
 	iconRefresh
+	iconHeart
+	iconStar
 
 	iconButtonSizeDp = 36
 	iconSizeDp       = 20
 )
+
+// starPoints is a five-pointed star in the 24-unit design space: outer
+// vertices first, then the inner vertices between them.
+var starPoints = []f32.Point{
+	f32.Pt(12, 2), f32.Pt(14.35, 8.76), f32.Pt(21.51, 8.91), f32.Pt(15.80, 13.24),
+	f32.Pt(17.88, 20.09), f32.Pt(12, 16), f32.Pt(6.12, 20.09), f32.Pt(8.20, 13.24),
+	f32.Pt(2.49, 8.91), f32.Pt(9.65, 8.76),
+}
+
+// heartPoints traces a filled heart: two arcs meeting at a cleft and a
+// point, as cubic curve segments from the bottom tip back around.
+var heartCurves = [][3]f32.Point{
+	{f32.Pt(4, 14.5), f32.Pt(4, 8.8), f32.Pt(4, 8.8)}, // up the left side…
+	{f32.Pt(4, 5.6), f32.Pt(6.4, 3.5), f32.Pt(9, 3.5)},
+	{f32.Pt(10.5, 3.5), f32.Pt(11.5, 4.2), f32.Pt(12, 5.2)}, // …to the cleft
+	{f32.Pt(12.5, 4.2), f32.Pt(13.5, 3.5), f32.Pt(15, 3.5)}, // …and down the right
+	{f32.Pt(17.6, 3.5), f32.Pt(20, 5.6), f32.Pt(20, 8.8)},
+	{f32.Pt(20, 14.5), f32.Pt(12, 21), f32.Pt(12, 21)},
+}
 
 // paintIcon renders one of the known icons centred in a size×size box.
 func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind) layout.Dimensions {
@@ -56,6 +77,9 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 		p.Close()
 		fill(p.End())
 	}
+	poly := func(pts []f32.Point) {
+		tri(pts...)
+	}
 
 	switch kind {
 	case iconPlay:
@@ -81,6 +105,20 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 		p.CubeTo(f32.Pt((12+r)*px, (12+k)*px), f32.Pt((12+k)*px, (12+r)*px), f32.Pt(12*px, (12+r)*px))
 		stroke(p.End(), 2.2*px)
 		tri(f32.Pt(11.2, 5.4), f32.Pt(16.2, 2.6), f32.Pt(16.2, 8.2))
+	case iconStar:
+		poly(starPoints)
+	case iconHeart:
+		var p clip.Path
+		p.Begin(gtx.Ops)
+		p.MoveTo(f32.Pt(12*px, 21*px))
+		for _, c := range heartCurves {
+			p.CubeTo(
+				f32.Pt(c[0].X*px, c[0].Y*px),
+				f32.Pt(c[1].X*px, c[1].Y*px),
+				f32.Pt(c[2].X*px, c[2].Y*px))
+		}
+		p.Close()
+		fill(p.End())
 	}
 	return layout.Dimensions{Size: image.Pt(sz, sz)}
 }

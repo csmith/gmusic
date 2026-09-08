@@ -7,8 +7,12 @@ browse your playlists and play them through local mpv playback in a single
 ## Features
 
 - Playlist sidebar with refresh, showing track counts and total duration
-- Track table (Title / Artist / Album / Time) with click-to-play on any row
-  and a Play button that starts the loaded playlist from the top
+- Track table with Title / Artist / Album — the album column folds in the
+  track's position within the album ("Wavetable · Track 3") — plus loved
+  heart, star rating, play count and duration; click-to-play on any
+  row, and a Play button that starts the loaded playlist from the top.
+  Play counts, ratings and loved marks are exactly what the server last
+  reported — gmusic never derives or optimistically bumps them
 - Transport bar: previous / play-pause / next, position and duration, and a
   volume slider that is debounced to mpv and persisted
 - Connection form on first run (and via "Server…" in the sidebar): server

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"math"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -118,19 +119,15 @@ func friendlyPlayerError(err error) string {
 	return msg
 }
 
-// itoa is strconv.Itoa minus the import in a file full of tiny formatters.
+// itoa formats an integer in decimal.
 func itoa(n int) string {
-	if n == 0 {
-		return "0"
-	}
-	var buf [20]byte
-	i := len(buf)
-	for n > 0 {
-		i--
-		buf[i] = byte('0' + n%10)
-		n /= 10
-	}
-	return string(buf[i:])
+	return itoa64(int64(n))
+}
+
+// itoa64 formats a non-negative-friendly integer in decimal; negative
+// values render with a leading minus sign.
+func itoa64(n int64) string {
+	return strconv.FormatInt(n, 10)
 }
 
 // pad2 zero-pads a two-digit component.

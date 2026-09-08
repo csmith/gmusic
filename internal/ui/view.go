@@ -360,42 +360,81 @@ func (a *App) hDivider(gtx layout.Context) layout.Dimensions {
 	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, h)}
 }
 
-// tableColumns lays out the four shared columns of header and rows so the
-// two always align: they receive the same width constraints.
-func tableColumns(gtx layout.Context, title, artist, album, duration layout.Widget) layout.Dimensions {
+// tableInset is the horizontal gutter shared by the header row and every
+// track row. Both layers wrap tableColumns in it with the same width
+// constraints, which is what makes the column grid line up exactly — the
+// original bug had the header laid out without this gutter, shifting every
+// label left of its column.
+var tableInset = layout.Inset{Left: unit.Dp(16), Right: unit.Dp(16)}
+
+// cellPad is the padding inside every text cell, header and row alike;
+// shared padding keeps the glyphs of both layers flush within a column.
+var cellPad = layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Right: unit.Dp(8)}
+
+// tableColumns lays out the shared columns of header and rows so the two
+// always align: they receive the same width constraints and the same inset
+// and cell padding. The metadata columns (loved, rating, plays, duration)
+// are rigid so star and heart glyphs never squish; the three text columns
+// share what remains, weighted (Flexed weights are relative, not absolute).
+// cells holds exactly seven widgets in column order; see tableHeaderCells
+// and tableRowCells.
+func tableColumns(gtx layout.Context, cells ...layout.Widget) layout.Dimensions {
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(0.32, title),
-		layout.Flexed(0.26, artist),
-		layout.Flexed(0.26, album),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			w := gtx.Dp(72)
-			gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-			return duration(gtx)
-		}),
+		layout.Flexed(0.38, cells[0]),
+		layout.Flexed(0.31, cells[1]),
+		layout.Flexed(0.31, cells[2]),
+		layout.Rigid(rigidWidth(gtx.Dp(26), cells[3])),
+		layout.Rigid(rigidWidth(gtx.Dp(72), cells[4])),
+		layout.Rigid(rigidWidth(gtx.Dp(48), cells[5])),
+		layout.Rigid(rigidWidth(gtx.Dp(56), cells[6])),
 	)
+}
+
+// rigidWidth lays w out in a fixed-width cell.
+func rigidWidth(w int, inner layout.Widget) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+		return inner(gtx)
+	}
 }
 
 func (a *App) layoutTableHeader(gtx layout.Context) layout.Dimensions {
-	return tableColumns(gtx,
-		a.headerCell("Title"),
-		a.headerCell("Artist"),
-		a.headerCell("Album"),
-		func(gtx layout.Context) layout.Dimensions {
-			t := material.Caption(a.theme, "Time")
-			t.Color = a.cols.secondary
-			t.Alignment = text.End
-			t.MaxLines = 1
-			return layout.UniformInset(unit.Dp(6)).Layout(gtx, t.Layout)
-		},
-	)
+	return tableInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return tableColumns(gtx, a.tableHeaderCells()...)
+	})
 }
 
-func (a *App) headerCell(s string) layout.Widget {
+// tableHeaderCells returns the header layer's column widgets. Index order
+// matches tableRowCells; there is no "#" column — the album position lives
+// in the album cell's text.
+func (a *App) tableHeaderCells() []layout.Widget {
+	return []layout.Widget{
+		a.headerCell("Title", text.Start),
+		a.headerCell("Artist", text.Start),
+		a.headerCell("Album", text.Start),
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return paintIcon(gtx, a.cols.secondary, unit.Dp(11), iconHeart)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return a.layoutStars(gtx, -1, a.cols.secondary)
+			})
+		},
+		a.headerCell("Plays", text.End),
+		a.headerCell("Time", text.End),
+	}
+}
+
+// headerCell renders a header label with the shared cell padding.
+func (a *App) headerCell(s string, align text.Alignment) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		t := material.Caption(a.theme, s)
 		t.Color = a.cols.secondary
+		t.Alignment = align
 		t.MaxLines = 1
-		return layout.UniformInset(unit.Dp(6)).Layout(gtx, t.Layout)
+		return cellPad.Layout(gtx, t.Layout)
 	}
 }
 
@@ -418,7 +457,15 @@ func (a *App) layoutTableRows(gtx layout.Context) layout.Dimensions {
 			return t.Layout(gtx)
 		})
 	}
-	return material.List(a.theme, &a.w.trackList).Layout(gtx, len(s.tracks), a.layoutTrackRow)
+	return a.trackListStyle().Layout(gtx, len(s.tracks), a.layoutTrackRow)
+}
+
+func (a *App) trackListStyle() material.ListStyle {
+	list := material.List(a.theme, &a.w.trackList)
+	// Rows must have the same available width as the header. The shared
+	// right gutter accommodates the scrollbar without covering cell text.
+	list.AnchorStrategy = material.Overlay
+	return list
 }
 
 func (a *App) layoutTrackRow(gtx layout.Context, i int) layout.Dimensions {
@@ -434,22 +481,79 @@ func (a *App) layoutTrackRow(gtx layout.Context, i int) layout.Dimensions {
 	}
 	return cl.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
 		return fillRow(gtx, bg, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(gtx,
+			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
-					return tableColumns(gtx,
-						a.tableCell(tr.Title, a.cols.primary),
-						a.tableCell(tr.Artist, a.cols.secondary),
-						a.tableCell(tr.Album, a.cols.secondary),
-						func(gtx layout.Context) layout.Dimensions {
-							t := material.Caption(a.theme, formatDuration(tr.Duration))
-							t.Color = a.cols.secondary
-							t.Alignment = text.End
-							return t.Layout(gtx)
-						},
-					)
+					return tableInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+						return tableColumns(gtx, a.tableRowCells(i)...)
+					})
 				})
 		})
 	})
+}
+
+// tableRowCells returns row i's column widgets. Index order matches
+// tableHeaderCells, and both layers go through tableColumns with identical
+// constraints, insets and cell padding, so each header sits exactly above
+// its column.
+func (a *App) tableRowCells(i int) []layout.Widget {
+	tr := a.snap.tracks[i]
+	return []layout.Widget{
+		a.tableCell(tr.Title, a.cols.primary),
+		a.tableCell(tr.Artist, a.cols.secondary),
+		a.tableCell(albumLabel(tr.Album, tr.TrackNum), a.cols.secondary),
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				col := a.cols.divider // unloved: a quiet placeholder heart
+				if tr.IsStarred() {
+					col = a.cols.love
+				}
+				return paintIcon(gtx, col, unit.Dp(11), iconHeart)
+			})
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return a.layoutStars(gtx, tr.Rating, a.cols.accent)
+			})
+		},
+		a.playsCell(tr.PlayCount),
+		func(gtx layout.Context) layout.Dimensions {
+			t := material.Caption(a.theme, formatDuration(tr.Duration))
+			t.Color = a.cols.secondary
+			t.Alignment = text.End
+			return cellPad.Layout(gtx, t.Layout)
+		},
+	}
+}
+
+// playsCell renders the server-provided play count. It is displayed exactly
+// as the server last reported it — never incremented locally.
+func (a *App) playsCell(count int64) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		t := material.Caption(a.theme, itoa64(count))
+		t.Color = a.cols.secondary
+		t.Alignment = text.End
+		return cellPad.Layout(gtx, t.Layout)
+	}
+}
+
+// layoutStars paints five small stars: the first filled are shown in col,
+// the remainder in the dim divider tone. A filled count below 0 renders the
+// neutral header row (all stars in the given colour).
+func (a *App) layoutStars(gtx layout.Context, filled int, col color.NRGBA) layout.Dimensions {
+	children := make([]layout.FlexChild, 0, 9)
+	for k := 0; k < 5; k++ {
+		c := a.cols.divider
+		if filled < 0 || k < filled {
+			c = col
+		}
+		if k > 0 {
+			children = append(children, layout.Rigid(spacer(1)))
+		}
+		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return paintIcon(gtx, c, unit.Dp(10), iconStar)
+		}))
+	}
+	return layout.Flex{}.Layout(gtx, children...)
 }
 
 func (a *App) tableCell(s string, col color.NRGBA) layout.Widget {
@@ -458,7 +562,7 @@ func (a *App) tableCell(s string, col color.NRGBA) layout.Widget {
 		t.Color = col
 		t.MaxLines = 1
 		t.Truncator = "…"
-		return t.Layout(gtx)
+		return cellPad.Layout(gtx, t.Layout)
 	}
 }
 
@@ -637,6 +741,22 @@ func nowPlayingText(ps player.State) string {
 		return track.Title
 	}
 	return track.Title + " — " + track.Artist
+}
+
+// albumLabel renders the album column's text: the album name with the
+// track's position folded in — "Wavetable · Track 3" — replacing the old
+// standalone "#" column, whose narrow right-aligned digits kept touching
+// the title column. A track with no known position shows the album alone;
+// an album-less track shows just its position.
+func albumLabel(album string, trackNum int) string {
+	switch {
+	case trackNum <= 0:
+		return album
+	case album == "":
+		return "Track " + itoa(trackNum)
+	default:
+		return album + " · Track " + itoa(trackNum)
+	}
 }
 
 // nowPlayingTrack returns the queue entry the player is positioned on.

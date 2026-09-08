@@ -22,6 +22,7 @@ type colors struct {
 	hoverBg    color.NRGBA
 	selectedBg color.NRGBA
 	playingBg  color.NRGBA
+	love       color.NRGBA
 }
 
 func defaultColors() colors {
@@ -37,6 +38,7 @@ func defaultColors() colors {
 		hoverBg:    color.NRGBA{R: 0xcd, G: 0xdd, B: 0xf4, A: 0x14},
 		selectedBg: color.NRGBA{R: 0x89, G: 0xb4, B: 0xfa, A: 0x2e},
 		playingBg:  color.NRGBA{R: 0x89, G: 0xb4, B: 0xfa, A: 0x24},
+		love:       hexColor(0xf5c2e7),
 	}
 }
 

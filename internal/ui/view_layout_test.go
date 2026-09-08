@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"testing"
 	"time"
@@ -48,9 +49,9 @@ func goOnline(a *App) {
 		{ID: "pl2", Name: "Focus", SongCount: 3, Duration: 900},
 	}
 	a.st.tracks = []navidrome.Track{
-		{ID: "t1", Title: "Slow Tide", Artist: "Mock Artist A", Album: "Wavetable", Duration: 300},
-		{ID: "t2", Title: "Glass Harbour", Artist: "Mock Artist B", Album: "Wavetable", Duration: 310},
-		{ID: "t3", Title: "Northern Lights", Artist: "Mock Artist C", Album: "Long Play", Duration: 290},
+		{ID: "t1", Title: "Slow Tide", Artist: "Mock Artist A", Album: "Wavetable", Duration: 300, TrackNum: 3},
+		{ID: "t2", Title: "Glass Harbour", Artist: "Mock Artist B", Album: "Wavetable", Duration: 310, TrackNum: 4},
+		{ID: "t3", Title: "Northern Lights", Artist: "Mock Artist C", Album: "Long Play", Duration: 290, TrackNum: 1},
 	}
 	a.st.tracksPlaylist = "Chill Mix"
 	a.st.selected = 0
@@ -140,6 +141,56 @@ func TestSidebarFixedWidth(t *testing.T) {
 	}
 	if d.Size.Y > windowHeightDp {
 		t.Errorf("sidebar height = %d, exceeds offered %d", d.Size.Y, windowHeightDp)
+	}
+}
+
+// TestTableMetadataColumnsRender checks the metadata columns end to end:
+// a populated table with album positions, loved hearts, ratings and play
+// counts renders every row inside the offered width with a bounded height,
+// whether the metadata is set or at its zero values.
+func TestTableMetadataColumnsRender(t *testing.T) {
+	for name, trs := range map[string][]navidrome.Track{
+		"with-metadata": {
+			{ID: "t1", Title: "Slow Tide", Artist: "A", Album: "Wavetable", Duration: 300,
+				TrackNum: 3, PlayCount: 12, Rating: 4, Starred: "2024-05-01T10:00:00Z"},
+			{ID: "t2", Title: "Glass Harbour", Artist: "B", Album: "Wavetable", Duration: 310,
+				TrackNum: 4},
+		},
+		"zero-metadata": {
+			{ID: "t1", Title: "Slow Tide", Artist: "A", Album: "Wavetable", Duration: 300},
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := newTestApp(t, config.Config{})
+			goOnline(a)
+			a.mu.Lock()
+			a.st.tracks = trs
+			a.mu.Unlock()
+			a.snapshotState()
+
+			// The whole window still renders and fills exactly.
+			d := frameApp(a, windowWidthDp, windowHeightDp)
+			if want := image.Pt(windowWidthDp, windowHeightDp); d.Size != want {
+				t.Errorf("root = %v, want %v", d.Size, want)
+			}
+
+			// Each row is laid out in the table's width and stays a row.
+			var ops op.Ops
+			gtx := headlessContext(&ops, windowWidthDp, windowHeightDp)
+			gtx.Constraints = layout.Constraints{
+				Min: image.Point{},
+				Max: image.Pt(windowWidthDp-sidebarWidthDp, layoutListInf),
+			}
+			for i := range trs {
+				rd := a.layoutTrackRow(gtx, i)
+				if rd.Size.X != windowWidthDp-sidebarWidthDp {
+					t.Errorf("row %d width = %d, want %d", i, rd.Size.X, windowWidthDp-sidebarWidthDp)
+				}
+				if rd.Size.Y <= 0 || rd.Size.Y > 200 {
+					t.Errorf("row %d height = %d, want a bounded positive row", i, rd.Size.Y)
+				}
+			}
+		})
 	}
 }
 
@@ -256,5 +307,202 @@ func TestTransportBoundedWithAndWithoutQueue(t *testing.T) {
 			t.Errorf("%s transport height = %d, want a bounded bar in (0, %d]",
 				d.name, d.h, windowHeightDp/4)
 		}
+	}
+}
+
+// ---------------------------------------------------------------------------
+// Live-test regression guards (layout constraints and rendered geometry)
+// ---------------------------------------------------------------------------
+
+// columnProbe records the constraints each wrapped widget received and the
+// dimensions it reported. Entries are tagged with the column index because
+// Flex invokes rigid children before flexed ones — recorded order is call
+// order, not visual order — and reorders them by column for comparison.
+type columnProbe struct {
+	cons  []layout.Constraints
+	dims  []layout.Dimensions
+	byCol map[int]int // column index -> recorded position
+}
+
+func (p *columnProbe) wrap(col int, w layout.Widget) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		if p.byCol == nil {
+			p.byCol = make(map[int]int)
+		}
+		p.byCol[col] = len(p.dims)
+		p.cons = append(p.cons, gtx.Constraints)
+		d := w(gtx)
+		p.dims = append(p.dims, d)
+		return d
+	}
+}
+
+// at returns the recorded facts for visual column col.
+func (p *columnProbe) at(col int) (layout.Constraints, layout.Dimensions) {
+	i := p.byCol[col]
+	return p.cons[i], p.dims[i]
+}
+
+// tableAreaContext hands out what the header (a Rigid child of the tracks
+// Flex) and the rows (material.List elements) both see: the full tracks-area
+// width on the cross axis and an effectively unbounded main axis.
+func tableAreaContext(ops *op.Ops, tableW int) layout.Context {
+	gtx := headlessContext(ops, tableW, windowHeightDp)
+	gtx.Constraints = layout.Constraints{
+		Min: image.Pt(tableW, 0),
+		Max: image.Pt(tableW, layoutListInf),
+	}
+	return gtx
+}
+
+// TestTableHeaderAlignsWithRows is the regression test for the live-test
+// report that header labels sat left of their columns: the header was laid
+// out without the rows' 16 dp gutter and with different cell padding. Both
+// layers must go through the identical inset + column layout and come out
+// with identical per-column constraints, widths and x origins.
+func TestTableHeaderAlignsWithRows(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	goOnline(a)
+
+	tableW := windowWidthDp - sidebarWidthDp
+	lay := func(cells []layout.Widget, p *columnProbe) layout.Dimensions {
+		wrapped := make([]layout.Widget, len(cells))
+		for k, c := range cells {
+			wrapped[k] = p.wrap(k, c)
+		}
+		var ops op.Ops
+		gtx := tableAreaContext(&ops, tableW)
+		return tableInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return tableColumns(gtx, wrapped...)
+		})
+	}
+
+	var hp, rp columnProbe
+	hd := lay(a.tableHeaderCells(), &hp)
+	rd := lay(a.tableRowCells(0), &rp)
+
+	if hd.Size.X != tableW || rd.Size.X != tableW {
+		t.Errorf("header/row width = %d/%d, want %d", hd.Size.X, rd.Size.X, tableW)
+	}
+	if len(hp.dims) == 0 || len(hp.dims) != len(rp.dims) {
+		t.Fatalf("probed %d header cells vs %d row cells", len(hp.dims), len(rp.dims))
+	}
+
+	// Columns in visual order: title, artist, album, loved, rating, plays,
+	// duration.
+	hx, rx := 0, 0
+	for col := 0; col < len(hp.dims); col++ {
+		hc, hd2 := hp.at(col)
+		rc, rd2 := rp.at(col)
+		if hc != rc {
+			t.Errorf("column %d constraints differ: header %+v, row %+v", col, hc, rc)
+		}
+		if hd2.Size.X <= 0 || hd2.Size.Y <= 0 {
+			t.Errorf("header column %d = %v, want nonzero geometry", col, hd2.Size)
+		}
+		if rd2.Size.X <= 0 || rd2.Size.Y <= 0 {
+			t.Errorf("row column %d = %v, want nonzero geometry", col, rd2.Size)
+		}
+		if hd2.Size.X != rd2.Size.X {
+			t.Errorf("column %d width: header %d, row %d", col, hd2.Size.X, rd2.Size.X)
+		}
+		if hx != rx {
+			t.Errorf("column %d x-origin: header %d, row %d — layers misaligned", col, hx, rx)
+		}
+		hx += hd2.Size.X
+		rx += rd2.Size.X
+	}
+
+	// The album-position column is gone: seven cells, led by the three
+	// wide text columns — not a narrow "#" gutter touching the title.
+	if len(hp.dims) != 7 {
+		t.Fatalf("table has %d columns, want 7", len(hp.dims))
+	}
+	if _, d := hp.at(0); d.Size.X < tableW/4 {
+		t.Errorf("title column width %d, want a wide flexed text column", d.Size.X)
+	}
+}
+
+// TestAlbumLabel covers the album cell text: the album position is folded
+// into the album text instead of a standalone "#" column.
+func TestAlbumLabel(t *testing.T) {
+	cases := []struct {
+		album string
+		n     int
+		want  string
+	}{
+		{"Wavetable", 3, "Wavetable · Track 3"},
+		{"Wavetable", 1, "Wavetable · Track 1"},
+		{"Wavetable", 0, "Wavetable"},
+		{"Wavetable", -1, "Wavetable"},
+		{"", 7, "Track 7"},
+		{"", 0, ""},
+	}
+	for _, c := range cases {
+		if got := albumLabel(c.album, c.n); got != c.want {
+			t.Errorf("albumLabel(%q, %d) = %q, want %q", c.album, c.n, got, c.want)
+		}
+	}
+}
+
+// TestRootFrameNarrowLayouts checks reduced window sizes: the frame must
+// still fill the window, keep the transport a bounded bar, and lay the
+// table out without panic. At 700×500 the tracks area still fits the rigid
+// metadata columns; at 360×640 the fixed sidebar leaves a cramped strip
+// where the flexed text columns collapse to nothing — tolerated (metadata
+// glyphs never squish), but it must stay stable and aligned.
+func TestRootFrameNarrowLayouts(t *testing.T) {
+	for _, sz := range []image.Point{{X: 700, Y: 500}, {X: 360, Y: 640}} {
+		name := fmt.Sprintf("%dx%d", sz.X, sz.Y)
+		t.Run(name, func(t *testing.T) {
+			a := newTestApp(t, config.Config{})
+			goOnline(a)
+
+			d := frameApp(a, sz.X, sz.Y)
+			if d.Size != sz {
+				t.Errorf("root = %v, want %v", d.Size, sz)
+			}
+			td := a.layoutTransport(rigidSlotContext(&op.Ops{}, sz.X, sz.Y))
+			if td.Size.Y <= 0 || td.Size.Y > sz.Y/2 {
+				t.Errorf("transport height = %d at %s, want a bounded bar", td.Size.Y, name)
+			}
+
+			// Header and row still agree at the narrower width.
+			tableW := sz.X - sidebarWidthDp
+			if tableW <= 0 {
+				t.Fatalf("no tracks area at %s", name)
+			}
+			lay := func(cells []layout.Widget, p *columnProbe) layout.Dimensions {
+				wrapped := make([]layout.Widget, len(cells))
+				for k, c := range cells {
+					wrapped[k] = p.wrap(k, c)
+				}
+				var ops op.Ops
+				gtx := tableAreaContext(&ops, tableW)
+				return tableInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					return tableColumns(gtx, wrapped...)
+				})
+			}
+			var hp, rp columnProbe
+			hd := lay(a.tableHeaderCells(), &hp)
+			rd := lay(a.tableRowCells(0), &rp)
+			if hd.Size.X != tableW || rd.Size.X != tableW {
+				t.Errorf("%s: header/row width = %d/%d, want %d", name, hd.Size.X, rd.Size.X, tableW)
+			}
+			hx, rx := 0, 0
+			for col := 0; col < len(hp.dims); col++ {
+				_, hd2 := hp.at(col)
+				_, rd2 := rp.at(col)
+				if hd2.Size.X != rd2.Size.X {
+					t.Errorf("%s: column %d width header %d != row %d",
+						name, col, hd2.Size.X, rd2.Size.X)
+				}
+				if hx != rx {
+					t.Errorf("%s: column %d origins diverge (header %d, row %d)", name, col, hx, rx)
+				}
+				hx += hd2.Size.X
+				rx += rd2.Size.X
+			}
+		})
 	}
 }

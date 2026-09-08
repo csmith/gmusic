@@ -241,3 +241,21 @@ func TestTransportErrPrecedence(t *testing.T) {
 		t.Errorf("transportErr last resort = %q, want player state error", got)
 	}
 }
+
+func TestItoa64(t *testing.T) {
+	cases := map[int64]string{
+		0: "0", 1: "1", 9: "9", 12: "12", 12345: "12345",
+		-1: "-1", -42: "-42",
+		9223372036854775807:  "9223372036854775807",
+		-9223372036854775808: "-9223372036854775808",
+	}
+	for in, want := range cases {
+		if got := itoa64(in); got != want {
+			t.Errorf("itoa64(%d) = %q, want %q", in, got, want)
+		}
+	}
+	// itoa delegates to the same formatter.
+	if got := itoa(365); got != "365" {
+		t.Errorf("itoa(365) = %q, want 365", got)
+	}
+}
