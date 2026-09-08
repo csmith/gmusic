@@ -177,16 +177,6 @@ func restoreEditedField(tr, prev navidrome.Track, kind editKind) navidrome.Track
 
 // trackHasEditValue reports whether tr already carries the value an edit
 // of the given kind would set.
-func editFieldValue(tr navidrome.Track, kind editKind) int {
-	if kind == editRating {
-		return tr.Rating
-	}
-	if tr.IsStarred() {
-		return 1
-	}
-	return 0
-}
-
 func trackHasEditValue(tr navidrome.Track, kind editKind, value int) bool {
 	if kind == editRating {
 		return tr.Rating == value
