@@ -2,6 +2,7 @@ package player
 
 import (
 	"context"
+	"math"
 	"slices"
 	"testing"
 	"time"
@@ -164,5 +165,99 @@ func TestCueValidatesArguments(t *testing.T) {
 	}
 	if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 2), 2, 0); err == nil {
 		t.Error("Cue with out-of-range index: got nil error, want one")
+	}
+}
+
+// If mpv rejects the pause=true property, Cue must fail WITHOUT loading:
+// the pause is what guarantees a cued restore never auto-plays, so a load
+// that goes out on an unconfirmed pause could start making noise on its own.
+func TestCueRefusesToLoadWhenPauseCannotBeSet(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	env.mpv.SetFailSetPause("error setting property")
+	if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 2), 1, 30); err == nil {
+		t.Fatal("Cue with rejected pause set: got nil error, want one")
+	}
+	if got := env.mpv.LoadFiles(); len(got) != 0 {
+		t.Errorf("loadfile targets = %v, want none (no load without a guaranteed pause)", got)
+	}
+	if env.mpv.Paused() {
+		t.Error("mpv pause property = true, want false (rejection leaves it untouched)")
+	}
+	st := env.p.Snapshot()
+	if len(st.Queue) != 0 || st.Playing || st.Paused || st.Loading || st.PlaySeq != 0 {
+		t.Errorf("state after failed Cue = %+v, want the previous (idle) state untouched", st)
+	}
+
+	// Once mpv cooperates again, the same Cue works and stays paused.
+	env.mpv.SetFailSetPause("")
+	q := sampleQueue("http://media.invalid", 2)
+	if err := env.p.Cue(context.Background(), q, 1, 30); err != nil {
+		t.Fatalf("Cue after clearing the rejection: %v", err)
+	}
+	waitForStateOn(t, env, "retried cued seek applied", func(s State) bool {
+		return s.Index == 1 && s.Playing && s.Paused && !s.Loading
+	}, func() bool { return slices.Equal(env.mpv.Seeks(), []float64{30}) })
+	if !env.mpv.Paused() {
+		t.Error("mpv pause property = false, want true after retried Cue")
+	}
+}
+
+// Without a valid duration the player cannot bound a seek: seeking to the
+// saved position unbounded could park the file at or past its end, where
+// resuming instantly advances the queue. The seek must be skipped and the
+// file left cued at its start.
+func TestCueSkipsSeekWhenDurationInvalid(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	env.mpv.SetDuration(0) // success reply carrying an invalid duration
+	if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, 30); err != nil {
+		t.Fatalf("Cue: %v", err)
+	}
+	waitFor(t, env.p, "cued at start with invalid duration", func(s State) bool {
+		return s.Playing && s.Paused && !s.Loading && s.Position == 0
+	})
+	if got := env.mpv.Seeks(); len(got) != 0 {
+		t.Errorf("seeks = %v, want none (duration unknown)", got)
+	}
+	if st := env.p.Snapshot(); st.Duration != 0 {
+		t.Errorf("Duration = %v, want 0", st.Duration)
+	}
+}
+
+// A failing duration query must equally skip the seek, never fall through
+// to an unbounded one.
+func TestCueSkipsSeekWhenDurationQueryFails(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	env.mpv.SetFailDuration(true)
+	if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, 30); err != nil {
+		t.Fatalf("Cue: %v", err)
+	}
+	waitFor(t, env.p, "cued at start with failed duration query", func(s State) bool {
+		return s.Playing && s.Paused && !s.Loading && s.Position == 0
+	})
+	if got := env.mpv.Seeks(); len(got) != 0 {
+		t.Errorf("seeks = %v, want none (duration unavailable)", got)
+	}
+}
+
+// A position that is not a usable finite number must never arm a seek:
+// NaN survives naive range checks, and an infinite position would seek
+// unbounded. Both cue at the start instead.
+func TestCueNonFinitePositionCuesAtStart(t *testing.T) {
+	for name, pos := range map[string]float64{"NaN": math.NaN(), "+Inf": math.Inf(1)} {
+		t.Run(name, func(t *testing.T) {
+			env := newTestPlayer(t, nil)
+			if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, pos); err != nil {
+				t.Fatalf("Cue: %v", err)
+			}
+			waitFor(t, env.p, "cued at start", func(s State) bool {
+				return s.Playing && s.Paused && !s.Loading && s.Position == 0
+			})
+			if got := env.mpv.Seeks(); len(got) != 0 {
+				t.Errorf("seeks = %v, want none", got)
+			}
+			if st := env.p.Snapshot(); st.Position != 0 {
+				t.Errorf("Position = %v, want 0", st.Position)
+			}
+		})
 	}
 }

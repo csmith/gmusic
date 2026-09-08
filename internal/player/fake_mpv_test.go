@@ -48,6 +48,8 @@ type fakeMPV struct {
 	loadedCount  int
 	autoLoad     bool
 	failLoadfile string // when set, loadfile replies with this error text
+	failSetPause string // when set, set_property pause replies with this error text and applies nothing
+	failDuration bool   // when set, get_property duration replies "property unavailable"
 	loads        []string
 	seeks        []float64
 	observed     map[uint64]string
@@ -144,6 +146,15 @@ func (f *fakeMPV) handle(cmd []any, id uint64) {
 	case "set_property":
 		if len(cmd) >= 3 {
 			prop, _ := cmd[1].(string)
+			f.mu.Lock()
+			failPause := prop == "pause" && f.failSetPause != ""
+			failMsg := f.failSetPause
+			f.mu.Unlock()
+			if failPause {
+				// Real mpv leaves the property untouched when it rejects.
+				f.reply(id, nil, failMsg)
+				return
+			}
 			f.applyProperty(prop, cmd[2])
 			if prop == "pause" {
 				f.mu.Lock()
@@ -192,8 +203,9 @@ func (f *fakeMPV) handle(cmd []any, id uint64) {
 		case "duration":
 			data, ok = f.duration, true
 		}
+		fail := ok && f.failDuration
 		f.mu.Unlock()
-		if !ok {
+		if !ok || fail {
 			f.reply(id, nil, "property unavailable")
 			return
 		}
@@ -264,6 +276,32 @@ func (f *fakeMPV) SetAutoLoad(v bool) {
 	f.mu.Lock()
 	f.autoLoad = v
 	f.mu.Unlock()
+}
+
+// SetFailSetPause makes set_property pause fail with the given mpv error
+// text, leaving the pause property untouched — a rejection by the real
+// player. An empty string restores normal behaviour.
+func (f *fakeMPV) SetFailSetPause(msg string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failSetPause = msg
+}
+
+// SetDuration overrides the duration get_property reports and the one
+// announced on file-loaded. A non-positive value makes the duration invalid
+// (a success reply carrying it, like the fake cannot convey NaN over JSON).
+func (f *fakeMPV) SetDuration(v float64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.duration = v
+}
+
+// SetFailDuration makes get_property duration reply "property unavailable",
+// as real mpv does before a file is loaded.
+func (f *fakeMPV) SetFailDuration(v bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failDuration = v
 }
 
 // LoadNow emits the file-loaded sequence for the current file on demand,
