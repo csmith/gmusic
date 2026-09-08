@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"image/color"
+	"strings"
 	"testing"
 	"time"
 
@@ -72,6 +73,7 @@ func goOnline(a *App) {
 	// Component-level tests below call layout functions directly, skipping
 	// the handleEvents pass that normally keeps row clickables in sync.
 	a.ensureRowWidgets()
+	a.ensureRowEditWidgets()
 }
 
 // rigidSlotContext reproduces what a vertical Flex hands its Rigid children:
@@ -473,25 +475,60 @@ func TestTableHeaderAlignsWithRows(t *testing.T) {
 	}
 }
 
-// TestAlbumLabel covers the album cell text: the album position is folded
-// into the album text instead of a standalone "#" column.
-func TestAlbumLabel(t *testing.T) {
-	cases := []struct {
-		album string
-		n     int
-		want  string
-	}{
-		{"Wavetable", 3, "Wavetable · Track 3"},
-		{"Wavetable", 1, "Wavetable · Track 1"},
-		{"Wavetable", 0, "Wavetable"},
-		{"Wavetable", -1, "Wavetable"},
-		{"", 7, "Track 7"},
-		{"", 0, ""},
+// TestAlbumCell renders the album column's two-part cell: the muted "#N"
+// position tag before the album name, the album alone without a position,
+// and just the tag for an album-less track. Every variant must fill the
+// album column's exact width — the shared column grid depends on cells
+// reporting their whole allocated share — and keep a bounded, row-friendly
+// height. A long album name truncates within the share.
+func TestAlbumCell(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	goOnline(a)
+
+	// Capture the constraints tableColumns actually hands the album cell.
+	tableW := windowWidthDp - sidebarWidthDp
+	var rp columnProbe
+	wrapped := make([]layout.Widget, 7)
+	for k, c := range a.tableRowCells(0) {
+		wrapped[k] = rp.wrap(k, c)
 	}
-	for _, c := range cases {
-		if got := albumLabel(c.album, c.n); got != c.want {
-			t.Errorf("albumLabel(%q, %d) = %q, want %q", c.album, c.n, got, c.want)
+	var ops op.Ops
+	gtx := tableAreaContext(&ops, tableW)
+	tableInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return tableColumns(gtx, wrapped...)
+	})
+	ac, _ := rp.at(2)
+	share := ac.Min.X
+	if share <= 0 || share >= tableW {
+		t.Fatalf("album column share = %d, want a bounded flexed share of %d", share, tableW)
+	}
+
+	for name, cell := range map[string]layout.Widget{
+		"album+position": a.albumCell("Wavetable", 3),
+		"album-only":     a.albumCell("Wavetable", 0),
+		"position-only":  a.albumCell("", 7),
+		"empty":          a.albumCell("", 0),
+	} {
+		var ops op.Ops
+		gtx := headlessContext(&ops, windowWidthDp, windowHeightDp)
+		gtx.Constraints = ac
+		d := cell(gtx)
+		if d.Size.X != share {
+			t.Errorf("%s: album cell width = %d, want the full column share %d", name, d.Size.X, share)
 		}
+		if d.Size.Y <= 0 || d.Size.Y > 60 {
+			t.Errorf("%s: album cell height = %d, want a bounded positive row cell", name, d.Size.Y)
+		}
+	}
+
+	// A long album name truncates without pushing the cell wider than the
+	// column share.
+	var longOps op.Ops
+	gtx = headlessContext(&longOps, windowWidthDp, windowHeightDp)
+	gtx.Constraints = ac
+	long := strings.Repeat("Wavetable ", 40)
+	if d := a.albumCell(long, 3)(gtx); d.Size.X != share {
+		t.Errorf("long album width = %d, want %d", d.Size.X, share)
 	}
 }
 

@@ -16,6 +16,7 @@ type colors struct {
 	divider    color.NRGBA
 	primary    color.NRGBA
 	secondary  color.NRGBA
+	muted      color.NRGBA
 	accent     color.NRGBA
 	danger     color.NRGBA
 	success    color.NRGBA
@@ -32,6 +33,7 @@ func defaultColors() colors {
 		divider:    hexColor(0x313244),
 		primary:    hexColor(0xcdd6f4),
 		secondary:  hexColor(0xa6adc8),
+		muted:      hexColor(0x6c7086),
 		accent:     hexColor(0x89b4fa),
 		danger:     hexColor(0xf38ba8),
 		success:    hexColor(0xa6e3a1),

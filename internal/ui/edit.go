@@ -1,8 +1,9 @@
-// Track edits: the transport bar's heart and stars are interactive. An
-// edit applies optimistically to the session metadata and the visible
-// table rows, is sent to the server asynchronously, and reverts both when
-// the server rejects it — unless a newer edit or a newer session has since
-// taken over, in which case the stale result is dropped wholesale.
+// Track edits: the transport bar's heart and stars and every track table
+// row's heart and stars are interactive. An edit applies optimistically to
+// the session metadata and the visible table rows, is sent to the server
+// asynchronously, and reverts both when the server rejects it — unless a
+// newer edit or a newer session has since taken over, in which case the
+// stale result is dropped wholesale.
 package ui
 
 import (
@@ -28,10 +29,9 @@ func (k editKind) label() string {
 }
 
 // editCurrentTrack changes the playing track's rating (0–5) or loved state
-// (value 1 stars it, 0 unstars it). The optimistic application happens
-// under the lock; the request runs elsewhere. No-ops when nothing is
-// playing, the metadata is unknown, the value does not change anything, or
-// the queue belongs to an older session.
+// (value 1 stars it, 0 unstars it). The edit is gated on the queue
+// belonging to the live session and on the track's metadata being known.
+// No-ops when nothing is playing or the value changes nothing.
 func (a *App) editCurrentTrack(kind editKind, value int) {
 	a.mu.Lock()
 	id := nowPlayingID(a.st.ps)
@@ -41,22 +41,59 @@ func (a *App) editCurrentTrack(kind editKind, value int) {
 		return
 	}
 	tr, ok := a.metaByID[id]
-	if !ok {
+	if !ok || !editChangesField(tr, kind, value) {
 		a.mu.Unlock()
 		return
 	}
+	a.mu.Unlock()
+	a.editTrack(id, tr, kind, value, client, gen)
+}
+
+// editTableRow changes the track shown in table row i (the loved heart and
+// rating stars are clickable in every row). The optimistic application and
+// sequencing are the transport bar's: applied under the lock, sent
+// asynchronously, reverted on rejection unless a newer edit or a newer
+// session has taken over. Unlike editCurrentTrack there is no playGen gate
+// — the table exists whenever a session is live — but the same generation
+// sequencing drops an in-flight result whose session died.
+func (a *App) editTableRow(i int, kind editKind, value int) {
+	a.mu.Lock()
+	client, gen := a.st.client, a.st.gen
+	if client == nil || i < 0 || i >= len(a.st.tracks) {
+		a.mu.Unlock()
+		return
+	}
+	tr := a.st.tracks[i]
+	if !editChangesField(tr, kind, value) {
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Unlock()
+	a.editTrack(tr.ID, tr, kind, value, client, gen)
+}
+
+// editChangesField reports whether an edit of the given kind and value
+// would change tr: no-op edits must not consume an editSeq slot.
+func editChangesField(tr navidrome.Track, kind editKind, value int) bool {
 	switch kind {
 	case editRating:
-		if value < 0 || value > 5 || tr.Rating == value {
-			a.mu.Unlock()
-			return
-		}
+		return value >= 0 && value <= 5 && tr.Rating != value
 	case editStarred:
-		if tr.IsStarred() == (value == 1) {
-			a.mu.Unlock()
-			return
-		}
-	default:
+		return tr.IsStarred() != (value == 1)
+	}
+	return false
+}
+
+// editTrack applies the edit optimistically under the lock and sends it to
+// the server asynchronously, reverting both on rejection — unless a newer
+// edit or a newer session has since taken over, in which case the stale
+// result is dropped wholesale. client and gen must have been read under the
+// lock together with tr.
+func (a *App) editTrack(id string, tr navidrome.Track, kind editKind, value int, client *navidrome.Client, gen int) {
+	a.mu.Lock()
+	// A reconnect that slipped in between the caller's read and here must
+	// not let a dead session's edit leak into the new session's index.
+	if gen != a.st.gen || a.ctx.Err() != nil {
 		a.mu.Unlock()
 		return
 	}

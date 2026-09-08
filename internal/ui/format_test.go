@@ -51,6 +51,26 @@ func TestPlaylistSummary(t *testing.T) {
 	}
 }
 
+// TestTrackPositionTag covers the album column's position tag: "#N" when
+// the position is known, nothing when it is not.
+func TestTrackPositionTag(t *testing.T) {
+	cases := []struct {
+		n    int
+		want string
+	}{
+		{1, "#1"},
+		{3, "#3"},
+		{12, "#12"},
+		{0, ""}, // position unknown: no tag
+		{-1, ""},
+	}
+	for _, c := range cases {
+		if got := trackPositionTag(c.n); got != c.want {
+			t.Errorf("trackPositionTag(%d) = %q, want %q", c.n, got, c.want)
+		}
+	}
+}
+
 func TestSumDurations(t *testing.T) {
 	tracks := []navidrome.Track{{Duration: 10}, {Duration: 65}, {}}
 	if got := sumDurations(tracks); got != 75 {

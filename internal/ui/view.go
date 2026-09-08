@@ -5,6 +5,7 @@ import (
 	"image/color"
 	"math"
 
+	"gioui.org/io/event"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op/clip"
@@ -408,6 +409,11 @@ var tableInset = layout.Inset{Left: unit.Dp(16), Right: unit.Dp(16)}
 // shared padding keeps the glyphs of both layers flush within a column.
 var cellPad = layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Right: unit.Dp(8)}
 
+// rowEditTargetDp is the clickable height of a track row's loved heart and
+// rating stars: as tall as the text cells' content so the row's height is
+// not inflated, while still giving the pointer a comfortable target.
+const rowEditTargetDp = 24
+
 // tableColumns lays out the shared columns of header and rows so the two
 // always align: they receive the same width constraints and the same inset
 // and cell padding. The metadata columns (loved, rating, plays, duration)
@@ -442,8 +448,8 @@ func (a *App) layoutTableHeader(gtx layout.Context) layout.Dimensions {
 }
 
 // tableHeaderCells returns the header layer's column widgets. Index order
-// matches tableRowCells; there is no "#" column — the album position lives
-// in the album cell's text.
+// matches tableRowCells; there is no "#" column — the album position is
+// rendered as a muted "#N" tag inside the album cell.
 func (a *App) tableHeaderCells() []layout.Widget {
 	return []layout.Widget{
 		a.headerCell("Title", text.Start),
@@ -494,7 +500,15 @@ func (a *App) layoutTableRows(gtx layout.Context) layout.Dimensions {
 			return t.Layout(gtx)
 		})
 	}
-	return a.trackListStyle().Layout(gtx, len(s.tracks), a.layoutTrackRow)
+	dims := a.trackListStyle().Layout(gtx, len(s.tracks), a.layoutTrackRow)
+	// Wheel scrolling: a scroll-only handler over the list's exact area,
+	// laid out after the list so it wins hit-testing. It consumes wheel
+	// events whole (see handleTableWheel), leaving the list's built-in
+	// fixed 10 dp notch step idle; scrollbar and drag gestures enter
+	// through separate press/drag areas and keep working unchanged.
+	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, &a.w.tableWheel)
+	return dims
 }
 
 func (a *App) trackListStyle() material.ListStyle {
@@ -531,27 +545,17 @@ func (a *App) layoutTrackRow(gtx layout.Context, i int) layout.Dimensions {
 // tableRowCells returns row i's column widgets. Index order matches
 // tableHeaderCells, and both layers go through tableColumns with identical
 // constraints, insets and cell padding, so each header sits exactly above
-// its column.
+// its column. The loved heart and rating stars are clickable edit controls
+// (handled in handleTableRowEvents); a click on any other cell plays from
+// the row.
 func (a *App) tableRowCells(i int) []layout.Widget {
 	tr := a.snap.tracks[i]
 	return []layout.Widget{
 		a.tableCell(tr.Title, a.cols.primary),
 		a.tableCell(tr.Artist, a.cols.secondary),
-		a.tableCell(albumLabel(tr.Album, tr.TrackNum), a.cols.secondary),
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				col := a.cols.divider // unloved: a quiet placeholder heart
-				if tr.IsStarred() {
-					col = a.cols.love
-				}
-				return paintIcon(gtx, col, unit.Dp(11), iconHeart)
-			})
-		},
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return a.layoutStars(gtx, tr.Rating, a.cols.accent)
-			})
-		},
+		a.albumCell(tr.Album, tr.TrackNum),
+		a.rowLoveCell(i, tr),
+		a.rowStarsCell(i, tr),
 		a.playsCell(tr.PlayCount),
 		func(gtx layout.Context) layout.Dimensions {
 			t := material.Caption(a.theme, formatDuration(tr.Duration))
@@ -559,6 +563,83 @@ func (a *App) tableRowCells(i int) []layout.Widget {
 			t.Alignment = text.End
 			return cellPad.Layout(gtx, t.Layout)
 		},
+	}
+}
+
+// albumCell renders the album column: the album name followed by the
+// track's album position as a muted "#N" tag. The position is a separate
+// widget rather than appended text so it can take the muted colour — the
+// old "· Track N" suffix read as part of the album title. A track with no
+// known position shows the album alone; an album-less one just its tag.
+// The name takes the column's full share and the tag is rigid after it so
+// the shared column grid keeps every later cell aligned with the header.
+func (a *App) albumCell(album string, trackNum int) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		tag := trackPositionTag(trackNum)
+		if tag == "" {
+			return a.tableCell(album, a.cols.secondary)(gtx)
+		}
+		tagW := func(gtx layout.Context) layout.Dimensions {
+			t := material.Caption(a.theme, tag)
+			t.Color = a.cols.muted
+			return t.Layout(gtx)
+		}
+		albumW := func(gtx layout.Context) layout.Dimensions {
+			t := material.Body2(a.theme, album)
+			t.Color = a.cols.secondary
+			t.MaxLines = 1
+			t.Truncator = "…"
+			return t.Layout(gtx)
+		}
+		return cellPad.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			children := make([]layout.FlexChild, 0, 2)
+			if album == "" {
+				children = append(children, layout.Flexed(1, tagW))
+			} else {
+				children = append(children,
+					layout.Flexed(1, albumW),
+					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+						return layout.Inset{Left: unit.Dp(5)}.Layout(gtx, tagW)
+					}),
+				)
+			}
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
+		})
+	}
+}
+
+// rowLoveCell is row i's loved heart: a clickable control filling the
+// heart column's cell. Loved rows show the love colour, unloved ones the
+// quiet placeholder, and hovering lights the target like the transport
+// bar's edit controls.
+func (a *App) rowLoveCell(i int, tr navidrome.Track) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		col := a.cols.divider
+		if tr.IsStarred() {
+			col = a.cols.love
+		}
+		return a.tableEditControl(gtx, &a.w.rowLoveBtns[i], iconHeart, editHeartDp, col, "Toggle loved")
+	}
+}
+
+// rowStarsCell is row i's rating: five star controls, one per fifth of the
+// stars column. Clicking a star sets that rating, clicking the star
+// matching the current rating clears it — mirroring the transport bar.
+func (a *App) rowStarsCell(i int, tr navidrome.Track) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		children := make([]layout.FlexChild, 0, 5)
+		for k := 0; k < 5; k++ {
+			k := k
+			col := a.cols.divider
+			if k < tr.Rating {
+				col = a.cols.accent
+			}
+			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+				return a.tableEditControl(gtx, &a.w.rowStarsBtns[i][k], iconStar, editStarDp, col,
+					"Rate "+itoa(k+1)+" of 5 stars")
+			}))
+		}
+		return layout.Flex{}.Layout(gtx, children...)
 	}
 }
 
@@ -724,6 +805,29 @@ func (a *App) editControl(gtx layout.Context, cl *widget.Clickable, kind iconKin
 	})
 }
 
+// tableEditControl is a track row's editable heart or star, the table
+// counterpart of editControl: it fills whatever cell the shared column
+// grid hands it (never wider — the row's columns must stay aligned with
+// the header), is hover-lit, and centres the icon. The description is
+// published as a semantic description for screen readers.
+func (a *App) tableEditControl(gtx layout.Context, cl *widget.Clickable, kind iconKind, iconDp int, col color.NRGBA, description string) layout.Dimensions {
+	h := gtx.Dp(rowEditTargetDp)
+	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
+	return cl.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		bg := color.NRGBA{}
+		if cl.Hovered() {
+			bg = a.cols.hoverBg
+		}
+		defer clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(4)).Push(gtx.Ops).Pop()
+		semantic.DescriptionOp(description).Add(gtx.Ops)
+		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
+		paint.Fill(gtx.Ops, bg)
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			return paintIcon(gtx, col, unit.Dp(iconDp), kind)
+		})
+	})
+}
+
 // layoutTransportInfo shows the current track, the position, or — taking
 // precedence — whatever went wrong, so failures are always readable.
 func (a *App) layoutTransportInfo(gtx layout.Context) layout.Dimensions {
@@ -852,22 +956,6 @@ func nowPlayingText(ps player.State) string {
 		return track.Title
 	}
 	return track.Title + " — " + track.Artist
-}
-
-// albumLabel renders the album column's text: the album name with the
-// track's position folded in — "Wavetable · Track 3" — replacing the old
-// standalone "#" column, whose narrow right-aligned digits kept touching
-// the title column. A track with no known position shows the album alone;
-// an album-less track shows just its position.
-func albumLabel(album string, trackNum int) string {
-	switch {
-	case trackNum <= 0:
-		return album
-	case album == "":
-		return "Track " + itoa(trackNum)
-	default:
-		return album + " · Track " + itoa(trackNum)
-	}
 }
 
 // nowPlayingTrack returns the queue entry the player is positioned on.
