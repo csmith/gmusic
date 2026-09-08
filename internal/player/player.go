@@ -15,6 +15,8 @@
 //	New(ctx, Options) (*Player, error)
 //	(*Player) Play(ctx, []Track, int) error // replace queue, start at index
 //	(*Player) Pause(ctx) error              // toggle pause
+//	(*Player) SetPaused(ctx, bool) error    // set pause to a definite value
+//	(*Player) Stop(ctx) error               // halt playback, keep the queue
 //	(*Player) Next(ctx) error
 //	(*Player) Previous(ctx) error           // back one track, or restart current
 //	(*Player) SetVolume(ctx, float64) error // clamped to [0, 100]
@@ -703,6 +705,18 @@ func deferredEOF(deferred []event) bool {
 	return false
 }
 
+// dropDeferredEOF removes parked natural-end advances, if any. Engine
+// goroutine only; other parked events (caller ops) keep their FIFO place.
+func (p *Player) dropDeferredEOF() {
+	kept := p.deferred[:0]
+	for _, ev := range p.deferred {
+		if ev.kind != evEOF {
+			kept = append(kept, ev)
+		}
+	}
+	p.deferred = kept
+}
+
 func (p *Player) handleProperty(name string, raw json.RawMessage) {
 	var f float64
 	switch name {
@@ -1065,6 +1079,79 @@ func (p *Player) Pause(ctx context.Context) error {
 			return err
 		}
 		p.mutate(func(st *State) { st.Paused = target })
+		return nil
+	})
+}
+
+// SetPaused sets the pause state to a definite value: true pauses, false
+// resumes. Unlike Pause it never toggles, so a caller that decides from a
+// snapshot which may have gone stale (media keys deciding "this must end
+// up paused" or "this must end up playing") cannot invert the state
+// between its decision and the command. It is a no-op when nothing is
+// loaded or loading, or when the engine already reports the requested
+// state.
+func (p *Player) SetPaused(ctx context.Context, paused bool) error {
+	return p.call(ctx, func() error {
+		p.mu.RLock()
+		playing, loading, current := p.st.Playing, p.st.Loading, p.st.Paused
+		p.mu.RUnlock()
+		if (!playing && !loading) || current == paused {
+			return nil
+		}
+		if _, err := p.command(p.tune.cmdTimeout, "set_property", "pause", paused); err != nil {
+			return err
+		}
+		p.mutate(func(st *State) { st.Paused = paused })
+		return nil
+	})
+}
+
+// Stop halts playback and returns mpv to idle, keeping the queue and the
+// current index so a later Play/Next can resume from there. Position and
+// duration reset and State reports stopped; the track metadata stays
+// published. It is a no-op when nothing is loaded or loading — except that
+// a stream-failure diagnosis still in flight is always cancelled, so a
+// stopped session can never gain a late refined error.
+func (p *Player) Stop(ctx context.Context) error {
+	return p.call(ctx, func() error {
+		// Kill any stream-failure diagnosis still in flight, even when the
+		// guard below returns early: an already-idle player (mpv parks there
+		// after a failed load) gets no end-file "stop" event from the stop
+		// command, so without this a late probe result could refine the
+		// error text of a session the user just stopped. Cancelling alone
+		// can lose the race against a result already queued; the loadSeq
+		// bump makes dispatch drop it.
+		p.cancelProbe()
+		p.loadSeq++
+		p.mu.RLock()
+		playing, loading := p.st.Playing, p.st.Loading
+		p.mu.RUnlock()
+		if !playing && !loading {
+			return nil
+		}
+		// Stop is authoritative over a parked natural-end advance: the EOF
+		// belongs to the track being stopped, so drop it instead of letting
+		// it fire right after the stop. Marking the slot consumed also
+		// swallows a delayed duplicate end-file "eof" arriving later.
+		p.dropDeferredEOF()
+		p.eofConsumed = true
+		if _, err := p.command(p.tune.cmdTimeout, "stop"); err != nil {
+			return err
+		}
+		// A load still in flight is aborted and never lands: its end-file
+		// "stop" is deliberately ignored by the event handler, so the
+		// in-flight marker must be cleared here.
+		p.loadPending = false
+		p.mutate(func(st *State) {
+			st.Playing = false
+			st.Paused = false
+			st.Loading = false
+			st.Position = 0
+			st.Duration = 0
+		})
+		// mpv keeps its pause property across stop; a later resume must not
+		// come back silently paused.
+		_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
 		return nil
 	})
 }

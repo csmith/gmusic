@@ -40,6 +40,7 @@ type fakeMPV struct {
 
 	mu           sync.Mutex
 	pause        bool
+	pauseSets    int // number of set_property pause commands, toggles included
 	volume       float64
 	duration     float64
 	current      string
@@ -143,6 +144,11 @@ func (f *fakeMPV) handle(cmd []any, id uint64) {
 		if len(cmd) >= 3 {
 			prop, _ := cmd[1].(string)
 			f.applyProperty(prop, cmd[2])
+			if prop == "pause" {
+				f.mu.Lock()
+				f.pauseSets++
+				f.mu.Unlock()
+			}
 		}
 		f.reply(id, nil, "success")
 	case "observe_property":
@@ -311,6 +317,13 @@ func (f *fakeMPV) Paused() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.pause
+}
+
+// PauseSets reports how many set_property pause commands arrived.
+func (f *fakeMPV) PauseSets() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pauseSets
 }
 
 func (f *fakeMPV) Volume() float64 {

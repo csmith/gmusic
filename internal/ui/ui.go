@@ -36,6 +36,7 @@ import (
 	"gioui.org/widget/material"
 
 	"chameth.com/gmusic/internal/config"
+	"chameth.com/gmusic/internal/media"
 	"chameth.com/gmusic/internal/navidrome"
 	"chameth.com/gmusic/internal/player"
 )
@@ -187,6 +188,12 @@ type App struct {
 	artFailAfter map[string]time.Time
 	editSeq      int // optimistic track-edit token; bumped per edit
 
+	// playQueue hands a resolved queue to the player under the play timeout.
+	// New installs the real player.Play call; both handovers — the
+	// transport's playFrom and the media-key queue restart — go through it,
+	// and tests replace it so they can be observed without spawning mpv.
+	playQueue func(p *player.Player, queue []player.Track, index int) error
+
 	// Debounce timers fire on timer goroutines; they only read
 	// mutex-guarded fields and are stopped during shutdown so no stale
 	// save outlives the window.
@@ -197,6 +204,10 @@ type App struct {
 	// mu-guarded; lastSelected is frame-goroutine-only bookkeeping.
 	settingsOpen bool // the connection form is open over an online session
 	lastSelected int  // detects selection changes to reset table scroll
+
+	// MPRIS media keys (Linux); inert without a session bus and in tests
+	// because only Run starts it.
+	media *media.Server
 }
 
 // New creates the app. cfg holds the persisted settings; cfgPath is where
@@ -234,6 +245,12 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 	a.w.userEd.SetText(cfg.Username)
 	a.w.passEd.SetText(cfg.Password)
 	a.w.volume.Value = float32(clamp01(cfg.Volume / 100))
+	a.media = media.New("gmusic", &mediaAdapter{app: a}, log)
+	a.playQueue = func(p *player.Player, queue []player.Track, index int) error {
+		ctx, cancel := context.WithTimeout(a.ctx, playTimeout)
+		defer cancel()
+		return p.Play(ctx, queue, index)
+	}
 	return a
 }
 
@@ -257,6 +274,8 @@ func (a *App) Run() {
 			app.Size(unit.Dp(windowWidthDp), unit.Dp(windowHeightDp)),
 			app.Title("gmusic"),
 		)
+		// Media keys are best effort: an unavailable session bus only logs.
+		a.media.Start()
 		a.start()
 		err := a.loop()
 		a.shutdown()
@@ -786,9 +805,7 @@ func (a *App) playFrom(i int) {
 			return
 		}
 
-		ctx, cancel := context.WithTimeout(a.ctx, playTimeout)
-		defer cancel()
-		if err := p.Play(ctx, queue, i); err != nil {
+		if err := a.playQueue(p, queue, i); err != nil {
 			a.setOpErr("play: " + sanitizeErr(err))
 		}
 	}()
@@ -861,6 +878,7 @@ func (a *App) ensurePlayer() {
 		a.st.playerErr = ""
 		a.mu.Unlock()
 		a.invalidate()
+		a.media.Update() // capabilities just changed: the player exists now
 		go a.watchPlayer(p)
 	}()
 }
@@ -878,6 +896,8 @@ func (a *App) watchPlayer(p *player.Player) {
 		ps := p.Snapshot()
 		a.update(func(s *state) { s.ps = ps })
 		a.scrobbleTick(ps)
+		// Publish status/metadata/capabilities to the desktop (MPRIS).
+		a.media.Update()
 		a.invalidate()
 	}
 }
@@ -985,6 +1005,8 @@ func (a *App) shutdown() {
 				a.log.Error("closing player", "err", err)
 			}
 		}
+		// Release the MPRIS name last so media keys stop routing here.
+		a.media.Close()
 		// Final flush. Serialized against any save still in flight, and
 		// carrying the newest state by construction (saveNow snapshots
 		// under the save lock).

@@ -32,6 +32,9 @@ browse your playlists and play them through local mpv playback in a single
   asynchronously from the server, decoded off the UI thread, and cached; a
   quiet placeholder shows while it loads, when the art is unknown, or when
   the server cannot serve it
+- Global media keys on Linux via MPRIS: play / pause / stop / next /
+  previous work system-wide (desktop shells and `playerctl`), which also
+  see the current track's title, artist and album
 
 ## Requirements
 
@@ -119,4 +122,14 @@ CI (Forgejo) runs `go build` and `go test` on every push.
 - Playlists are read-only: creating, editing or reordering is left to the
   Navidrome web UI, as is library search and the queue beyond
   next/previous.
-- No gapless-crossfade tricks, no MPRIS/desktop integration yet.
+- No gapless-crossfade tricks.
+- Media keys ride the session D-Bus (MPRIS); without one gmusic logs a
+  warning and runs without them. MPRIS support is one-way control: no
+  seeking (`CanSeek` is false) and volume is published but read-only.
+  Stop halts playback and reports Stopped while retaining the queue; the
+  media-key Play then restarts it at the stopped track. Published
+  metadata contains only title/artist/album/duration — never stream URLs
+  or their auth tokens.
+- gmusic builds its UI with Gio, which is portable, but the shipped
+  configuration targets Linux desktops; on other platforms the MPRIS
+  server is compiled out and everything else behaves the same.

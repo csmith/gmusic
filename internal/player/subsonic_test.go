@@ -474,6 +474,59 @@ func TestFailureProbeCancelledByStopEvent(t *testing.T) {
 	}
 }
 
+// TestFailureProbeCancelledByPlayerStop covers what the end-file event
+// cannot: stopping an already-idle player (mpv parks there after a failed
+// load) never produces an end-file "stop", so Player.Stop itself must cancel
+// the in-flight diagnosis and invalidate its sequence — a result that already
+// raced past cancellation must not refine the error of a stopped session.
+func TestFailureProbeCancelledByPlayerStop(t *testing.T) {
+	entered := make(chan struct{}, 1)
+	release := make(chan struct{})
+	mux := http.NewServeMux()
+	mux.HandleFunc("/bad", func(w http.ResponseWriter, r *http.Request) {
+		entered <- struct{}{}
+		<-release
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(navidromeMissingFileEnvelope))
+	})
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	env := newTestPlayer(t, func(cfg *testConfig) {
+		cfg.Opts.CacheDir = t.TempDir()
+		cfg.Seams.client = ts.Client()
+	})
+
+	if err := env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/bad"}}, 0); err != nil {
+		t.Fatalf("Play: %v", err)
+	}
+	waitFor(t, env.p, "playback started", func(s State) bool { return s.Playing })
+	env.mpv.EndFile("error")
+	select {
+	case <-entered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("failure probe never reached the server")
+	}
+
+	// The player is idle now (mpv parks there after the failed load): no
+	// end-file "stop" will ever arrive, yet the user stops the session.
+	if err := env.p.Stop(context.Background()); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	waitFor(t, env.p, "stopped", func(s State) bool { return !s.Playing && !s.Loading })
+	close(release)
+
+	deadline := time.Now().Add(500 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		if st := env.p.Snapshot(); strings.Contains(st.Error, "no such file") {
+			t.Fatalf("late diagnosis refined a stopped session: %q", st.Error)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if st := env.p.Snapshot(); strings.Contains(st.Error, "no such file") {
+		t.Errorf("late diagnosis refined a stopped session: %q", st.Error)
+	}
+}
+
 func TestFailureProbeNotStartedForCachedFile(t *testing.T) {
 	var hits atomic.Int64
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
