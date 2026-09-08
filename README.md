@@ -37,6 +37,11 @@ browse your playlists and play them through local mpv playback in a single
 - Global media keys on Linux via MPRIS: play / pause / stop / next /
   previous work system-wide (desktop shells and `playerctl`), which also
   see the current track's title, artist and album
+- Resume: the playback position is remembered per server account — the
+  next start reconnects, opens that playlist and cues the same track and
+  position, paused, waiting for you; nothing ever auto-plays. If the
+  playlist changed and the saved track is no longer at its saved index,
+  playback cues at the playlist start instead
 
 ## Requirements
 

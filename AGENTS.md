@@ -26,16 +26,22 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 
 - `main.go` — entrypoint; config load, logger, UI wiring
 - `internal/config/` — private JSON config (`~/.config/gmusic/config.json`):
-  server URL, username, password, volume (0–100). Missing file = defaults
-  (volume 70). Saved atomically, dir 0700 / file 0600, **password in
-  plaintext by design**
+  server URL, username, password, volume (0–100), and the last playback
+  position (`resume`: playlist id, track index + track id, seconds — scoped
+  to server+account so it never restores into another session). Missing
+  file = defaults (volume 70). Saved atomically, dir 0700 / file 0600,
+  **password in plaintext by design**
 - `internal/navidrome/` — minimal Subsonic REST client: ping, playlists,
   playlist tracks, stream URLs (token+salt auth, secrets never in errors).
   Scrobbles (now-playing and submissions) go out as HTTP POSTs with every
   parameter — token auth included — form-encoded in the body, so no secret
   ever rides in a URL
 - `internal/player/` — mpv-backed playback process: queue, pause/next/prev,
-  volume, hybrid stream cache (uncached plays immediately, next tracks
+  volume, cued startup restore (`Cue` loads a queue paused at a saved
+  position; the seek is deferred to file-loaded, guarded by the load
+  sequence, and clamped inside the file's real duration so resuming can
+  never roll straight into the next track), hybrid stream cache (uncached
+  plays immediately, next tracks
   prefetched, local files preferred); reports state via `Snapshot()` and a
   `Updates()` channel. Subsonic JSON failure envelopes returned instead of
   audio are detected: the prefetcher never caches them, stale JSON cache
@@ -101,6 +107,18 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   during shutdown so no save outlives the window. All config saves are
   serialized through one lock and snapshot the newest state while holding
   it, and save failures surface in the transport bar, not just the log
+- Playback position persistence (`internal/ui/resume.go`): player
+  snapshots update the resume record only while the live session owns the
+  queue and its playlist origin is known (`playPlaylist`, committed at
+  handover time — the queue outlives sidebar selections). Position-only
+  saves are throttled; playlist/track changes flush immediately; shutdown
+  folds the player's freshest snapshot into the final flush. On the next
+  startup the record restores only for a matching server+account, only
+  while the player has no queue yet (a reconnect never interrupts running
+  playback), and only if the saved track still sits at its saved index —
+  otherwise the cue resets to the playlist start; a vanished playlist
+  skips the restore. The cued handover goes through `cueQueue`
+  (`player.Cue`), paused, sequenced like `playFrom` (playSeq + generation)
 - Missing mpv is not fatal: `player.New` failure shows an install hint in
   the transport bar while connection and browsing keep working; pressing
   play retries the constructor (installed-while-running)

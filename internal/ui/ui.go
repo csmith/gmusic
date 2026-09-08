@@ -15,6 +15,12 @@
 // into the scrobbler, which announces new plays (submission=false) and
 // records them once actually listened to for min(50% duration, 4 minutes)
 // (submission=true), with seeks and pauses earning nothing.
+//
+// Playback position persistence lives in resume.go: the same snapshots
+// update a per-server/account record (playlist, track index + id, seconds)
+// that the next startup uses to cue the restored queue paused at the saved
+// spot — the saved track must still sit at its saved index, otherwise the
+// restore resets to the playlist start; nothing ever auto-plays.
 package ui
 
 import (
@@ -82,6 +88,12 @@ type state struct {
 	// resolved by an older session goes silent rather than posting track
 	// ids the live client may not understand.
 	playGen int
+	// playPlaylist is the ID of the playlist whose tracks form the queue
+	// the player is running; "" when the queue has no known playlist
+	// origin. Resume recording keys off it: the transport's queue outlives
+	// sidebar selections, so the playing playlist is captured at handover
+	// time, not read from the current selection.
+	playPlaylist string
 
 	playlists        []navidrome.Playlist
 	playlistsErr     string
@@ -194,6 +206,21 @@ type App struct {
 	// and tests replace it so they can be observed without spawning mpv.
 	playQueue func(p *player.Player, queue []player.Track, index int) error
 
+	// cueQueue hands a resolved queue to the player cued paused at a saved
+	// position — the startup restore handover (player.Cue). Same seam
+	// pattern as playQueue: tests replace it to observe the handover.
+	cueQueue func(p *player.Player, queue []player.Track, index int, position float64) error
+
+	// Resume persistence and restore (all mu-guarded). resumePending is
+	// the startup restore request loaded from the config (nil when the
+	// config had none); resumeSaveTimer throttles position-only record
+	// saves; resumeSaveInterval bounds that throttle and is shrunk by
+	// tests.
+	resumePending      *config.Resume
+	resumeSaveTimer    *time.Timer
+	resumeSavePending  bool
+	resumeSaveInterval time.Duration
+
 	// Debounce timers fire on timer goroutines; they only read
 	// mutex-guarded fields and are stopped during shutdown so no stale
 	// save outlives the window.
@@ -250,6 +277,16 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 		ctx, cancel := context.WithTimeout(a.ctx, playTimeout)
 		defer cancel()
 		return p.Play(ctx, queue, index)
+	}
+	a.cueQueue = func(p *player.Player, queue []player.Track, index int, position float64) error {
+		ctx, cancel := context.WithTimeout(a.ctx, playTimeout)
+		defer cancel()
+		return p.Cue(ctx, queue, index, position)
+	}
+	a.resumeSaveInterval = defaultResumeSaveInterval
+	if cfg.Resume != nil {
+		r := *cfg.Resume
+		a.resumePending = &r
 	}
 	return a
 }
@@ -581,6 +618,10 @@ func (a *App) closeSettings() {
 func (a *App) resetSessionLocked() {
 	a.urlCache = make(map[string]string)
 	a.st.playGen = 0
+	// The queue loses its playlist identity with the session that resolved
+	// it; the persisted resume record survives on purpose — it is scoped
+	// by server/account and only ever restored for a matching session.
+	a.st.playPlaylist = ""
 	a.metaByID = nil
 	a.artCache = make(map[string]paint.ImageOp)
 	a.artOrder = nil
@@ -661,7 +702,14 @@ func (a *App) fetchPlaylists() {
 				action = func() { a.selectPlaylist(0) }
 			}
 		case len(pl) > 0:
-			action = func() { a.selectPlaylist(0) }
+			// First selection of a fresh session: restore the saved playback
+			// position when the config holds one for this server/account,
+			// otherwise start at the first playlist.
+			if ri, ok := a.resumeSelectionLocked(pl); ok {
+				action = func() { a.selectPlaylist(ri) }
+			} else {
+				action = func() { a.selectPlaylist(0) }
+			}
 		}
 		a.mu.Unlock()
 		a.invalidate()
@@ -717,6 +765,8 @@ func (a *App) selectPlaylist(i int) {
 		a.indexTracksLocked(tr)
 		a.mu.Unlock()
 		a.invalidate()
+		// The resume playlist's tracks may have just become restorable.
+		a.cueResumeTry()
 	}()
 }
 
@@ -749,9 +799,14 @@ func (a *App) playFrom(i int) {
 	tracks := a.st.tracks
 	tracksSeq := a.tracksSeq
 	gen := a.st.gen
+	plID := a.st.selectedID // the playlist whose tracks are being queued
 	p, ready := a.st.player, a.st.playerReady
 	a.playSeq++
 	seq := a.playSeq
+	// An explicit play supersedes any pending startup restore: once the
+	// user acts, the saved position is moot — a slow-starting player must
+	// not let the stale cue fire afterwards and pause over their play.
+	a.resumePending = nil
 	a.st.resolving = true
 	a.st.opErr = ""
 	playerErr := a.st.playerErr
@@ -793,8 +848,10 @@ func (a *App) playFrom(i int) {
 			(seq != a.playSeq || tracksSeq != a.tracksSeq || gen != a.st.gen)
 		if resErr == nil && !stale {
 			// The handover will go ahead: this queue belongs to this
-			// session, so scrobbling may proceed for it.
+			// session, so scrobbling may proceed for it, and the resume
+			// record gains its playlist identity.
 			a.st.playGen = gen
+			a.st.playPlaylist = plID
 		}
 		a.mu.Unlock()
 		if resErr != nil {
@@ -880,6 +937,9 @@ func (a *App) ensurePlayer() {
 		a.invalidate()
 		a.media.Update() // capabilities just changed: the player exists now
 		go a.watchPlayer(p)
+		// The player may have been the last missing piece of a pending
+		// startup restore.
+		a.cueResumeTry()
 	}()
 }
 
@@ -896,6 +956,7 @@ func (a *App) watchPlayer(p *player.Player) {
 		ps := p.Snapshot()
 		a.update(func(s *state) { s.ps = ps })
 		a.scrobbleTick(ps)
+		a.resumeTick(ps)
 		// Publish status/metadata/capabilities to the desktop (MPRIS).
 		a.media.Update()
 		a.invalidate()
@@ -991,14 +1052,22 @@ func (a *App) shutdown() {
 		a.cancel()
 		a.mu.Lock()
 		p := a.st.player
-		t1, t2 := a.volumeCmdTimer, a.volumeSaveTimer
-		a.volumeCmdTimer, a.volumeSaveTimer = nil, nil
+		// Fold the player's freshest position into the resume record while
+		// it is still alive, so the final flush below persists an
+		// up-to-date restore point.
+		a.foldFinalResumeLocked(p)
+		t1, t2, t3 := a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer
+		a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer = nil, nil, nil
+		a.resumeSavePending = false
 		a.mu.Unlock()
 		if t1 != nil {
 			t1.Stop()
 		}
 		if t2 != nil {
 			t2.Stop()
+		}
+		if t3 != nil {
+			t3.Stop()
 		}
 		if p != nil {
 			if err := p.Close(); err != nil {
