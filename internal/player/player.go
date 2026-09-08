@@ -60,7 +60,10 @@
 // direct stream fails the player probes the URL once (byte- and time-
 // bounded, cancelled by shutdown or any newer load) to show the server's
 // own sanitized error message in State.Error — streaming startup itself is
-// never delayed. Close terminates mpv gracefully (SIGTERM → SIGKILL),
+// never delayed. ReplayGain track tags are honoured when present; files
+// without tags play at unity gain (0 dB fallback), and mpv prevents
+// clipping by lowering the gain instead of distorting. Close terminates
+// mpv gracefully (SIGTERM → SIGKILL),
 // cancels prefetches and removes temporary state. A crashed mpv surfaces as
 // a sanitized State.Error; there is no auto-restart (MVP caveat).
 //

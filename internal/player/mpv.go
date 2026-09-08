@@ -95,7 +95,8 @@ const (
 
 // mpvArgs builds the mpv command line: idle daemon with no video, no
 // terminal, youtube-dl disabled, an explicit ~300s multi-minute demuxer
-// readahead (memory-bounded) and a private JSON IPC socket.
+// readahead (memory-bounded), ReplayGain track tags (when the file carries
+// them) and a private JSON IPC socket.
 func mpvArgs(socket string, t tuning, extra []string) []string {
 	args := []string{
 		"--idle=yes",
@@ -110,6 +111,14 @@ func mpvArgs(socket string, t tuning, extra []string) []string {
 		"--demuxer-readahead-secs=" + t.demuxerReadaheadSecs,
 		"--demuxer-max-bytes=" + t.demuxerMax,
 		"--demuxer-max-back-bytes=" + t.demuxerMaxBack,
+		// ReplayGain: apply track-gain tags when the file has them. Without
+		// tags the gain stays at the 0 dB fallback, so untagged tracks are
+		// never attenuated. Clipping stays disabled: mpv prevents clipping
+		// by lowering the gain (per the peak tag) instead of distorting.
+		// extra args are appended last and can override these.
+		"--replaygain=track",
+		"--replaygain-clip=no",
+		"--replaygain-fallback=0",
 		"--input-ipc-server=" + socket,
 	}
 	return append(args, extra...)

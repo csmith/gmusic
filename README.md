@@ -16,6 +16,9 @@ browse your playlists and play them through local mpv playback in a single
   private config file after the server has answered a successful Ping
 - Playback resolves each track's stream URL once and hands the whole queue
   to the player, which streams through mpv with look-ahead caching
+- ReplayGain track tags are applied when a file carries them, with
+  clipping prevented by lowering the gain; files without tags play at
+  unity gain
 
 ## Requirements
 
@@ -103,5 +106,4 @@ CI (Forgejo) runs `go build` and `go test` on every push.
 - Playlists are read-only: creating, editing or reordering is left to the
   Navidrome web UI, as is library search and the queue beyond
   next/previous.
-- No gapless-crossfade tricks, no ReplayGain, no MPRIS/desktop integration
-  yet.
+- No gapless-crossfade tricks, no MPRIS/desktop integration yet.

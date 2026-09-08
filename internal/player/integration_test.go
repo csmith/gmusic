@@ -12,6 +12,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"encoding/json"
 	"fmt"
 	"math"
 	"net/http"
@@ -19,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -43,28 +45,7 @@ func requireMPV(t *testing.T) string {
 
 // wavPCM renders a mono 16-bit 8kHz sine WAV of the given duration.
 func wavPCM(seconds, freq float64) []byte {
-	const rate = 8000
-	n := int(seconds * rate)
-	buf := &bytes.Buffer{}
-	le16 := func(v uint16) { _ = binary.Write(buf, binary.LittleEndian, v) }
-	le32 := func(v uint32) { _ = binary.Write(buf, binary.LittleEndian, v) }
-	buf.WriteString("RIFF")
-	le32(uint32(36 + n*2))
-	buf.WriteString("WAVEfmt ")
-	le32(16)
-	le16(1)                 // PCM
-	le16(1)                 // mono
-	le32(rate)              // sample rate
-	le32(rate * 2)          // byte rate
-	le16(2)                 // block align
-	le16(16)                // bits per sample
-	buf.WriteString("data") //nolint:revive // RIFF chunk id
-	le32(uint32(n * 2))
-	for i := range n {
-		v := int16(8000 * math.Sin(2*math.Pi*freq*float64(i)/rate))
-		le16(uint16(v))
-	}
-	return buf.Bytes()
+	return wavFile(pcmSamples(seconds, freq), nil)
 }
 
 func newIntegrationPlayer(t *testing.T, opts Options) *Player {
@@ -235,6 +216,193 @@ func TestIntegrationSubsonicJSONFailureEndToEnd(t *testing.T) {
 	}
 	if err := p.Close(); err != nil {
 		t.Fatalf("Close: %v", err)
+	}
+}
+
+// pcmSamples renders the raw mono 16-bit 8kHz PCM payload.
+func pcmSamples(seconds, freq float64) []byte {
+	const rate = 8000
+	n := int(seconds * rate)
+	buf := &bytes.Buffer{}
+	le16 := func(v uint16) { _ = binary.Write(buf, binary.LittleEndian, v) }
+	for i := range n {
+		v := int16(8000 * math.Sin(2*math.Pi*freq*float64(i)/rate))
+		le16(uint16(v))
+	}
+	return buf.Bytes()
+}
+
+// wavFile wraps raw PCM payload in a RIFF/WAVE container, optionally
+// appending an extra chunk (e.g. an ID3 metadata chunk).
+func wavFile(pcm, extra []byte) []byte {
+	buf := &bytes.Buffer{}
+	le16 := func(v uint16) { _ = binary.Write(buf, binary.LittleEndian, v) }
+	le32 := func(v uint32) { _ = binary.Write(buf, binary.LittleEndian, v) }
+	body := len("WAVEfmt ") + 16 + len("data") + 4 + len(pcm)
+	pad := len(extra) & 1
+	buf.WriteString("RIFF")
+	le32(uint32(body + 8 + len(extra) + pad))
+	buf.WriteString("WAVEfmt ")
+	le32(16)
+	le16(1)    // PCM
+	le16(1)    // mono
+	le32(8000) // sample rate
+	le32(8000 * 2)
+	le16(2)                 // block align
+	le16(16)                // bits per sample
+	buf.WriteString("data") //nolint:revive // RIFF chunk id
+	le32(uint32(len(pcm)))
+	buf.Write(pcm)
+	if len(extra) > 0 {
+		buf.WriteString("ID3 ")
+		le32(uint32(len(extra)))
+		buf.Write(extra)
+		if pad == 1 {
+			buf.WriteByte(0) // RIFF chunks are even-sized
+		}
+	}
+	return buf.Bytes()
+}
+
+// id3v2ReplayGain builds an ID3v2.3 tag carrying ReplayGain TXXX frames,
+// the layout taggers write into ID3 chunks; mpv's demuxer exposes these as
+// the track-list/N/replaygain-track-* properties.
+func id3v2ReplayGain(gain, peak string) []byte {
+	frame := func(desc, value string) []byte {
+		payload := []byte{0x00} // ISO-8859-1 encoding
+		payload = append(payload, desc...)
+		payload = append(payload, 0x00)
+		payload = append(payload, value...)
+		payload = append(payload, 0x00)
+		f := []byte("TXXX")
+		f = binary.BigEndian.AppendUint32(f, uint32(len(payload)))
+		f = append(f, 0x00, 0x00) // frame flags
+		return append(f, payload...)
+	}
+	frames := frame("REPLAYGAIN_TRACK_GAIN", gain)
+	frames = append(frames, frame("REPLAYGAIN_TRACK_PEAK", peak)...)
+	n := len(frames)
+	sz := []byte{byte(n>>21) & 0x7f, byte(n>>14) & 0x7f, byte(n>>7) & 0x7f, byte(n) & 0x7f}
+	tag := append([]byte("ID3"), 0x03, 0x00, 0x00) // version 2.3, no flags
+	tag = append(tag, sz...)
+	return append(tag, frames...)
+}
+
+// wavWithReplayGain renders a sine WAV carrying ReplayGain track tags.
+func wavWithReplayGain(seconds, freq float64, gain, peak string) []byte {
+	return wavFile(pcmSamples(seconds, freq), id3v2ReplayGain(gain, peak))
+}
+
+// testGetProperty routes a get_property round-trip through the engine
+// goroutine: command must never be called from outside the engine loop.
+func (p *Player) testGetProperty(name string) (json.RawMessage, error) {
+	var data json.RawMessage
+	err := p.call(context.Background(), func() error {
+		v, cerr := p.command(p.tune.cmdTimeout, "get_property", name)
+		data = v
+		return cerr
+	})
+	return data, err
+}
+
+// rangeHandler serves data with Content-Length and single-range support so
+// mpv can seek within it: real Navidrome file streams support ranges, and
+// the trailing ID3 ReplayGain chunk of a WAV is only read on a seekable
+// stream.
+func rangeHandler(contentType string, data []byte) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Accept-Ranges", "bytes")
+		rangeSpec := r.Header.Get("Range")
+		spec := strings.TrimPrefix(rangeSpec, "bytes=")
+		if rangeSpec == "" || spec == "" {
+			w.Header().Set("Content-Length", strconv.Itoa(len(data)))
+			_, _ = w.Write(data)
+			return
+		}
+		a, b, _ := strings.Cut(spec, "-")
+		start := 0
+		if a != "" {
+			start, _ = strconv.Atoi(a)
+		}
+		end := len(data) - 1
+		if b != "" {
+			if v, err := strconv.Atoi(b); err == nil && v < end {
+				end = v
+			}
+		}
+		if start >= len(data) || start > end {
+			w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+			return
+		}
+		w.Header().Set("Content-Length", strconv.Itoa(end-start+1))
+		w.Header().Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(data)))
+		w.WriteHeader(http.StatusPartialContent)
+		_, _ = w.Write(data[start : end+1])
+	}
+}
+
+// TestIntegrationReplayGainTrackTags verifies the mpv ReplayGain posture
+// end to end: a track WITH tags reports its track gain to mpv (so mpv
+// applies it), and a track WITHOUT tags reports no gain at all — together
+// with the pinned 0 dB fallback this means untagged audio is never
+// attenuated. Both play cleanly.
+func TestIntegrationReplayGainTrackTags(t *testing.T) {
+	tagged := wavWithReplayGain(1.5, 440, "-6.00 dB", "0.500000")
+	plain := wavPCM(1.5, 550)
+	mux := http.NewServeMux()
+	mux.Handle("/tagged", rangeHandler("audio/wav", tagged))
+	mux.Handle("/plain", rangeHandler("audio/wav", plain))
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+
+	p := newIntegrationPlayer(t, Options{CacheDir: t.TempDir()})
+	tracks := []Track{
+		{ID: "tagged", URL: ts.URL + "/tagged"},
+		{ID: "plain", URL: ts.URL + "/plain"},
+	}
+	if err := p.Play(context.Background(), tracks, 0); err != nil {
+		t.Fatalf("Play: %v", err)
+	}
+	waitFor(t, p, "tagged track playing", func(s State) bool {
+		return s.Index == 0 && s.Playing && !s.Loading
+	})
+
+	data, err := p.testGetProperty("track-list/0/replaygain-track-gain")
+	if err != nil {
+		t.Fatalf("tagged track must expose its replaygain track gain: %v", err)
+	}
+	gain, perr := strconv.ParseFloat(string(data), 64)
+	if perr != nil {
+		t.Fatalf("replaygain-track-gain = %q: %v", data, perr)
+	}
+	if gain != -6.0 {
+		t.Errorf("replaygain-track-gain = %v, want -6.0", gain)
+	}
+	peakData, err := p.testGetProperty("track-list/0/replaygain-track-peak")
+	if err != nil {
+		t.Fatalf("tagged track must expose its replaygain track peak: %v", err)
+	}
+	if peak, perr := strconv.ParseFloat(string(peakData), 64); perr != nil || peak != 0.5 {
+		t.Errorf("replaygain-track-peak = %q (%v), want 0.5", peakData, perr)
+	}
+
+	// Untagged track: no ReplayGain data at all (and with the pinned 0 dB
+	// fallback, no attenuation); playback continues cleanly.
+	if err := p.Next(context.Background()); err != nil {
+		t.Fatalf("Next: %v", err)
+	}
+	waitFor(t, p, "untagged track playing", func(s State) bool {
+		return s.Index == 1 && s.Playing && !s.Loading
+	})
+	if _, err := p.testGetProperty("track-list/0/replaygain-track-gain"); err == nil {
+		t.Error("untagged track unexpectedly exposes a replaygain track gain")
+	}
+	waitFor(t, p, "untagged track advancing", func(s State) bool {
+		return s.Position > 0.2
+	})
+	if st := p.Snapshot(); st.Error != "" {
+		t.Errorf("unexpected error on untagged playback: %q", st.Error)
 	}
 }
 

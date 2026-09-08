@@ -137,6 +137,7 @@ func TestMpvArgsAndSocketInXDGDir(t *testing.T) {
 		"--demuxer-max-back-bytes=" + demuxerMaxBackBytesDefault,
 		"--cache-secs=" + cacheSecsDefault,
 		"--demuxer-readahead-secs=" + demuxerReadaheadSecsDefault,
+		"--replaygain=track", "--replaygain-clip=no", "--replaygain-fallback=0",
 	}
 	for _, w := range want {
 		found := slices.Contains(env.args, w)
@@ -163,6 +164,53 @@ func TestMpvArgsHonorConfiguredReadahead(t *testing.T) {
 			t.Errorf("mpv args missing %q; got %v", w, env.args)
 		}
 	}
+}
+
+// ReplayGain track tags must be enabled with clipping prevention (mpv
+// lowers the gain instead of distorting) and a 0 dB fallback so tracks
+// without tags play at unity gain.
+func TestMpvArgsEnableReplayGainTrack(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	for _, w := range []string{"--replaygain=track", "--replaygain-clip=no", "--replaygain-fallback=0"} {
+		if !slices.Contains(env.args, w) {
+			t.Errorf("mpv args missing %q; got %v", w, env.args)
+		}
+	}
+	if n := countPrefix(env.args, "--replaygain="); n != 1 {
+		t.Errorf("exactly one --replaygain= expected, got %d; args = %v", n, env.args)
+	}
+}
+
+// extraArgs are appended after the built-in options and mpv lets later
+// args win, so callers can override the ReplayGain policy.
+func TestMpvReplayGainOverridableViaExtraArgs(t *testing.T) {
+	env := newTestPlayer(t, func(cfg *testConfig) {
+		cfg.Seams.extraArgs = []string{"--replaygain=album", "--ao=null"}
+	})
+	def := slices.Index(env.args, "--replaygain=track")
+	over := lastIndex(env.args, "--replaygain=album")
+	if def < 0 || over < 0 || over < def {
+		t.Errorf("expected --replaygain=track overridden by later --replaygain=album; args = %v", env.args)
+	}
+}
+
+func lastIndex(args []string, s string) int {
+	for i := len(args) - 1; i >= 0; i-- {
+		if args[i] == s {
+			return i
+		}
+	}
+	return -1
+}
+
+func countPrefix(args []string, prefix string) int {
+	n := 0
+	for _, a := range args {
+		if strings.HasPrefix(a, prefix) {
+			n++
+		}
+	}
+	return n
 }
 
 func TestSocketFallsBackToPrivateTempDir(t *testing.T) {

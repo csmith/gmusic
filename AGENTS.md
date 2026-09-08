@@ -39,7 +39,10 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   entries from older versions are purged at load time, and a failed direct
   stream is diagnosed with one bounded background probe so the sanitized
   inner server error (e.g. a missing file on the server) surfaces in
-  `State.Error` — streaming startup is never delayed by it
+  `State.Error` — streaming startup is never delayed by it. ReplayGain
+  track tags are honoured via mpv (`--replaygain=track`, clipping
+  prevented by lowering the gain, 0 dB fallback so untagged files are
+  never attenuated)
 - `internal/ui/` — the Gio window
 
 ## Key details
