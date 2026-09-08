@@ -14,6 +14,7 @@
 //
 //	New(ctx, Options) (*Player, error)
 //	(*Player) Play(ctx, []Track, int) error // replace queue, start at index
+//	(*Player) Cue(ctx, []Track, int, float64) error // replace queue, load index paused, seek to seconds
 //	(*Player) Pause(ctx) error              // toggle pause
 //	(*Player) SetPaused(ctx, bool) error    // set pause to a definite value
 //	(*Player) Stop(ctx) error               // halt playback, keep the queue
@@ -43,7 +44,9 @@
 //     occurrence). It never changes on seeks, pauses or repeated snapshots,
 //     so consumers can treat any change as a coalescing-proof signal that
 //     a genuine new play began. A load that fails before starting never
-//     announces a new sequence.
+//     announces a new sequence. A Cue'd restore load counts as a play
+//     occurrence, but the file comes up paused and earns no announcement
+//     or listening time until it is actually resumed.
 //
 // # Concurrency and responsiveness
 //
@@ -194,6 +197,13 @@ type Player struct {
 	curRemote   string
 	loadSeq     int
 	probeCancel context.CancelFunc
+
+	// pendingSeek is the cued restore position (Cue) awaiting the load it
+	// belongs to; -1 when no cued seek is armed. Set only after loadfile is
+	// accepted, consumed by the file-loaded event, and cleared by any newer
+	// loadCurrent so a replacement load can never inherit it. Engine
+	// goroutine only.
+	pendingSeek float64
 }
 
 // tuning holds internal bounds; tests shrink them to keep tests fast.
@@ -376,6 +386,7 @@ func newPlayer(ctx context.Context, opts Options, s seams) (*Player, error) {
 		updates:      make(chan struct{}, 1),
 		pending:      make(map[uint64]chan ipcMsg),
 		tune:         tune,
+		pendingSeek:  -1,
 	}
 	p.dl = &downloader{
 		client:     s.client,
@@ -508,6 +519,7 @@ const (
 	evEOF                       // deferred natural end-of-file advance
 	evDead                      // IPC connection lost
 	evDiagnose                  // stream-failure probe found the server's error
+	evCueSeek                   // apply a cued restore seek after file-loaded
 )
 
 type event struct {
@@ -516,7 +528,16 @@ type event struct {
 	msg  []byte
 	pref prefetchResult
 	diag diagResult
+	cue  cueSeek
 	err  error
+}
+
+// cueSeek carries a cued restore seek: the absolute position to seek to
+// and the load sequence it was armed for, so a replacement load that
+// landed between arming and applying drops it.
+type cueSeek struct {
+	pos     float64
+	loadSeq int
 }
 
 type prefetchResult struct {
@@ -574,6 +595,12 @@ func (p *Player) dispatch(ev event) {
 		// are deliberately not surfaced in State.Error.
 	case evEOF:
 		p.advanceEOF()
+	case evCueSeek:
+		// A cued restore seek may race a replacement load (Play superseding
+		// a slow Cue): only ever apply it to the load it was armed for.
+		if ev.cue.loadSeq == p.loadSeq {
+			p.applyCueSeek(ev.cue.pos)
+		}
 	case evDiagnose:
 		// Stale results are dropped: any newer load bumped loadSeq, and a
 		// successful load cleared Error — a diagnosis may only refine a
@@ -634,11 +661,23 @@ func (p *Player) handleIPC(b []byte) {
 		p.mutate(func(st *State) { st.Loading = true })
 	case "file-loaded":
 		p.loadPending = false
+		seek := -1.0
+		if p.pendingSeek >= 0 {
+			seek = p.pendingSeek
+			p.pendingSeek = -1
+		}
 		p.mutate(func(st *State) {
 			st.Loading = false
 			st.Playing = true
 			st.Error = ""
 		})
+		// A cued restore parks the freshly loaded file at its saved position.
+		// The seek runs as its own deferred engine event — it must not nest
+		// inside this dispatch, and it is guarded by the load sequence so a
+		// replacement load landing meanwhile drops it.
+		if seek >= 0 {
+			p.deferred = append(p.deferred, event{kind: evCueSeek, cue: cueSeek{pos: seek, loadSeq: p.loadSeq}})
+		}
 	case "idle":
 		// Note: loadPending is deliberately not cleared here. It is only set
 		// after a successful loadfile reply, and mpv then always delivers
@@ -773,10 +812,36 @@ func (p *Player) advanceEOF() {
 	_ = p.loadCurrent()
 }
 
+// applyCueSeek seeks the freshly cued file to its saved position. The seek
+// is best effort and self-limiting: the position is clamped against the
+// file's real duration — a saved position at or past the end must never
+// park mpv at EOF, where the next resume would instantly advance the queue
+// without any user action — and a failed seek leaves the file cued at its
+// start rather than failing the whole restore. Engine goroutine only.
+func (p *Player) applyCueSeek(pos float64) {
+	if pos <= 0 || p.closedCtx.Err() != nil {
+		return
+	}
+	if raw, err := p.command(p.tune.cmdTimeout, "get_property", "duration"); err == nil {
+		var d float64
+		if json.Unmarshal(raw, &d) == nil && d > 0 && pos >= d {
+			pos = d - 1
+		}
+	}
+	if pos <= 0 {
+		return
+	}
+	if _, err := p.command(p.tune.cmdTimeout, "seek", pos, "absolute+exact"); err != nil {
+		return
+	}
+	p.mutate(func(st *State) { st.Position = pos })
+}
+
 // loadCurrent loads the track at the current index, preferring a cached file
 // over the remote URL. Engine goroutine only.
 func (p *Player) loadCurrent() error {
-	p.cancelProbe() // a new load invalidates any in-flight failure diagnosis
+	p.cancelProbe()    // a new load invalidates any in-flight failure diagnosis
+	p.pendingSeek = -1 // a plain load never inherits an armed cued seek
 	p.mu.RLock()
 	index, n := p.st.Index, len(p.st.Queue)
 	p.mu.RUnlock()
@@ -1061,6 +1126,53 @@ func (p *Player) Play(ctx context.Context, tracks []Track, index int) error {
 			st.Duration = 0
 		})
 		return p.loadCurrent()
+	})
+}
+
+// Cue replaces the queue with tracks and loads tracks[index] paused at
+// position seconds: the startup restore hands the queue over ready, shows
+// the saved position, but nothing plays until the user resumes — no auto
+// playback. The position is applied once mpv reports the file loaded,
+// clamped to the file's real duration (a position at or past the end cues
+// just before it, so resuming cannot instantly roll into the next track);
+// position 0 or a failed seek cues at the start. Like Play, the error
+// return covers invalid arguments and IPC failures. The cued load counts
+// as a play occurrence (PlaySeq bumps), but a paused player neither
+// announces now-playing nor earns listening time until resumed.
+func (p *Player) Cue(ctx context.Context, tracks []Track, index int, position float64) error {
+	if len(tracks) == 0 {
+		return errors.New("player: empty queue")
+	}
+	if index < 0 || index >= len(tracks) {
+		return fmt.Errorf("player: index %d out of range (queue has %d tracks)", index, len(tracks))
+	}
+	if position < 0 {
+		position = 0
+	}
+	q := make([]Track, len(tracks))
+	copy(q, tracks)
+	return p.call(ctx, func() error {
+		p.cancelPrefetch()
+		// mpv keeps its pause property across loadfile; make sure the cued
+		// file really comes up paused, whatever played before.
+		_ = p.setProperty(p.tune.cmdTimeout, "pause", true)
+		p.mutate(func(st *State) {
+			st.Queue = q
+			st.Index = index
+			st.Playing = false
+			st.Paused = true
+			st.Position = position
+			st.Duration = 0
+		})
+		if err := p.loadCurrent(); err != nil {
+			return err
+		}
+		if position > 0 {
+			// Armed only once the load was accepted, and cleared by any newer
+			// loadCurrent, so it can never attach to a replacement file.
+			p.pendingSeek = position
+		}
+		return nil
 	})
 }
 

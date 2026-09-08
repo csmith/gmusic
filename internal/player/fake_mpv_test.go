@@ -49,6 +49,7 @@ type fakeMPV struct {
 	autoLoad     bool
 	failLoadfile string // when set, loadfile replies with this error text
 	loads        []string
+	seeks        []float64
 	observed     map[uint64]string
 	stopped      chan struct{}
 	once         sync.Once
@@ -169,6 +170,34 @@ func (f *fakeMPV) handle(cmd []any, id uint64) {
 		f.reply(id, nil, "success")
 		f.emit(map[string]any{"event": "end-file", "reason": "stop"})
 		f.emit(map[string]any{"event": "idle"})
+	case "seek":
+		pos := 0.0
+		if len(cmd) > 1 {
+			pos = toFloat(cmd[1])
+		}
+		f.mu.Lock()
+		f.seeks = append(f.seeks, pos)
+		f.mu.Unlock()
+		f.property(obsTimePos, "time-pos", pos)
+		f.reply(id, nil, "success")
+	case "get_property":
+		name := ""
+		if len(cmd) > 1 {
+			name, _ = cmd[1].(string)
+		}
+		f.mu.Lock()
+		var data any
+		ok := false
+		switch name {
+		case "duration":
+			data, ok = f.duration, true
+		}
+		f.mu.Unlock()
+		if !ok {
+			f.reply(id, nil, "property unavailable")
+			return
+		}
+		f.reply(id, data, "success")
 	default:
 		f.reply(id, nil, "unknown command")
 	}
@@ -228,6 +257,18 @@ func (f *fakeMPV) LoadedCount() int {
 	defer f.mu.Unlock()
 	return f.loadedCount
 }
+
+// SetAutoLoad turns the automatic file-loaded emission after loadfile on
+// or off, letting tests hold a load in the accepted-but-not-loaded state.
+func (f *fakeMPV) SetAutoLoad(v bool) {
+	f.mu.Lock()
+	f.autoLoad = v
+	f.mu.Unlock()
+}
+
+// LoadNow emits the file-loaded sequence for the current file on demand,
+// the manual counterpart of SetAutoLoad(false).
+func (f *fakeMPV) LoadNow() { f.fileLoaded() }
 
 // ---- helpers for tests ----
 
@@ -311,6 +352,13 @@ func (f *fakeMPV) LoadFiles() []string {
 	out := make([]string, len(f.loads))
 	copy(out, f.loads)
 	return out
+}
+
+// Seeks returns a copy of the absolute seek targets issued so far, in order.
+func (f *fakeMPV) Seeks() []float64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]float64(nil), f.seeks...)
 }
 
 func (f *fakeMPV) Paused() bool {

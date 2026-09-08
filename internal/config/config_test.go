@@ -70,6 +70,59 @@ func TestLoadInvalidJSON(t *testing.T) {
 	}
 }
 
+func TestSaveLoadRoundTripWithResume(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	want := Config{
+		ServerURL: "https://music.example.com",
+		Username:  "alice",
+		Password:  "hunter2",
+		Volume:    42.5,
+		Resume: &Resume{
+			ServerURL:    "https://music.example.com",
+			Username:     "alice",
+			PlaylistID:   "pl-1",
+			TrackIndex:   3,
+			TrackID:      "t9",
+			PositionSecs: 87.5,
+		},
+	}
+	if err := Save(path, want); err != nil {
+		t.Fatalf("Save: %v", err)
+	}
+	got, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if got.Resume == nil {
+		t.Fatal("Load: resume record lost")
+	}
+	if *got.Resume != *want.Resume {
+		t.Errorf("resume round trip: got %+v, want %+v", *got.Resume, *want.Resume)
+	}
+	got.Resume = nil
+	want.Resume = nil
+	if got != want {
+		t.Errorf("rest of config round trip: got %+v, want %+v", got, want)
+	}
+}
+
+// Configs written before the resume feature existed have no resume key:
+// they must load with a nil record, not an empty one that would restore
+// playlist "".
+func TestLoadOldConfigHasNoResume(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"server_url":"https://x.example","username":"a","volume":20}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.Resume != nil {
+		t.Errorf("Resume = %+v, want nil for a pre-resume config", cfg.Resume)
+	}
+}
+
 func TestSaveCreatesPrivateDirectoryAndFile(t *testing.T) {
 	root := t.TempDir()
 	path := filepath.Join(root, "gmusic", "config.json")
