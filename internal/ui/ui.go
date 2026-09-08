@@ -124,6 +124,8 @@ type snapshot struct {
 	playerErr        string
 	ps               player.State
 	opErr            string
+	curCover         string        // cover id of the playing track, "" if unknown
+	curArt           paint.ImageOp // decoded cover for curCover, zero if not fetched
 }
 
 // widgets holds every Gio widget. Only the frame goroutine touches it.
@@ -170,6 +172,15 @@ type App struct {
 	ensuring     bool // a player.New attempt is in flight
 	urlCache     map[string]string
 	scr          scrobbler // play tracking for Navidrome scrobbling (a.mu-guarded)
+	// Session metadata index and cover-art state (a.mu-guarded). metaByID
+	// is keyed by track id and only ever replaced wholesale; artCache maps
+	// cover ids to decoded, frame-ready images with FIFO eviction.
+	metaByID     map[string]navidrome.Track
+	artCache     map[string]paint.ImageOp
+	artOrder     []string
+	artSeq       int
+	artInflight  string
+	artFailAfter map[string]time.Time
 
 	// Debounce timers fire on timer goroutines; they only read
 	// mutex-guarded fields and are stopped during shutdown so no stale
@@ -194,6 +205,8 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 		ctx:          ctx,
 		cancel:       cancel,
 		urlCache:     make(map[string]string),
+		artCache:     make(map[string]paint.ImageOp),
+		artFailAfter: make(map[string]time.Time),
 		theme:        newTheme(defaultColors()),
 		cols:         defaultColors(),
 		lastSelected: -1,
@@ -279,6 +292,7 @@ func (a *App) start() {
 func (a *App) frame(gtx layout.Context) {
 	a.snapshotState()
 	a.handleEvents(gtx)
+	a.maybeFetchArt()
 	paint.Fill(gtx.Ops, a.cols.background)
 	a.layoutRoot(gtx)
 }
@@ -286,6 +300,7 @@ func (a *App) frame(gtx layout.Context) {
 func (a *App) snapshotState() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	cover, art := a.currentArtLocked()
 	a.snap = snapshot{
 		conn:             a.st.conn,
 		connecting:       a.st.connecting,
@@ -306,6 +321,8 @@ func (a *App) snapshotState() {
 		playerErr:        a.st.playerErr,
 		ps:               a.st.ps,
 		opErr:            a.st.opErr,
+		curCover:         cover,
+		curArt:           art,
 	}
 }
 
@@ -522,6 +539,11 @@ func (a *App) closeSettings() {
 func (a *App) resetSessionLocked() {
 	a.urlCache = make(map[string]string)
 	a.st.playGen = 0
+	a.metaByID = nil
+	a.artCache = make(map[string]paint.ImageOp)
+	a.artOrder = nil
+	a.artFailAfter = make(map[string]time.Time)
+	a.artInflight = ""
 	a.st.playlists = nil
 	a.st.playlistsErr = ""
 	a.st.playlistsLoading = false
@@ -650,9 +672,25 @@ func (a *App) selectPlaylist(i int) {
 		a.st.tracks = tr
 		a.st.tracksPlaylist = pl.Name
 		a.st.tracksErr = ""
+		a.indexTracksLocked(tr)
 		a.mu.Unlock()
 		a.invalidate()
 	}()
+}
+
+// indexTracksLocked merges a freshly loaded track list into the session's
+// track-id → metadata index, which feeds the current track's album art (and
+// the transport bar's rating/loved display). The map is replaced wholesale
+// so frames never observe an in-place mutation. Call with a.mu held.
+func (a *App) indexTracksLocked(tracks []navidrome.Track) {
+	next := make(map[string]navidrome.Track, len(a.metaByID)+len(tracks))
+	for id, tr := range a.metaByID {
+		next[id] = tr
+	}
+	for _, tr := range tracks {
+		next[tr.ID] = tr
+	}
+	a.metaByID = next
 }
 
 // playFrom resolves the stream URL of every track in the selected playlist

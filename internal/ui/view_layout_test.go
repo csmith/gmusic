@@ -8,6 +8,7 @@ import (
 
 	"gioui.org/layout"
 	"gioui.org/op"
+	"gioui.org/op/paint"
 	"gioui.org/unit"
 
 	"chameth.com/gmusic/internal/config"
@@ -442,6 +443,38 @@ func TestAlbumLabel(t *testing.T) {
 		if got := albumLabel(c.album, c.n); got != c.want {
 			t.Errorf("albumLabel(%q, %d) = %q, want %q", c.album, c.n, got, c.want)
 		}
+	}
+}
+
+// TestAlbumArtSquareWithoutBorder pins the sidebar art footprint: the art
+// is borderless and keeps a stable artDisplayDp square whether the cover
+// has arrived, is a small image, or the placeholder is showing.
+func TestAlbumArtSquareWithoutBorder(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	goOnline(a)
+
+	var m unit.Metric
+	want := image.Pt(m.Dp(artDisplayDp)+24, m.Dp(artDisplayDp)+12) // + L/R 12, T 8 B 4
+	lay := func() layout.Dimensions {
+		var ops op.Ops
+		gtx := headlessContext(&ops, sidebarWidthDp, windowHeightDp)
+		gtx.Constraints = layout.Constraints{
+			Min: image.Pt(sidebarWidthDp, 0),
+			Max: image.Pt(sidebarWidthDp, windowHeightDp),
+		}
+		return a.layoutNowPlayingArt(gtx)
+	}
+
+	// Placeholder (no art fetched).
+	a.snap.curArt = paint.ImageOp{}
+	if d := lay(); d.Size != want {
+		t.Errorf("placeholder art = %v, want the fixed square %v", d.Size, want)
+	}
+
+	// A small decoded cover must not shrink the footprint.
+	a.snap.curArt = paint.NewImageOp(image.NewNRGBA(image.Rect(0, 0, 8, 8)))
+	if d := lay(); d.Size != want {
+		t.Errorf("small cover = %v, want the fixed square %v", d.Size, want)
 	}
 }
 

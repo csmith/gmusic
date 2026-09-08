@@ -59,6 +59,8 @@ type Track struct {
 	PlayCount int64  `json:"playCount"`  // server-recorded play count
 	Rating    int    `json:"userRating"` // 0–5; absent when unrated, so 0 means unrated
 	Starred   string `json:"starred"`    // server timestamp when loved; "" when not
+	CoverArt  string `json:"coverArt"`   // id of the track's cover image, "" when unknown
+	AlbumID   string `json:"albumId"`    // id of the track's album; its cover is a fallback
 }
 
 // IsStarred reports whether the track is loved (starred) on the server.

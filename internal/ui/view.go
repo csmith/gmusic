@@ -185,11 +185,36 @@ func (a *App) layoutSidebar(gtx layout.Context) layout.Dimensions {
 					})
 				}),
 				layout.Flexed(1, a.layoutPlaylistList),
+				layout.Rigid(a.layoutNowPlayingArt),
 				layout.Rigid(a.layoutSidebarFooter),
 			)
 		}),
 		layout.Stacked(a.sidebarDivider),
 	)
+}
+
+// layoutNowPlayingArt shows the current track's album art at the bottom
+// of the sidebar: the cover when it has been fetched, else a quiet record
+// placeholder while it loads, when the playing track's art is unknown, or
+// when the server cannot serve it (failures stay in the log; the browser
+// keeps working). It sits borderless on the surface — the sidebar is
+// already a distinct panel, a rule around the cover only added noise —
+// and keeps a fixed square footprint so nothing below jumps as art arrives.
+func (a *App) layoutNowPlayingArt(gtx layout.Context) layout.Dimensions {
+	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			side := gtx.Dp(artDisplayDp)
+			gtx.Constraints.Min.X, gtx.Constraints.Max.X = side, side
+			gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = side, side
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				if a.snap.curArt != (paint.ImageOp{}) {
+					img := widget.Image{Src: a.snap.curArt, Fit: widget.ScaleDown}
+					img.Position = layout.Center
+					return img.Layout(gtx)
+				}
+				return paintIcon(gtx, a.cols.divider, unit.Dp(56), iconDisc)
+			})
+		})
 }
 
 // sidebarDivider draws the vertical rule between the sidebar and the table.

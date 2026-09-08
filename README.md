@@ -27,6 +27,10 @@ browse your playlists and play them through local mpv playback in a single
   starts and recorded once it has actually been listened to for min(50% of
   its duration, 4 minutes) — only tracks longer than 30 seconds count, and
   seeking or pausing never earns listening time
+- The current track's album art sits at the bottom of the sidebar, fetched
+  asynchronously from the server, decoded off the UI thread, and cached; a
+  quiet placeholder shows while it loads, when the art is unknown, or when
+  the server cannot serve it
 
 ## Requirements
 

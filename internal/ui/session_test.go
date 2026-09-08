@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -59,6 +60,12 @@ type fakeServer struct {
 	// contract: wrong method, parameters in the URL query, or missing auth
 	// fields in the body. Tests assert it stays at zero.
 	badScrobbleReqs atomic.Int32
+
+	cover          []byte
+	coverGate      chan bool
+	coverRequests  atomic.Int32
+	failCover      atomic.Bool
+	lastCoverQuery url.Values
 }
 
 func startFakeServer(t *testing.T) *fakeServer {
@@ -148,6 +155,32 @@ func (s *fakeServer) scrobbleLog() []scrobbleRec {
 func (s *fakeServer) setFailNowPlaying(v bool) { s.failNowPlaying.Store(v) }
 
 func (s *fakeServer) setFailSubmission(v bool) { s.failSubmission.Store(v) }
+
+// setCover installs the image bytes served by /rest/getCoverArt.
+func (s *fakeServer) setCover(b []byte) {
+	s.mu.Lock()
+	s.cover = b
+	s.mu.Unlock()
+}
+
+func (s *fakeServer) setFailCover(v bool) { s.failCover.Store(v) }
+
+// queueCoverResponse arms the next cover request to block until released;
+// the released value decides ok vs an HTTP 500 failure.
+func (s *fakeServer) queueCoverResponse() chan bool {
+	ch := make(chan bool)
+	s.mu.Lock()
+	s.coverGate = ch
+	s.mu.Unlock()
+	return ch
+}
+
+// lastCoverQueryOf returns the query of the most recent cover request.
+func (s *fakeServer) lastCoverQueryOf() url.Values {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.lastCoverQuery
+}
 
 func (s *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
@@ -243,6 +276,26 @@ func (s *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 			w.WriteHeader(http.StatusInternalServerError)
 		default:
 			s.writeSubsonic(w, map[string]any{"status": "ok"})
+		}
+
+	case "/rest/getCoverArt":
+		s.mu.Lock()
+		gate := s.coverGate
+		s.coverGate = nil // single-shot
+		cover := s.cover
+		s.lastCoverQuery = r.URL.Query()
+		s.mu.Unlock()
+		s.coverRequests.Add(1)
+		ok := true
+		if gate != nil {
+			ok = <-gate
+		}
+		switch {
+		case !ok || s.failCover.Load():
+			w.WriteHeader(http.StatusInternalServerError)
+		default:
+			w.Header().Set("Content-Type", "image/png")
+			w.Write(cover)
 		}
 
 	case "/rest/getPlaylist":

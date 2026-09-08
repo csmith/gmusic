@@ -25,6 +25,7 @@ const (
 	iconRefresh
 	iconHeart
 	iconStar
+	iconDisc
 
 	iconButtonSizeDp = 36
 	iconSizeDp       = 20
@@ -119,6 +120,20 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 		}
 		p.Close()
 		fill(p.End())
+	case iconDisc:
+		// An album: an outer disc ring with a centre hole.
+		const r = 8.2
+		const k = r * 0.5523
+		var p clip.Path
+		p.Begin(gtx.Ops)
+		p.MoveTo(f32.Pt(12*px, (12-r)*px))
+		p.CubeTo(f32.Pt((12+k)*px, (12-r)*px), f32.Pt((12+r)*px, (12-k)*px), f32.Pt((12+r)*px, 12*px))
+		p.CubeTo(f32.Pt((12+r)*px, (12+k)*px), f32.Pt((12+k)*px, (12+r)*px), f32.Pt(12*px, (12+r)*px))
+		p.CubeTo(f32.Pt((12-k)*px, (12+r)*px), f32.Pt((12-r)*px, (12+k)*px), f32.Pt((12-r)*px, 12*px))
+		p.CubeTo(f32.Pt((12-r)*px, (12-k)*px), f32.Pt((12-k)*px, (12-r)*px), f32.Pt(12*px, (12-r)*px))
+		p.Close()
+		stroke(p.End(), 1.8*px)
+		tri(f32.Pt(10.6, 10.6), f32.Pt(13.4, 12), f32.Pt(10.6, 13.4))
 	}
 	return layout.Dimensions{Size: image.Pt(sz, sz)}
 }

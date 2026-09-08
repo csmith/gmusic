@@ -68,6 +68,13 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   position are server-authoritative values from `getPlaylist` entries,
   displayed verbatim; nothing in the UI derives or optimistically bumps
   them, so they change only through server responses
+- Current-track album art (sidebar bottom) is resolved from the playing
+  track's `coverArt`/`albumId` metadata (session-wide `metaByID` index,
+  replaced wholesale on every track load), fetched with a sequenced
+  request (artSeq + generation; a newer fetch or reconnect drops stale
+  results), decoded off the UI thread, FIFO-cached (`artCache`) with a
+  per-cover failure backoff — cosmetic failures never reach the transport
+  error bar
 - Stream URLs are resolved once per track when play is pressed (cached in
   `urlCache`) and the whole queue is handed to the player in one call; the
   buffering/prefetch strategy lives entirely in `internal/player`

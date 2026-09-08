@@ -41,8 +41,8 @@ func newScrobbleApp(t *testing.T) (*App, *fakeServer, *scrobbleClock) {
 		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
 		map[string][]navidrome.Track{
 			"a": {
-				{ID: "t1", Title: "One", Duration: 300},
-				{ID: "t2", Title: "Two", Duration: 300},
+				{ID: "t1", Title: "One", Duration: 300, CoverArt: "cv-1"},
+				{ID: "t2", Title: "Two", Duration: 300, CoverArt: "cv-2"},
 			},
 		},
 	)
