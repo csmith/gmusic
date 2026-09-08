@@ -1,0 +1,656 @@
+package ui
+
+import (
+	"crypto/md5"
+	"encoding/hex"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"chameth.com/gmusic/internal/config"
+	"chameth.com/gmusic/internal/navidrome"
+)
+
+// tracksResp is one gated getPlaylist response.
+type tracksResp struct {
+	tracks []navidrome.Track
+	fail   bool // respond with HTTP 500
+}
+
+// fakeServer is a minimal Subsonic server: fixed password (token auth is
+// verified), a mutable playlist/track library, and optional response gates
+// that let a test hold requests open and release them in a chosen order.
+type fakeServer struct {
+	srv *httptest.Server
+
+	mu         sync.Mutex
+	password   string // accepted password; "" accepts any credentials
+	playlists  []navidrome.Playlist
+	tracks     map[string][]navidrome.Track
+	failTracks map[string]bool
+
+	playlistGate chan chan []navidrome.Playlist
+	trackGate    chan tracksResp
+	pingGate     chan bool // non-nil: next ping blocks; released value = auth ok
+
+	plRequests atomic.Int32
+	trRequests atomic.Int32
+	pingReqs   atomic.Int32
+}
+
+func startFakeServer(t *testing.T) *fakeServer {
+	t.Helper()
+	s := &fakeServer{tracks: map[string][]navidrome.Track{}, failTracks: map[string]bool{}}
+	s.srv = httptest.NewServer(http.HandlerFunc(s.handle))
+	t.Cleanup(s.srv.Close)
+	return s
+}
+
+// URL is the server's base URL, for use as a ServerURL.
+func (s *fakeServer) URL() string { return s.srv.URL }
+
+func (s *fakeServer) setLibrary(playlists []navidrome.Playlist, tracks map[string][]navidrome.Track) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.playlists, s.tracks = playlists, tracks
+}
+
+func (s *fakeServer) failTrack(id string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.failTracks[id] = true
+}
+
+func (s *fakeServer) setPassword(pw string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.password = pw
+}
+
+// queuePlaylistResponses arms the next n getPlaylists requests to block
+// until released through the returned channels, in request order.
+func (s *fakeServer) queuePlaylistResponses(n int) []chan []navidrome.Playlist {
+	s.mu.Lock()
+	s.playlistGate = make(chan chan []navidrome.Playlist, n)
+	s.mu.Unlock()
+	out := make([]chan []navidrome.Playlist, n)
+	for i := range out {
+		ch := make(chan []navidrome.Playlist) // unbuffered: release order is the test's
+		s.playlistGate <- ch
+		out[i] = ch
+	}
+	return out
+}
+
+// queueTrackResponse arms the next getPlaylist (track list) request to block
+// until released through the returned channel.
+func (s *fakeServer) queueTrackResponse() chan tracksResp {
+	ch := make(chan tracksResp)
+	s.mu.Lock()
+	s.trackGate = ch
+	s.mu.Unlock()
+	return ch
+}
+
+// queuePingResponse arms the next ping request to block until released
+// through the returned channel; the released value decides ok vs a
+// wrong-credentials failure.
+func (s *fakeServer) queuePingResponse() chan bool {
+	ch := make(chan bool)
+	s.mu.Lock()
+	s.pingGate = ch
+	s.mu.Unlock()
+	return ch
+}
+
+func (s *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/rest/ping":
+		s.mu.Lock()
+		gate := s.pingGate
+		s.pingGate = nil // single-shot
+		s.mu.Unlock()
+		// Counted after taking a gate slot, so a test waiting on the
+		// counter knows the request is parked on its release channel.
+		s.pingReqs.Add(1)
+		ok := s.authOK(r)
+		if gate != nil {
+			ok = <-gate
+		}
+		if !ok {
+			s.writeSubsonic(w, map[string]any{
+				"status": "failed",
+				"error":  map[string]any{"code": 40, "message": "wrong credentials"},
+			})
+			return
+		}
+		s.writeSubsonic(w, map[string]any{"status": "ok"})
+
+	case "/rest/getPlaylists":
+		s.mu.Lock()
+		gate := s.playlistGate
+		pls := s.playlists
+		s.mu.Unlock()
+		var deliver chan []navidrome.Playlist
+		if gate != nil {
+			// Take a delivery slot if one is left; otherwise the gate is
+			// drained and this request is served live.
+			select {
+			case deliver = <-gate:
+			default:
+				s.mu.Lock()
+				if s.playlistGate == gate {
+					s.playlistGate = nil
+				}
+				s.mu.Unlock()
+			}
+		}
+		// Counted only after taking a slot, so a test waiting on the
+		// counter knows the request is parked on its release channel.
+		s.plRequests.Add(1)
+		if deliver != nil {
+			pls = <-deliver
+		}
+		s.writeSubsonic(w, map[string]any{
+			"status":    "ok",
+			"playlists": map[string]any{"playlist": pls},
+		})
+
+	case "/rest/getPlaylist":
+		id := r.URL.Query().Get("id")
+		s.mu.Lock()
+		gate, fail, tracks := s.trackGate, s.failTracks[id], s.tracks[id]
+		s.trackGate = nil // single-shot
+		s.mu.Unlock()
+		s.trRequests.Add(1) // after the (possible) gate take, see getPlaylists
+		var resp tracksResp
+		switch {
+		case gate != nil:
+			resp = <-gate
+		case fail:
+			resp = tracksResp{fail: true}
+		default:
+			resp = tracksResp{tracks: tracks}
+		}
+		if resp.fail {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		s.writeSubsonic(w, map[string]any{
+			"status":   "ok",
+			"playlist": map[string]any{"entry": resp.tracks},
+		})
+
+	default:
+		w.WriteHeader(http.StatusNotFound)
+	}
+}
+
+// authOK verifies the Subsonic token scheme against the server's password,
+// so a reconnect to a different account is genuinely a different account.
+func (s *fakeServer) authOK(r *http.Request) bool {
+	s.mu.Lock()
+	pw := s.password
+	s.mu.Unlock()
+	if pw == "" {
+		return true
+	}
+	salt := r.URL.Query().Get("s")
+	sum := md5.Sum([]byte(pw + salt))
+	return r.URL.Query().Get("u") != "" &&
+		r.URL.Query().Get("t") == hex.EncodeToString(sum[:])
+}
+
+func (s *fakeServer) writeSubsonic(w http.ResponseWriter, payload map[string]any) {
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"subsonic-response": payload})
+}
+
+func playlistIDs(pls []navidrome.Playlist) []string {
+	ids := make([]string, len(pls))
+	for i, p := range pls {
+		ids[i] = p.ID
+	}
+	return ids
+}
+
+func trackIDs(ts []navidrome.Track) []string {
+	ids := make([]string, len(ts))
+	for i, tr := range ts {
+		ids[i] = tr.ID
+	}
+	return ids
+}
+
+func equalStrings(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
+}
+
+// stateOf runs fn over the UI state under the mutex.
+func stateOf(a *App, fn func(s *state) bool) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return fn(&a.st)
+}
+
+func TestConnectPersistsCredentialsAndLoadsLibrary(t *testing.T) {
+	s := startFakeServer(t)
+	s.setPassword("pw-alice")
+	s.setLibrary(
+		[]navidrome.Playlist{{ID: "a", Name: "Alpha", SongCount: 2}, {ID: "b", Name: "Beta"}},
+		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}}},
+	)
+
+	a := newTestApp(t, config.Config{Volume: 55})
+	a.connect(s.URL(), "alice", "pw-alice")
+
+	waitFor(t, "online with library loaded", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return s.conn == connOnline && s.gen == 1 &&
+				equalStrings(playlistIDs(s.playlists), []string{"a", "b"}) &&
+				s.selected == 0 && s.selectedID == "a" &&
+				equalStrings(trackIDs(s.tracks), []string{"t1", "t2"}) &&
+				s.tracksPlaylist == "Alpha" && !s.tracksLoading && !s.playlistsLoading
+		})
+	})
+
+	cfg, err := config.Load(a.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ServerURL != s.URL() || cfg.Username != "alice" || cfg.Password != "pw-alice" {
+		t.Errorf("persisted config = %+v, want connected credentials", cfg)
+	}
+	if cfg.Volume != 55 {
+		t.Errorf("persisted volume = %v, want 55", cfg.Volume)
+	}
+}
+
+func TestConnectBadCredentialsShowsFormError(t *testing.T) {
+	s := startFakeServer(t)
+	s.setPassword("pw-alice")
+
+	a := newTestApp(t, config.Config{})
+	a.connect(s.URL(), "alice", "totally-wrong")
+
+	waitFor(t, "form error for bad credentials", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return s.conn == connForm && s.formErr != "" &&
+				strings.Contains(s.formErr, "wrong username or password")
+		})
+	})
+	if stateOf(a, func(s *state) bool { return s.client != nil || s.gen != 0 }) {
+		t.Error("failed connect must not install a client or bump the generation")
+	}
+}
+
+func TestReconnectResetsSessionAndStreamURLCache(t *testing.T) {
+	s1 := startFakeServer(t)
+	s1.setPassword("pw-alice")
+	s1.setLibrary(
+		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
+		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}}},
+	)
+	s2 := startFakeServer(t)
+	s2.setPassword("pw-bob")
+	s2.setLibrary(
+		[]navidrome.Playlist{{ID: "c9", Name: "Gamma"}},
+		map[string][]navidrome.Track{"c9": {{ID: "t9", Title: "Nine"}}},
+	)
+
+	a := newTestApp(t, config.Config{})
+	a.connect(s1.URL(), "alice", "pw-alice")
+	waitFor(t, "first session loaded", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return s.gen == 1 && equalStrings(trackIDs(s.tracks), []string{"t1"})
+		})
+	})
+
+	// Seed the cache the way a play would have — for the new session's
+	// track id, so a surviving entry would silently hand back a URL
+	// authenticated against the old server/account.
+	a.mu.Lock()
+	a.urlCache["t9"] = "https://old.example.com/rest/stream?u=alice&t=stale&s=salt"
+	a.mu.Unlock()
+
+	a.connect(s2.URL(), "bob", "pw-bob")
+	waitFor(t, "second session with reset state", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return s.gen == 2 &&
+				equalStrings(playlistIDs(s.playlists), []string{"c9"}) &&
+				s.selected == 0 && s.selectedID == "c9" &&
+				equalStrings(trackIDs(s.tracks), []string{"t9"}) &&
+				s.tracksPlaylist == "Gamma" &&
+				len(a.urlCache) == 0
+		})
+	})
+
+	// Resolving now must produce URLs from the NEW server/account, not
+	// the stale cached one.
+	a.mu.Lock()
+	q, err := a.resolveQueueLocked(a.st.client, a.st.tracks)
+	a.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(q) != 1 {
+		t.Fatalf("queue length = %d, want 1", len(q))
+	}
+	url := q[0].URL
+	if !strings.HasPrefix(url, s2.URL()) {
+		t.Errorf("stream URL = %s, want new server %s", url, s2.URL())
+	}
+	if !strings.Contains(url, "u=bob") {
+		t.Errorf("stream URL = %s, want username bob", url)
+	}
+	if strings.Contains(url, "old.example.com") {
+		t.Errorf("stream URL = %s, want stale cache entry gone", url)
+	}
+
+	cfg, err := config.Load(a.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Username != "bob" || cfg.ServerURL != s2.URL() || cfg.Password != "pw-bob" {
+		t.Errorf("persisted config = %+v, want bob's credentials", cfg)
+	}
+}
+
+func TestRefreshKeepsSelectionByIDAndRefetchesTracks(t *testing.T) {
+	s := startFakeServer(t)
+	s.setLibrary(
+		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}, {ID: "b", Name: "Beta"}},
+		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}}},
+	)
+
+	a := newTestApp(t, config.Config{})
+	a.connect(s.URL(), "alice", "")
+	waitFor(t, "initial selection", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return s.selectedID == "a" && equalStrings(trackIDs(s.tracks), []string{"t1", "t2"})
+		})
+	})
+
+	// Same-length reorder at both levels: the sidebar flips to [Beta,
+	// Alpha] and Alpha's tracks are reversed. A refresh that tracked the
+	// selection by index or skipped refetching fails this.
+	s.setLibrary(
+		[]navidrome.Playlist{{ID: "b", Name: "Beta"}, {ID: "a", Name: "Alpha"}},
+		map[string][]navidrome.Track{"a": {{ID: "t2", Title: "Two"}, {ID: "t1", Title: "One"}}},
+	)
+	a.fetchPlaylists()
+
+	waitFor(t, "selection re-anchored by ID with refetched tracks", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return s.selected == 1 && s.selectedID == "a" &&
+				s.tracksPlaylist == "Alpha" &&
+				equalStrings(trackIDs(s.tracks), []string{"t2", "t1"})
+		})
+	})
+}
+
+func TestStalePlaylistFetchIsDropped(t *testing.T) {
+	s := startFakeServer(t)
+	old := []navidrome.Playlist{{ID: "a", Name: "Old"}}
+	s.setLibrary(old, nil)
+
+	a := newTestApp(t, config.Config{})
+	a.connect(s.URL(), "alice", "")
+	// plRequests==1 pins connect's own fetch: the wait cannot pass in the
+	// window where the session is online but its fetch is still in flight
+	// (or not yet issued), which would swallow the test's gated requests.
+	waitFor(t, "connected", func() bool {
+		return s.plRequests.Load() == 1 &&
+			stateOf(a, func(s *state) bool { return s.conn == connOnline && !s.playlistsLoading })
+	})
+
+	// Two refreshes, parked one at a time so each release channel is
+	// known to belong to a specific request (HTTP arrival order between
+	// concurrent requests is not guaranteed). Hold both responses, then
+	// let the OLDER one finish last: the stored library must remain the
+	// newest response.
+	d := s.queuePlaylistResponses(2)
+	fresh := []navidrome.Playlist{{ID: "a", Name: "Old"}, {ID: "b", Name: "New"}}
+	a.fetchPlaylists()
+	waitFor(t, "first refresh parked", func() bool { return s.plRequests.Load() == 2 })
+	a.fetchPlaylists()
+	waitFor(t, "second refresh parked", func() bool { return s.plRequests.Load() == 3 })
+	d[1] <- fresh // newest response lands first
+	waitFor(t, "newest fetch stored", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return equalStrings(playlistIDs(s.playlists), []string{"a", "b"}) && !s.playlistsLoading
+		})
+	})
+	d[0] <- old // stale response lands last
+	time.Sleep(50 * time.Millisecond)
+
+	if !stateOf(a, func(s *state) bool {
+		return equalStrings(playlistIDs(s.playlists), []string{"a", "b"}) &&
+			s.playlistsErr == "" && !s.playlistsLoading
+	}) {
+		t.Error("stale fetch overwrote the newer one")
+	}
+}
+
+func TestSelectingPlaylistDropsStaleTracks(t *testing.T) {
+	s := startFakeServer(t)
+	s.setLibrary(
+		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}, {ID: "b", Name: "Beta"}, {ID: "c", Name: "Gamma"}},
+		map[string][]navidrome.Track{
+			"a": {{ID: "t1", Title: "One"}},
+			"c": {{ID: "t3", Title: "Three"}},
+		},
+	)
+
+	a := newTestApp(t, config.Config{})
+	a.connect(s.URL(), "alice", "")
+	waitFor(t, "alpha loaded", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return s.selectedID == "a" && equalStrings(trackIDs(s.tracks), []string{"t1"})
+		})
+	})
+
+	// Select Beta; its fetch is held open. Wait until it is parked, so
+	// the later Gamma request cannot steal the gate slot. The old rows
+	// must vanish synchronously — nothing stale may remain visible or
+	// playable while the new list loads.
+	held := s.queueTrackResponse()
+	a.selectPlaylist(1)
+	waitFor(t, "beta fetch parked", func() bool { return s.trRequests.Load() == 2 })
+	if !stateOf(a, func(s *state) bool {
+		return s.selected == 1 && s.selectedID == "b" &&
+			len(s.tracks) == 0 && s.tracksPlaylist == "" && s.tracksLoading
+	}) {
+		t.Fatal("selecting a playlist did not clear the previous tracks synchronously")
+	}
+
+	// Select Gamma while Beta is still loading; Gamma's tracks win, and
+	// Beta's late response must be dropped wholesale.
+	a.selectPlaylist(2)
+	waitFor(t, "gamma loaded", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return s.selectedID == "c" && equalStrings(trackIDs(s.tracks), []string{"t3"})
+		})
+	})
+	held <- tracksResp{tracks: []navidrome.Track{{ID: "t2", Title: "Two"}}}
+	time.Sleep(30 * time.Millisecond)
+	if !stateOf(a, func(s *state) bool {
+		return equalStrings(trackIDs(s.tracks), []string{"t3"}) && s.tracksErr == ""
+	}) {
+		t.Error("late response for Beta was not dropped")
+	}
+
+	// A failing load leaves no stale rows behind either.
+	s.failTrack("c")
+	a.selectPlaylist(2)
+	waitFor(t, "failed load surfaces without stale rows", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return s.selected == 2 && s.tracksErr != "" &&
+				len(s.tracks) == 0 && s.tracksPlaylist == "" && !s.tracksLoading
+		})
+	})
+}
+
+func TestFailedReconnectKeepsSessionAndAllowsCancel(t *testing.T) {
+	s1 := startFakeServer(t)
+	s1.setPassword("pw-alice")
+	s1.setLibrary(
+		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
+		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}}},
+	)
+	s2 := startFakeServer(t)
+	s2.setPassword("pw-bob") // alice's credentials are wrong here
+
+	a := newTestApp(t, config.Config{})
+	a.connect(s1.URL(), "alice", "pw-alice")
+	waitFor(t, "first session loaded", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return s.conn == connOnline && s.gen == 1 &&
+				equalStrings(playlistIDs(s.playlists), []string{"a"})
+		})
+	})
+	a.mu.Lock()
+	a.urlCache["t1"] = "keep-me"
+	a.settingsOpen = true
+	a.mu.Unlock()
+
+	// A reconnect whose Ping is rejected must leave the old session
+	// wholly intact, with the error only on the still-open settings form.
+	a.connect(s2.URL(), "alice", "pw-alice")
+	waitFor(t, "reconnect failed with session preserved", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return !s.connecting && s.formErr != "" &&
+				s.conn == connOnline && s.gen == 1 &&
+				s.client != nil && a.settingsOpen &&
+				s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" && s.creds.Password == "pw-alice" &&
+				equalStrings(playlistIDs(s.playlists), []string{"a"}) &&
+				a.urlCache["t1"] == "keep-me"
+		})
+	})
+
+	// A validation failure while online must equally leave the session
+	// alone: no attempt starts and the form error is the only change.
+	a.connect("", "alice", "pw-alice")
+	waitFor(t, "validation error shown", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return s.formErr != "" && !s.connecting &&
+				s.conn == connOnline && s.gen == 1 && s.client != nil
+		})
+	})
+
+	// Cancel returns to the working browser; nothing of the old session
+	// was disturbed.
+	a.closeSettings()
+	a.snapshotState()
+	if a.showForm() {
+		t.Error("after cancel the browser should be shown, not the form")
+	}
+	if !stateOf(a, func(s *state) bool {
+		return s.conn == connOnline && s.gen == 1 && !a.settingsOpen &&
+			s.client != nil && s.formErr == "" &&
+			s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" &&
+			equalStrings(playlistIDs(s.playlists), []string{"a"})
+	}) {
+		t.Error("cancel disturbed the preserved session")
+	}
+}
+
+func TestCancelReconnectDropsLateResponse(t *testing.T) {
+	s1 := startFakeServer(t)
+	s1.setPassword("pw-alice")
+	s1.setLibrary(
+		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
+		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}}},
+	)
+	s2 := startFakeServer(t)
+	s2.setPassword("pw-bob")
+	s2.setLibrary(
+		[]navidrome.Playlist{{ID: "c9", Name: "Gamma"}},
+		map[string][]navidrome.Track{"c9": {{ID: "t9", Title: "Nine"}}},
+	)
+
+	a := newTestApp(t, config.Config{})
+	a.connect(s1.URL(), "alice", "pw-alice")
+	waitFor(t, "first session loaded", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return s.conn == connOnline && s.gen == 1 &&
+				equalStrings(playlistIDs(s.playlists), []string{"a"})
+		})
+	})
+	a.mu.Lock()
+	a.urlCache["t1"] = "keep-me"
+	a.settingsOpen = true
+	a.mu.Unlock()
+
+	// Park a reconnect to s2 mid-Ping, then cancel it while in flight.
+	held := s2.queuePingResponse()
+	a.connect(s2.URL(), "bob", "pw-bob")
+	waitFor(t, "reconnect ping parked", func() bool {
+		return s2.pingReqs.Load() == 1 &&
+			stateOf(a, func(s *state) bool { return s.connecting })
+	})
+	a.closeSettings()
+	if !stateOf(a, func(s *state) bool {
+		return !s.connecting && !a.settingsOpen && s.conn == connOnline && s.gen == 1 &&
+			s.creds.Username == "alice" && equalStrings(playlistIDs(s.playlists), []string{"a"})
+	}) {
+		t.Fatal("cancel did not restore the previous session immediately")
+	}
+
+	// The parked Ping then succeeds: it must change nothing.
+	held <- true
+	time.Sleep(50 * time.Millisecond)
+	if !stateOf(a, func(s *state) bool {
+		return s.conn == connOnline && s.gen == 1 && !s.connecting &&
+			!a.settingsOpen && s.formErr == "" && s.client != nil &&
+			s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" && s.creds.Password == "pw-alice" &&
+			equalStrings(playlistIDs(s.playlists), []string{"a"}) &&
+			a.urlCache["t1"] == "keep-me"
+	}) {
+		t.Error("late Ping after cancel replaced the session")
+	}
+
+	// The config file still holds the untouched first-session credentials.
+	cfg, err := config.Load(a.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ServerURL != s1.URL() || cfg.Username != "alice" || cfg.Password != "pw-alice" {
+		t.Errorf("persisted config = %+v, want the untouched first session", cfg)
+	}
+
+	// A reconnect that is allowed to finish still resets the session and
+	// closes the form.
+	a.mu.Lock()
+	a.settingsOpen = true
+	a.mu.Unlock()
+	a.connect(s2.URL(), "bob", "pw-bob")
+	waitFor(t, "successful reconnect through settings", func() bool {
+		return stateOf(a, func(s *state) bool {
+			return s.conn == connOnline && s.gen == 2 && !s.connecting && !a.settingsOpen &&
+				s.formErr == "" &&
+				equalStrings(playlistIDs(s.playlists), []string{"c9"}) &&
+				s.selectedID == "c9" && len(a.urlCache) == 0
+		})
+	})
+	cfg, err = config.Load(a.cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Username != "bob" || cfg.Password != "pw-bob" {
+		t.Errorf("persisted config = %+v, want bob's credentials after the committed reconnect", cfg)
+	}
+}

@@ -1,0 +1,1073 @@
+// Package player provides audio playback for the gmusic MVP by driving an
+// mpv subprocess over its JSON IPC unix socket, combined with a hybrid disk
+// prefetch cache: the current track streams straight from its source URL
+// while the next two queue tracks download to a size-bounded local cache in
+// the background; track transitions then prefer the cached file.
+//
+// # Public API (fixed contract for the future GUI)
+//
+//	type Track   struct{ ID, Title, Artist, Album string; Duration int; URL string }
+//	type State   struct{ Queue []Track; Index int; Playing, Paused, Loading bool;
+//	                     Position, Duration, Volume float64; Error string }
+//	type Options struct{ CacheDir, MPVPath string; Volume float64 }
+//
+//	New(ctx, Options) (*Player, error)
+//	(*Player) Play(ctx, []Track, int) error // replace queue, start at index
+//	(*Player) Pause(ctx) error              // toggle pause
+//	(*Player) Next(ctx) error
+//	(*Player) Previous(ctx) error           // back one track, or restart current
+//	(*Player) SetVolume(ctx, float64) error // clamped to [0, 100]
+//	(*Player) Snapshot() State
+//	(*Player) Updates() <-chan struct{}     // coalesced change notifications
+//	(*Player) Close() error
+//
+// # State semantics
+//
+//   - Loading: true from Play/track transition until mpv reports the file
+//     loaded; the GUI should show a spinner.
+//   - Playing: true from file-loaded until the track ends or is replaced;
+//     Playing stays true while Paused. False when idle (end of queue).
+//   - Position/Duration: seconds within the current track; 0 when idle.
+//   - Volume: 0-100, as reported by mpv.
+//   - Error: sanitized description of the last playback failure — never a
+//     URL, token, credential or local path; cleared on the next successful
+//     load. Prefetch failures are intentionally not surfaced there.
+//
+// # Concurrency and responsiveness
+//
+// All mutating methods take a context and are bounded by it: the request is
+// serialized onto a single engine goroutine, so a slow mpv round-trip never
+// blocks the GUI for longer than the caller's context allows (returns
+// context.DeadlineExceeded; the action still applies once issued). Snapshot
+// and Updates are wait-free. Updates delivers coalesced change tokens
+// (capacity 1): after each token, re-read Snapshot. The channel is closed
+// when Close completes.
+//
+// # Robustness
+//
+// Only end-file events with reason "eof" advance the queue; stop/redirect/
+// error reasons and replacement loads never skip tracks. EOF during an
+// in-flight command is deferred, so a natural end and a user Next can never
+// double-advance. Every IPC request carries a request_id; replies are
+// correlated and stale replies dropped. All player-issued errors are
+// sanitized (URLs, credentials and local paths redacted) before they are
+// stored or returned. Close terminates mpv gracefully (SIGTERM → SIGKILL),
+// cancels prefetches and removes temporary state. A crashed mpv surfaces as
+// a sanitized State.Error; there is no auto-restart (MVP caveat).
+//
+// Linux only (unix socket IPC). Requires the mpv executable at runtime.
+package player
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+)
+
+// ErrClosed is returned by methods called after Close.
+var ErrClosed = errors.New("player: closed")
+
+// Track is one playable queue entry.
+type Track struct {
+	ID       string
+	Title    string
+	Artist   string
+	Album    string
+	Duration int // seconds, metadata only (mpv reports the real one)
+	URL      string
+}
+
+// State is a point-in-time snapshot of the player.
+type State struct {
+	Queue    []Track
+	Index    int
+	Playing  bool
+	Paused   bool
+	Loading  bool
+	Position float64
+	Duration float64
+	Volume   float64
+	Error    string
+}
+
+// Options configures New. Zero values select defaults: CacheDir falls back
+// to os.UserCacheDir()/gmusic/audio and MPVPath to "mpv" (resolved via
+// $PATH). Volume is clamped to [0, 100] exactly like SetVolume: 0 means
+// muted and survives restarts. Callers wanting a non-zero default must pass
+// one (the config layer supplies an explicit default of 70).
+type Options struct {
+	CacheDir string
+	MPVPath  string
+	Volume   float64
+}
+
+// Player plays a queue of remote audio tracks through an mpv subprocess with
+// hybrid disk prefetch. Create with New; safe for concurrent use.
+type Player struct {
+	mpvPath  string
+	cache    *audioCache
+	dl       *downloader
+	sanitize func(string) string
+
+	// lifecycle
+	closedCtx    context.Context
+	closedCancel context.CancelFunc
+	closeOnce    sync.Once
+	closeErr     error
+	done         chan struct{} // closed when the engine goroutine exits
+
+	// injection seams (defaults wired in newPlayer)
+	startProc procStarter
+	dialIPC   func(ctx context.Context, socket string) (ipcConn, error)
+	extraArgs []string
+
+	// ipc / engine plumbing
+	conn        ipcConn
+	proc        mpvProcess
+	socketPath  string
+	cleanupDirs []string
+	events      chan event
+	updates     chan struct{}
+	pending     map[uint64]chan ipcMsg
+	reqID       uint64
+	deferred    []event // events parked while a command round-trip is in flight
+
+	// st guards the published state; engine goroutine writes, Snapshot reads.
+	mu sync.RWMutex
+	st State
+
+	// prefetchWG tracks background download goroutines so Close can join
+	// them. Add happens only on the engine goroutine (which is also the only
+	// Wait caller), so Add can never race Wait.
+	prefetchWG sync.WaitGroup
+
+	// engine-only fields (no lock; single engine goroutine, plus the New
+	// goroutine before run starts).
+	gen            int // prefetch generation; increments on every queue change
+	prefetchCancel context.CancelFunc
+	loadPending    bool   // a loadfile has been sent and not landed yet
+	eofConsumed    bool   // current file already produced its one natural EOF
+	tune           tuning // immutable after New
+}
+
+// tuning holds internal bounds; tests shrink them to keep tests fast.
+type tuning struct {
+	prefetchAhead        int
+	maxFileBytes         int64
+	maxCacheBytes        int64
+	dlTimeout            time.Duration
+	dlAttempts           int
+	dlBackoff            time.Duration
+	dlBackoffMax         time.Duration
+	demuxerMax           string
+	demuxerMaxBack       string
+	demuxerReadaheadSecs string
+	cacheSecs            string
+	cmdTimeout           time.Duration
+	initTimeout          time.Duration
+	dialTimeout          time.Duration
+}
+
+func defaultTuning() tuning {
+	return tuning{
+		prefetchAhead:        2, // next TWO queue tracks
+		maxFileBytes:         96 << 20,
+		maxCacheBytes:        512 << 20,
+		dlTimeout:            10 * time.Minute,
+		dlAttempts:           4,
+		dlBackoff:            750 * time.Millisecond,
+		dlBackoffMax:         10 * time.Second,
+		demuxerMax:           demuxerMaxBytesDefault,
+		demuxerMaxBack:       demuxerMaxBackBytesDefault,
+		demuxerReadaheadSecs: demuxerReadaheadSecsDefault,
+		cacheSecs:            cacheSecsDefault,
+		cmdTimeout:           5 * time.Second,
+		initTimeout:          5 * time.Second,
+		dialTimeout:          8 * time.Second,
+	}
+}
+
+func (t tuning) withDefaults() tuning {
+	d := defaultTuning()
+	if t.prefetchAhead <= 0 {
+		t.prefetchAhead = d.prefetchAhead
+	}
+	if t.maxFileBytes <= 0 {
+		t.maxFileBytes = d.maxFileBytes
+	}
+	if t.maxCacheBytes <= 0 {
+		t.maxCacheBytes = d.maxCacheBytes
+	}
+	if t.dlTimeout <= 0 {
+		t.dlTimeout = d.dlTimeout
+	}
+	if t.dlAttempts <= 0 {
+		t.dlAttempts = d.dlAttempts
+	}
+	if t.dlBackoff <= 0 {
+		t.dlBackoff = d.dlBackoff
+	}
+	if t.dlBackoffMax <= 0 {
+		t.dlBackoffMax = d.dlBackoffMax
+	}
+	if t.demuxerMax == "" {
+		t.demuxerMax = d.demuxerMax
+	}
+	if t.demuxerMaxBack == "" {
+		t.demuxerMaxBack = d.demuxerMaxBack
+	}
+	if t.demuxerReadaheadSecs == "" {
+		t.demuxerReadaheadSecs = d.demuxerReadaheadSecs
+	}
+	if t.cacheSecs == "" {
+		t.cacheSecs = d.cacheSecs
+	}
+	if t.cmdTimeout <= 0 {
+		t.cmdTimeout = d.cmdTimeout
+	}
+	if t.initTimeout <= 0 {
+		t.initTimeout = d.initTimeout
+	}
+	if t.dialTimeout <= 0 {
+		t.dialTimeout = d.dialTimeout
+	}
+	return t
+}
+
+// seams carries the injection points used by tests. Zero fields select the
+// production implementations.
+type seams struct {
+	startProc  procStarter
+	dialIPC    func(ctx context.Context, socket string) (ipcConn, error)
+	client     *http.Client // HTTP client for prefetch downloads (nil → default)
+	tune       tuning
+	extraArgs  []string // appended to the mpv command line (e.g. --ao=null)
+	socketPath string   // override the derived IPC socket path (tests)
+}
+
+func defaultSeams(t tuning) seams {
+	return seams{tune: t}
+}
+
+// New starts an mpv subprocess in idle mode and returns a ready player.
+// The context bounds startup only; after New returns, the player's lifetime
+// is governed by Close, not by the context.
+func New(ctx context.Context, opts Options) (*Player, error) {
+	return newPlayer(ctx, opts, defaultSeams(defaultTuning()))
+}
+
+func newPlayer(ctx context.Context, opts Options, s seams) (*Player, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	tune := s.tune.withDefaults()
+
+	startProc := s.startProc
+	if startProc == nil {
+		startProc = execStarter
+	}
+	dialIPC := s.dialIPC
+	if dialIPC == nil {
+		dialIPC = unixDialer
+	}
+
+	// Cache directory.
+	cacheDir := opts.CacheDir
+	var cleanupDirs []string
+	if cacheDir == "" {
+		base, err := os.UserCacheDir()
+		if err != nil {
+			d, terr := os.MkdirTemp("", "gmusic-cache-")
+			if terr != nil {
+				return nil, fmt.Errorf("player: resolve cache dir: %w", terr)
+			}
+			base = d
+			cleanupDirs = append(cleanupDirs, d)
+		}
+		cacheDir = filepath.Join(base, "gmusic", "audio")
+	}
+	cache, err := newAudioCache(cacheDir, tune.maxFileBytes, tune.maxCacheBytes)
+	if err != nil {
+		return nil, fmt.Errorf("player: create cache: %w", err)
+	}
+
+	// Private IPC socket location.
+	sockDir, sockName, created, err := "", "", false, error(nil)
+	if s.socketPath != "" {
+		sockDir, sockName = filepath.Dir(s.socketPath), filepath.Base(s.socketPath)
+	} else {
+		sockDir, sockName, created, err = ipcSocketLocation()
+		if err != nil {
+			return nil, fmt.Errorf("player: IPC socket dir: %w", err)
+		}
+	}
+	socketPath := filepath.Join(sockDir, sockName)
+	if created {
+		cleanupDirs = append(cleanupDirs, sockDir)
+	}
+
+	sanitize := newSanitizer(cacheDir, sockDir)
+
+	closedCtx, cancel := context.WithCancel(context.Background())
+	p := &Player{
+		mpvPath:      opts.MPVPath,
+		cache:        cache,
+		sanitize:     sanitize,
+		closedCtx:    closedCtx,
+		closedCancel: cancel,
+		done:         make(chan struct{}),
+		startProc:    startProc,
+		dialIPC:      dialIPC,
+		extraArgs:    s.extraArgs,
+		socketPath:   socketPath,
+		cleanupDirs:  cleanupDirs,
+		events:       make(chan event, 128),
+		updates:      make(chan struct{}, 1),
+		pending:      make(map[uint64]chan ipcMsg),
+		tune:         tune,
+	}
+	p.dl = &downloader{
+		client:     s.client,
+		cache:      cache,
+		maxFile:    tune.maxFileBytes,
+		timeout:    tune.dlTimeout,
+		attempts:   tune.dlAttempts,
+		backoff:    tune.dlBackoff,
+		backoffMax: tune.dlBackoffMax,
+		redact:     sanitize,
+	}
+	if p.dl.client == nil {
+		p.dl.client = &http.Client{Timeout: tune.dlTimeout}
+	}
+
+	if p.mpvPath == "" {
+		p.mpvPath = "mpv"
+	}
+
+	// Spawn mpv, then wait for its IPC socket to appear.
+	proc, err := startProc(closedCtx, p.mpvPath, mpvArgs(socketPath, tune, s.extraArgs))
+	if err != nil {
+		cancel()
+		p.removeTempState()
+		return nil, fmt.Errorf("player: start %s: %w", p.mpvPath, err)
+	}
+	p.proc = proc
+
+	deadline := time.NewTimer(tune.dialTimeout)
+	defer deadline.Stop()
+	dialErr := func(cause error) (*Player, error) {
+		_ = proc.Stop()
+		cancel()
+		p.removeTempState()
+		return nil, fmt.Errorf("player: mpv IPC socket: %v", sanitize(cause.Error()))
+	}
+	for {
+		dctx, dcancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		conn, derr := dialIPC(dctx, socketPath)
+		dcancel()
+		if derr == nil {
+			p.conn = conn
+			break
+		}
+		if ctx.Err() != nil {
+			return dialErr(ctx.Err())
+		}
+		select {
+		case <-deadline.C:
+			return dialErr(derr)
+		case <-ctx.Done():
+			return dialErr(ctx.Err())
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
+	// mpv created the socket; tighten it to owner-only (best effort).
+	_ = os.Chmod(socketPath, 0o600)
+
+	// Start the socket reader before issuing the handshake commands; replies
+	// are consumed by command's inline pump until the engine takes over.
+	go p.readLoop()
+
+	// Observe playback properties and apply the initial volume.
+	for _, o := range []struct {
+		id   uint64
+		name string
+	}{
+		{obsPause, "pause"},
+		{obsTimePos, "time-pos"},
+		{obsDuration, "duration"},
+		{obsVolume, "volume"},
+	} {
+		if _, err := p.command(tune.initTimeout, "observe_property", o.id, o.name); err != nil {
+			return p.abortInit(proc, err)
+		}
+	}
+	// Clamp exactly like SetVolume: a saved mute (0) must survive the
+	// restart instead of silently coming back loud.
+	vol := clampVolume(opts.Volume)
+	if _, err := p.command(tune.initTimeout, "set_property", "volume", vol); err != nil {
+		return p.abortInit(proc, err)
+	}
+	p.mu.Lock()
+	p.st.Volume = vol
+	p.mu.Unlock()
+
+	// Make sure mpv survived startup.
+	select {
+	case <-proc.Done():
+		return p.abortInit(proc, errors.New("mpv exited during startup"))
+	default:
+	}
+
+	go p.run()
+	return p, nil
+}
+
+func (p *Player) abortInit(proc mpvProcess, cause error) (*Player, error) {
+	_ = proc.Stop()
+	if p.conn != nil {
+		_ = p.conn.Close()
+	}
+	p.closedCancel()
+	p.removeTempState()
+	return nil, fmt.Errorf("player: mpv handshake: %v", p.sanitize(cause.Error()))
+}
+
+func (p *Player) removeTempState() {
+	for _, d := range p.cleanupDirs {
+		_ = os.RemoveAll(d)
+	}
+	_ = os.Remove(p.socketPath)
+}
+
+// observed property ids
+const (
+	obsPause    uint64 = 1
+	obsTimePos  uint64 = 2
+	obsDuration uint64 = 3
+	obsVolume   uint64 = 4
+)
+
+// event is everything the engine loop processes, in strict FIFO order.
+type eventKind int
+
+const (
+	evOp       eventKind = iota // caller-requested action (closure)
+	evIPC                       // one JSON message from mpv
+	evPrefetch                  // background download finished
+	evEOF                       // deferred natural end-of-file advance
+	evDead                      // IPC connection lost
+)
+
+type event struct {
+	kind eventKind
+	fn   func() error
+	msg  []byte
+	pref prefetchResult
+	err  error
+}
+
+type prefetchResult struct {
+	gen int
+	key string
+	err error
+}
+
+// run is the engine goroutine: the single writer of player state and the
+// only issuer of mpv commands after startup.
+func (p *Player) run() {
+	defer close(p.done)
+	defer close(p.updates)
+	for {
+		if p.closedCtx.Err() != nil {
+			p.shutdown()
+			return
+		}
+		if n := len(p.deferred); n > 0 {
+			ev := p.deferred[0]
+			p.deferred = p.deferred[1:]
+			p.dispatch(ev)
+			continue
+		}
+		select {
+		case <-p.closedCtx.Done():
+		case ev := <-p.events:
+			p.dispatch(ev)
+		case <-p.proc.Done():
+			p.onProcExit()
+		}
+	}
+}
+
+func (p *Player) dispatch(ev event) {
+	switch ev.kind {
+	case evOp:
+		_ = ev.fn()
+	case evIPC:
+		p.handleIPC(ev.msg)
+	case evPrefetch:
+		if ev.pref.gen != p.gen {
+			break // stale: the queue changed since this download started
+		}
+		// Outcomes need no state change: a hit is picked up at the next
+		// transition; failures leave the mpv streaming path untouched and
+		// are deliberately not surfaced in State.Error.
+	case evEOF:
+		p.advanceEOF()
+	case evDead:
+		if p.closedCtx.Err() == nil {
+			p.mutate(func(st *State) {
+				st.Playing = false
+				st.Loading = false
+				st.Error = "lost connection to audio engine"
+			})
+		}
+	}
+}
+
+func (p *Player) onProcExit() {
+	if p.closedCtx.Err() != nil {
+		return
+	}
+	p.loadPending = false
+	p.mutate(func(st *State) {
+		st.Playing = false
+		st.Loading = false
+		st.Error = "audio engine exited unexpectedly"
+	})
+}
+
+// handleIPC correlates replies (by request_id) and applies events. Called on
+// the engine goroutine — either from run or from command's inline pump.
+func (p *Player) handleIPC(b []byte) {
+	var m ipcMsg
+	if err := json.Unmarshal(b, &m); err != nil {
+		return
+	}
+	if m.Event == "" {
+		// Command reply: correlate by request_id; stale/unknown ids dropped.
+		if ch, ok := p.pending[m.RequestID]; ok {
+			select {
+			case ch <- m:
+			default:
+			}
+		}
+		return
+	}
+	switch m.Event {
+	case "property-change":
+		p.handleProperty(m.Name, m.Data)
+	case "start-file":
+		p.mutate(func(st *State) { st.Loading = true })
+	case "file-loaded":
+		p.loadPending = false
+		p.mutate(func(st *State) {
+			st.Loading = false
+			st.Playing = true
+			st.Error = ""
+		})
+	case "idle":
+		// Note: loadPending is deliberately not cleared here. It is only set
+		// after a successful loadfile reply, and mpv then always delivers
+		// start-file + file-loaded (or end-file "error"); an idle event can
+		// be stale (it belongs to the previous file's end, racing our next
+		// loadfile) and must not drop the in-flight marker.
+		if deferredEOF(p.deferred) {
+			break // a natural EOF is parked ahead: its advance owns the transition
+		}
+		p.mutate(func(st *State) {
+			st.Playing = false
+			st.Loading = false
+			st.Position = 0
+			st.Duration = 0
+		})
+	case "end-file":
+		switch m.Reason {
+		case "eof":
+			// Natural end. Ignored while a replacement load is in flight so
+			// a track change can never cause a spurious skip; the advance
+			// itself is deferred until any in-flight command finishes.
+			if !p.loadPending {
+				p.deferred = append(p.deferred, event{kind: evEOF})
+			}
+		case "error":
+			p.loadPending = false
+			msg := "playback failed"
+			if m.FileError != "" {
+				msg = "playback failed: " + p.sanitize(m.FileError)
+			}
+			p.mutate(func(st *State) {
+				st.Loading = false
+				st.Error = msg
+			})
+		default:
+			// "stop", "redirect", "quit", …: never advance the queue.
+		}
+	}
+}
+
+// deferredEOF reports whether a natural end-of-file advance is parked in
+// the deferred queue, waiting for an in-flight command to finish.
+func deferredEOF(deferred []event) bool {
+	for _, ev := range deferred {
+		if ev.kind == evEOF {
+			return true
+		}
+	}
+	return false
+}
+
+func (p *Player) handleProperty(name string, raw json.RawMessage) {
+	var f float64
+	switch name {
+	case "pause":
+		var b bool
+		if json.Unmarshal(raw, &b) != nil {
+			return
+		}
+		p.mutate(func(st *State) { st.Paused = b })
+	case "time-pos":
+		if json.Unmarshal(raw, &f) != nil || f < 0 {
+			return
+		}
+		p.mutate(func(st *State) { st.Position = f })
+	case "duration":
+		if json.Unmarshal(raw, &f) != nil || f < 0 {
+			return
+		}
+		p.mutate(func(st *State) { st.Duration = f })
+	case "volume":
+		if json.Unmarshal(raw, &f) != nil || f < 0 {
+			return
+		}
+		p.mutate(func(st *State) { st.Volume = f })
+	}
+}
+
+// advanceEOF moves to the next queue entry after a natural end of file, or
+// stops cleanly at the end of the queue.
+func (p *Player) advanceEOF() {
+	if p.eofConsumed {
+		return // this file already ended once; never double-advance
+	}
+	p.eofConsumed = true
+	p.mu.RLock()
+	playing, loading, index, n := p.st.Playing, p.st.Loading, p.st.Index, len(p.st.Queue)
+	p.mu.RUnlock()
+	if !playing || loading || p.loadPending {
+		return // stale or a replacement load is already going somewhere
+	}
+	if index+1 >= n {
+		p.mutate(func(st *State) {
+			st.Playing = false
+			st.Position = 0
+			st.Duration = 0
+		})
+		return
+	}
+	p.mutate(func(st *State) {
+		st.Index = index + 1
+		st.Position = 0
+		st.Duration = 0
+	})
+	_ = p.loadCurrent()
+}
+
+// loadCurrent loads the track at the current index, preferring a cached file
+// over the remote URL. Engine goroutine only.
+func (p *Player) loadCurrent() error {
+	p.mu.RLock()
+	index, n := p.st.Index, len(p.st.Queue)
+	p.mu.RUnlock()
+	if index < 0 || index >= n {
+		return errors.New("player: no track at current index")
+	}
+	p.mu.RLock()
+	t := p.st.Queue[index]
+	p.mu.RUnlock()
+
+	target := t.URL
+	if key := cacheKey(t.URL); key != "" {
+		p.cache.setActive(key) // protect from eviction before mpv opens it
+		if path, hit := p.cache.get(key); hit {
+			target = path
+		}
+	}
+	if _, err := p.command(p.tune.cmdTimeout, "loadfile", target); err != nil {
+		p.loadPending = false
+		errText := p.sanitize(err.Error())
+		p.mutate(func(st *State) {
+			st.Loading = false
+			st.Error = errText
+		})
+		return errors.New(errText)
+	}
+	p.loadPending = true
+	p.eofConsumed = false
+	p.mutate(func(st *State) { st.Loading = true })
+	p.startPrefetch()
+	return nil
+}
+
+// command sends one IPC command and waits for its correlated reply. Engine
+// goroutine only. While waiting, it pumps the event queue: IPC events are
+// applied, caller ops and EOF advances are parked in p.deferred (FIFO) so
+// no action can interleave with an in-flight command and none recurse.
+func (p *Player) command(timeout time.Duration, args ...any) (json.RawMessage, error) {
+	if p.conn == nil {
+		return nil, ErrClosed
+	}
+	p.reqID++
+	id := p.reqID
+	payload, err := json.Marshal(struct {
+		Command   []any  `json:"command"`
+		RequestID uint64 `json:"request_id"`
+	}{args, id})
+	if err != nil {
+		return nil, err
+	}
+	ch := make(chan ipcMsg, 1)
+	p.pending[id] = ch
+	defer delete(p.pending, id)
+
+	wctx, cancel := context.WithTimeout(p.closedCtx, timeout)
+	defer cancel()
+	if err := p.conn.Send(wctx, payload); err != nil {
+		return nil, fmt.Errorf("mpv IPC send: %v", p.sanitize(err.Error()))
+	}
+
+	replyTimer := time.NewTimer(timeout)
+	defer replyTimer.Stop()
+	for {
+		// The reply is prioritised over queued events: mpv emits the reply
+		// for a command before the events it causes (e.g. loadfile reply
+		// precedes file-loaded), and the events must not be applied ahead
+		// of the command completing.
+		select {
+		case m := <-ch:
+			if m.Error != "" && m.Error != "success" {
+				return nil, errors.New("mpv: " + p.sanitize(m.Error))
+			}
+			return m.Data, nil
+		default:
+		}
+		select {
+		case m := <-ch:
+			if m.Error != "" && m.Error != "success" {
+				return nil, errors.New("mpv: " + p.sanitize(m.Error))
+			}
+			return m.Data, nil
+		case <-replyTimer.C:
+			return nil, errors.New("mpv IPC reply timed out")
+		case <-p.closedCtx.Done():
+			return nil, ErrClosed
+		case ev := <-p.events:
+			switch ev.kind {
+			case evOp, evEOF:
+				p.deferred = append(p.deferred, ev)
+			default:
+				p.dispatch(ev)
+			}
+		}
+	}
+}
+
+// startPrefetch (re)starts background downloads for the next two queue
+// tracks, cancelling any previous generation first. Engine goroutine only.
+func (p *Player) startPrefetch() {
+	if p.prefetchCancel != nil {
+		p.prefetchCancel()
+		p.prefetchCancel = nil
+	}
+	p.gen++
+	gen := p.gen
+	ctx, cancel := context.WithCancel(p.closedCtx)
+	p.prefetchCancel = cancel
+
+	p.mu.RLock()
+	q, index := p.st.Queue, p.st.Index
+	p.mu.RUnlock()
+	for off := 1; off <= p.tune.prefetchAhead; off++ {
+		i := index + off
+		if i >= len(q) {
+			break
+		}
+		t := q[i]
+		key := cacheKey(t.URL)
+		if key == "" {
+			continue
+		}
+		if _, cached := p.cache.peek(key); cached {
+			continue // already fully cached
+		}
+		p.prefetchWG.Add(1) // engine goroutine only: cannot race shutdown's Wait
+		go func(gen int, key, url string) {
+			defer p.prefetchWG.Done()
+			err := p.dl.fetch(ctx, url, key)
+			select {
+			case p.events <- event{kind: evPrefetch, pref: prefetchResult{gen: gen, key: key, err: err}}:
+			case <-p.closedCtx.Done():
+			}
+		}(gen, key, t.URL)
+	}
+}
+
+func (p *Player) cancelPrefetch() {
+	if p.prefetchCancel != nil {
+		p.prefetchCancel()
+		p.prefetchCancel = nil
+	}
+	p.gen++ // invalidate results of everything in flight
+}
+
+// mutate applies a state change on the engine goroutine and wakes consumers.
+func (p *Player) mutate(f func(st *State)) {
+	p.mu.Lock()
+	f(&p.st)
+	p.mu.Unlock()
+	p.notify()
+}
+
+// notify sends a coalesced update token (never blocks, never queues more
+// than one pending token).
+func (p *Player) notify() {
+	select {
+	case p.updates <- struct{}{}:
+	default:
+	}
+}
+
+func (p *Player) readLoop() {
+	for {
+		b, err := p.conn.Recv(p.closedCtx)
+		if err != nil {
+			select {
+			case p.events <- event{kind: evDead, err: err}:
+			case <-p.closedCtx.Done():
+			}
+			return
+		}
+		select {
+		case p.events <- event{kind: evIPC, msg: b}:
+		case <-p.closedCtx.Done():
+			return
+		}
+	}
+}
+
+func (p *Player) shutdown() {
+	p.cancelPrefetch()
+	if p.proc != nil {
+		_ = p.proc.Stop()
+	}
+	if p.conn != nil {
+		_ = p.conn.Close()
+	}
+	if p.proc != nil {
+		t := time.NewTimer(2 * time.Second)
+		select {
+		case <-p.proc.Done():
+			t.Stop()
+		case <-t.C:
+		}
+	}
+	// Join prefetch goroutines: their download contexts were cancelled above,
+	// so each is already unwinding (abandoning its .part file); the bound
+	// only guards a wedged transport so teardown can never hang.
+	joined := make(chan struct{})
+	go func() {
+		p.prefetchWG.Wait()
+		close(joined)
+	}()
+	select {
+	case <-joined:
+	case <-time.After(2 * time.Second):
+	}
+	p.removeTempState()
+}
+
+// call routes a closure onto the engine goroutine, bounded by ctx.
+func (p *Player) call(ctx context.Context, fn func() error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	res := make(chan error, 1)
+	ev := event{kind: evOp, fn: func() error { res <- fn(); return nil }}
+	select {
+	case p.events <- ev:
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-p.closedCtx.Done():
+		return ErrClosed
+	}
+	select {
+	case err := <-res:
+		return err
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-p.closedCtx.Done():
+		return ErrClosed
+	}
+}
+
+// ---- public API ----
+
+// Play replaces the queue with tracks and starts playing tracks[index]. The
+// error return covers invalid arguments and IPC failures; playback errors
+// that occur later surface via State.Error / Updates.
+func (p *Player) Play(ctx context.Context, tracks []Track, index int) error {
+	if len(tracks) == 0 {
+		return errors.New("player: empty queue")
+	}
+	if index < 0 || index >= len(tracks) {
+		return fmt.Errorf("player: index %d out of range (queue has %d tracks)", index, len(tracks))
+	}
+	q := make([]Track, len(tracks))
+	copy(q, tracks)
+	return p.call(ctx, func() error {
+		p.cancelPrefetch()
+		// mpv keeps its pause property across loadfile; make sure the new
+		// queue actually starts playing.
+		_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
+		p.mutate(func(st *State) {
+			st.Queue = q
+			st.Index = index
+			st.Playing = false
+			st.Paused = false
+			st.Position = 0
+			st.Duration = 0
+		})
+		return p.loadCurrent()
+	})
+}
+
+// Pause toggles pause on the current track. It is a no-op when nothing is
+// loaded or loading.
+func (p *Player) Pause(ctx context.Context) error {
+	return p.call(ctx, func() error {
+		p.mu.RLock()
+		playing, loading, paused := p.st.Playing, p.st.Loading, p.st.Paused
+		p.mu.RUnlock()
+		if !playing && !loading {
+			return nil
+		}
+		target := !paused
+		if _, err := p.command(p.tune.cmdTimeout, "set_property", "pause", target); err != nil {
+			return err
+		}
+		p.mutate(func(st *State) { st.Paused = target })
+		return nil
+	})
+}
+
+// Next skips to the following track. At the end of the queue it is a no-op
+// (the GUI can detect the position via Snapshot).
+func (p *Player) Next(ctx context.Context) error {
+	return p.call(ctx, func() error {
+		p.mu.RLock()
+		index, n := p.st.Index, len(p.st.Queue)
+		p.mu.RUnlock()
+		if n == 0 {
+			return errors.New("player: queue is empty")
+		}
+		if index+1 >= n {
+			return nil
+		}
+		p.mutate(func(st *State) {
+			st.Index = index + 1
+			st.Position = 0
+			st.Duration = 0
+		})
+		return p.loadCurrent()
+	})
+}
+
+// Previous goes back one track; at the first track it restarts it.
+func (p *Player) Previous(ctx context.Context) error {
+	return p.call(ctx, func() error {
+		p.mu.RLock()
+		index, n := p.st.Index, len(p.st.Queue)
+		p.mu.RUnlock()
+		if n == 0 {
+			return errors.New("player: queue is empty")
+		}
+		if index > 0 {
+			p.mutate(func(st *State) {
+				st.Index = index - 1
+				st.Position = 0
+				st.Duration = 0
+			})
+		} else {
+			p.mutate(func(st *State) {
+				st.Position = 0
+				st.Duration = 0
+			})
+		}
+		return p.loadCurrent()
+	})
+}
+
+// SetVolume sets the output volume, clamped to [0, 100].
+func (p *Player) SetVolume(ctx context.Context, volume float64) error {
+	return p.call(ctx, func() error {
+		v := clampVolume(volume)
+		if _, err := p.command(p.tune.cmdTimeout, "set_property", "volume", v); err != nil {
+			return err
+		}
+		p.mutate(func(st *State) { st.Volume = v })
+		return nil
+	})
+}
+
+func clampVolume(v float64) float64 {
+	if v < 0 {
+		return 0
+	}
+	if v > 100 {
+		return 100
+	}
+	return v
+}
+
+func (p *Player) setProperty(timeout time.Duration, name string, value any) error {
+	_, err := p.command(timeout, "set_property", name, value)
+	return err
+}
+
+// Snapshot returns the current state. Safe from any goroutine, wait-free.
+func (p *Player) Snapshot() State {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	s := p.st
+	s.Queue = make([]Track, len(p.st.Queue))
+	copy(s.Queue, p.st.Queue)
+	return s
+}
+
+// Updates returns a channel receiving a token whenever the state may have
+// changed. Tokens are coalesced: at most one is pending at any time, so a
+// burst of position updates never floods the GUI. On a token, call Snapshot.
+// The channel is closed when Close completes; a single consumer is expected.
+func (p *Player) Updates() <-chan struct{} {
+	return p.updates
+}
+
+// Close stops playback, terminates mpv (SIGTERM, then SIGKILL after a grace
+// period), cancels prefetches and removes temporary state (IPC socket, temp
+// directories). Idempotent; the Updates channel is closed.
+func (p *Player) Close() error {
+	p.closeOnce.Do(func() {
+		p.closedCancel()
+		select {
+		case <-p.done:
+		case <-time.After(4 * time.Second):
+			p.closeErr = errors.New("player: engine did not shut down cleanly")
+		}
+	})
+	return p.closeErr
+}

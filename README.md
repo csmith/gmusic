@@ -1,0 +1,103 @@
+# gmusic
+
+A native Gio UI for [Navidrome](https://www.navidrome.org) music servers:
+browse your playlists and play them through local mpv playback in a single
+1100×720 desktop window.
+
+## Features
+
+- Playlist sidebar with refresh, showing track counts and total duration
+- Track table (Title / Artist / Album / Time) with click-to-play on any row
+  and a Play button that starts the loaded playlist from the top
+- Transport bar: previous / play-pause / next, position and duration, and a
+  volume slider that is debounced to mpv and persisted
+- Connection form on first run (and via "Server…" in the sidebar): server
+  URL, username and a masked password; credentials are only written to the
+  private config file after the server has answered a successful Ping
+- Playback resolves each track's stream URL once and hands the whole queue
+  to the player, which streams through mpv with look-ahead caching
+
+## Requirements
+
+- Go 1.27+
+- CGO and the Gio Linux development dependencies (Wayland/X11 headers)
+- [mpv](https://mpv.io) on `$PATH` for playback
+
+## Installing dependencies
+
+Gio on Linux needs the platform graphics/input dev packages:
+
+```sh
+# Debian / Ubuntu
+sudo apt install libwayland-dev libx11-dev libxkbcommon-dev libx11-xcb-dev libgl1-mesa-dev
+
+# Fedora
+sudo dnf install wayland-devel libX11-devel libxkbcommon-devel mesa-libGL-devel
+
+# Arch
+sudo pacman -S wayland libx11 libxkbcommon mesa
+```
+
+mpv itself:
+
+```sh
+sudo pacman -S mpv          # Arch
+sudo apt install mpv        # Debian / Ubuntu
+sudo dnf install mpv        # Fedora
+```
+
+gmusic looks mpv up on `$PATH` when it starts playing. If it is missing the
+connection and playlist browsing keep working; the transport bar shows an
+install hint and playback retries the next time you press play.
+
+## Running
+
+```sh
+go run .          # or: make build && ./gmusic
+```
+
+## Configuration
+
+Credentials are stored in a private JSON file:
+
+```
+~/.config/gmusic/config.json     ($XDG_CONFIG_HOME is honoured)
+```
+
+```json
+{
+  "server_url": "https://music.example.com",
+  "username": "chris",
+  "password": "…",
+  "volume": 70
+}
+```
+
+The file is written atomically with `0600` permissions inside a `0700`
+directory, but the password **is plaintext** — anyone who can read your home
+directory can read it. Use a dedicated Navidrome account, and keep `$XDG_CONFIG_HOME/gmusic`
+out of backups you don't encrypt. Volume is on the 0–100 scale mpv uses.
+
+## Verification
+
+```sh
+make verify   # build, vet, staticcheck, gofmt check, test (never rewrites files)
+make test     # go test ./...
+make fmt      # gofmt -w (formatting fixes are not part of verify)
+```
+
+CI (Forgejo) runs `go build` and `go test` on every push.
+
+## Caveats and non-goals
+
+- Playback is streaming: mpv buffers roughly five minutes of audio ahead,
+  hard-capped at 64 MiB in memory, and the player prefetches the next two
+  queue tracks to disk (up to 96 MiB each); seeking far ahead depends on
+  the server's transcoding and network speed.
+- The stream cache lives in `~/.cache/gmusic` and is capped at 512 MiB with
+  least-recently-used eviction (the track currently playing is kept).
+- Playlists are read-only: creating, editing or reordering is left to the
+  Navidrome web UI, as is library search and the queue beyond
+  next/previous.
+- No gapless-crossfade tricks, no ReplayGain, no MPRIS/desktop integration
+  yet.

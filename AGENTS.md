@@ -1,0 +1,72 @@
+# AGENTS.md
+
+## Project
+
+Gio UI client for Navidrome music servers: playlist browsing in a sidebar,
+a track table, and a transport bar that plays through local mpv. One
+1100×720 window; online only (no offline library).
+
+Module: `chameth.com/gmusic` | Go 1.27 | License: MIT
+
+## Makefile targets
+
+- `make build` — compile and produce `gmusic` binary (requires CGO + Wayland/X11 dev headers)
+- `make verify` — build, vet, staticcheck, gofmt check, test (non-mutating; `make fmt` formats in place)
+- `make test` — `go test ./...`
+
+## Verification
+
+Always run `make verify` after making changes. mpv must be on `$PATH` for
+playback (not for building or testing; the ui tests never spawn it).
+
+CI is on Forgejo with reusable workflows (`meta/workflows`) that run
+`go build` and `go test` on every PR.
+
+## Architecture
+
+- `main.go` — entrypoint; config load, logger, UI wiring
+- `internal/config/` — private JSON config (`~/.config/gmusic/config.json`):
+  server URL, username, password, volume (0–100). Missing file = defaults
+  (volume 70). Saved atomically, dir 0700 / file 0600, **password in
+  plaintext by design**
+- `internal/navidrome/` — minimal Subsonic REST client: ping, playlists,
+  playlist tracks, stream URLs (token+salt auth, secrets never in errors)
+- `internal/player/` — mpv-backed playback process: queue, pause/next/prev,
+  volume, hybrid stream cache (uncached plays immediately, next tracks
+  prefetched, local files preferred); reports state via `Snapshot()` and a
+  `Updates()` channel
+- `internal/ui/` — the Gio window
+
+## Key details
+
+- Gio UI (`gioui.org` v0.10.1) is the GUI toolkit — requires CGO and
+  platform graphics libraries to build
+- The UI thread owns all widgets (`internal/ui`); server/player goroutines
+  only mutate the mutex-guarded `state` struct and call
+  `window.Invalidate()`; frames copy the state out under the lock
+- Every async operation is sequenced (`connectSeq`, `playlistsSeq`,
+  `tracksSeq`, `playSeq`): a stale response never overwrites a newer one.
+  Playback additionally captures the connection generation (`gen`, bumped on
+  every successful connect) so a reconnect drops whatever an older client
+  was resolving, and credentials are only persisted after a successful Ping.
+  A successful connect commits client, generation, credentials and the
+  session reset (stream-URL cache, playlists, selection, tracks) under one
+  lock, and the selection is tracked by playlist ID so refreshes survive
+  reorders
+- Stream URLs are resolved once per track when play is pressed (cached in
+  `urlCache`) and the whole queue is handed to the player in one call; the
+  buffering/prefetch strategy lives entirely in `internal/player`
+- Volume slider changes are debounced (150 ms) before reaching mpv and
+  again (1 s) before persisting to the config; debounce timers are stopped
+  during shutdown so no save outlives the window. All config saves are
+  serialized through one lock and snapshot the newest state while holding
+  it, and save failures surface in the transport bar, not just the log
+- Missing mpv is not fatal: `player.New` failure shows an install hint in
+  the transport bar while connection and browsing keep working; pressing
+  play retries the constructor (installed-while-running)
+- Stream URLs embed auth tokens, so every error shown or logged goes
+  through `sanitizeErr`/`redactURLs`; never log config contents or URLs
+- The connection form doubles as first-run view and settings ("Server…"
+  in the sidebar footer, Escape closes when online)
+- Transport icons are hand-drawn vectors (`internal/ui/icons.go`), not font
+  glyphs or an icon dependency
