@@ -86,6 +86,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -812,29 +813,49 @@ func (p *Player) advanceEOF() {
 	_ = p.loadCurrent()
 }
 
-// applyCueSeek seeks the freshly cued file to its saved position. The seek
-// is best effort and self-limiting: the position is clamped against the
-// file's real duration — a saved position at or past the end must never
-// park mpv at EOF, where the next resume would instantly advance the queue
-// without any user action — and a failed seek leaves the file cued at its
-// start rather than failing the whole restore. Engine goroutine only.
+// applyCueSeek seeks the freshly cued file to its saved position — but only
+// when that is provably safe. The position is clamped against the file's real
+// duration: a saved position at or past the end must never park mpv at EOF,
+// where the next resume would instantly advance the queue without any user
+// action. When no valid, finite duration can be determined, the seek is
+// skipped entirely — seeking to an unverifiable position is unbounded and
+// could land at or past the end just the same. A skipped or failed seek
+// leaves the file cued at its start (published as such) rather than failing
+// the whole restore. Engine goroutine only.
 func (p *Player) applyCueSeek(pos float64) {
-	if pos <= 0 || p.closedCtx.Err() != nil {
+	if !(pos > 0) || p.closedCtx.Err() != nil {
+		return // NaN, non-positive and shutdown never seek
+	}
+	target := p.cueSeekTarget(pos)
+	if target <= 0 {
+		p.mutate(func(st *State) { st.Position = 0 })
 		return
 	}
-	if raw, err := p.command(p.tune.cmdTimeout, "get_property", "duration"); err == nil {
-		var d float64
-		if json.Unmarshal(raw, &d) == nil && d > 0 && pos >= d {
-			pos = d - 1
-		}
-	}
-	if pos <= 0 {
+	if _, err := p.command(p.tune.cmdTimeout, "seek", target, "absolute+exact"); err != nil {
+		p.mutate(func(st *State) { st.Position = 0 })
 		return
 	}
-	if _, err := p.command(p.tune.cmdTimeout, "seek", pos, "absolute+exact"); err != nil {
-		return
+	p.mutate(func(st *State) { st.Position = target })
+}
+
+// cueSeekTarget resolves the safe absolute seek position for a cued restore:
+// the saved position clamped just inside the file's real duration, or 0 when
+// no safe position can be determined. A duration that is unavailable,
+// non-positive or non-finite means any seek would be unbounded, so none is
+// issued. Engine goroutine only (issues IPC).
+func (p *Player) cueSeekTarget(pos float64) float64 {
+	raw, err := p.command(p.tune.cmdTimeout, "get_property", "duration")
+	if err != nil {
+		return 0
 	}
-	p.mutate(func(st *State) { st.Position = pos })
+	var d float64
+	if json.Unmarshal(raw, &d) != nil || !(d > 0) || math.IsInf(d, 1) {
+		return 0
+	}
+	if pos >= d {
+		return d - 1 // at/past the end: park just inside so resume cannot skip
+	}
+	return pos
 }
 
 // loadCurrent loads the track at the current index, preferring a cached file
@@ -1132,13 +1153,17 @@ func (p *Player) Play(ctx context.Context, tracks []Track, index int) error {
 // Cue replaces the queue with tracks and loads tracks[index] paused at
 // position seconds: the startup restore hands the queue over ready, shows
 // the saved position, but nothing plays until the user resumes — no auto
-// playback. The position is applied once mpv reports the file loaded,
-// clamped to the file's real duration (a position at or past the end cues
-// just before it, so resuming cannot instantly roll into the next track);
-// position 0 or a failed seek cues at the start. Like Play, the error
-// return covers invalid arguments and IPC failures. The cued load counts
-// as a play occurrence (PlaySeq bumps), but a paused player neither
-// announces now-playing nor earns listening time until resumed.
+// playback. The pause property is set BEFORE the load; if mpv rejects it,
+// Cue fails without loading anything, so the no-auto-playback guarantee
+// never rests on a pause that was not confirmed. The position is applied
+// once mpv reports the file loaded, clamped to the file's real duration (a
+// position at or past the end cues just before it, so resuming cannot
+// instantly roll into the next track); when no valid duration can be
+// determined the seek is skipped and the file cues at its start, as it does
+// for position 0 or a failed seek. Like Play, the error return covers
+// invalid arguments and IPC failures. The cued load counts as a play
+// occurrence (PlaySeq bumps), but a paused player neither announces
+// now-playing nor earns listening time until resumed.
 func (p *Player) Cue(ctx context.Context, tracks []Track, index int, position float64) error {
 	if len(tracks) == 0 {
 		return errors.New("player: empty queue")
@@ -1146,16 +1171,22 @@ func (p *Player) Cue(ctx context.Context, tracks []Track, index int, position fl
 	if index < 0 || index >= len(tracks) {
 		return fmt.Errorf("player: index %d out of range (queue has %d tracks)", index, len(tracks))
 	}
-	if position < 0 {
+	if position < 0 || math.IsNaN(position) || math.IsInf(position, 0) {
+		// A saved position that is negative or not a usable finite number
+		// cues at the start; it must never arm an unbounded seek.
 		position = 0
 	}
 	q := make([]Track, len(tracks))
 	copy(q, tracks)
 	return p.call(ctx, func() error {
-		p.cancelPrefetch()
 		// mpv keeps its pause property across loadfile; make sure the cued
-		// file really comes up paused, whatever played before.
-		_ = p.setProperty(p.tune.cmdTimeout, "pause", true)
+		// file really comes up paused, whatever played before. Checked
+		// before anything else changes: if the pause cannot be set, the
+		// load must not happen — the file would start playing outright.
+		if err := p.setProperty(p.tune.cmdTimeout, "pause", true); err != nil {
+			return fmt.Errorf("player: cue paused: %w", err)
+		}
+		p.cancelPrefetch()
 		p.mutate(func(st *State) {
 			st.Queue = q
 			st.Index = index
