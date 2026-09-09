@@ -218,9 +218,20 @@ func (a *App) cueResumeTry() {
 	go func() {
 		a.mu.Lock()
 		queue, resErr := a.resolveQueueLocked(a.st.client, tracks)
-		stale := resErr == nil &&
-			(seq != a.playSeq || tracksSeq != a.tracksSeq || gen != a.st.gen)
-		if resErr == nil && !stale {
+		a.mu.Unlock()
+		if resErr != nil {
+			a.setOpErr("resume: stream " + sanitizeErr(resErr))
+			return
+		}
+		// Serialized against the play and play-next handovers with the
+		// staleness re-check inside the same critical section — the cued
+		// restore must never land behind (or in front of) a handover it was
+		// decided against. The state lock is never held across the blocking
+		// player IPC.
+		a.handoverMu.Lock()
+		a.mu.Lock()
+		stale := seq != a.playSeq || tracksSeq != a.tracksSeq || gen != a.st.gen
+		if !stale {
 			// The handover will go ahead: this queue belongs to this
 			// session and to the saved playlist, so recording and
 			// scrobbling may treat it as the live queue from now on.
@@ -229,14 +240,13 @@ func (a *App) cueResumeTry() {
 			a.resumePending = nil // consumed: this handover owns the restore
 		}
 		a.mu.Unlock()
-		if resErr != nil {
-			a.setOpErr("resume: stream " + sanitizeErr(resErr))
-			return
-		}
 		if stale {
+			a.handoverMu.Unlock()
 			return
 		}
-		if err := a.cueQueue(p, queue, index, pos); err != nil {
+		err := a.cueQueue(p, queue, index, pos)
+		a.handoverMu.Unlock()
+		if err != nil {
 			a.setOpErr("resume: " + sanitizeErr(err))
 		}
 	}()
