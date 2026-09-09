@@ -15,6 +15,7 @@
 //	New(ctx, Options) (*Player, error)
 //	(*Player) Play(ctx, []Track, int) error // replace queue, start at index
 //	(*Player) Cue(ctx, []Track, int, float64) error // replace queue, load index paused, seek to seconds
+//	(*Player) PlayNext(ctx, []Track) error  // queue temporary tracks to play before the source resumes
 //	(*Player) Pause(ctx) error              // toggle pause
 //	(*Player) SetPaused(ctx, bool) error    // set pause to a definite value
 //	(*Player) Stop(ctx) error               // halt playback, keep the queue
@@ -47,6 +48,47 @@
 //     announces a new sequence. A Cue'd restore load counts as a play
 //     occurrence, but the file comes up paused and earns no announcement
 //     or listening time until it is actually resumed.
+//
+// # Play-Next queue (temporary arbitrary tracks)
+//
+// PlayNext appends tracks to a temporary FIFO queue that plays before the
+// source queue resumes — the classic "play this next" without disturbing
+// the playlist. The run is engine state only: it is never persisted and
+// never mutates State.Queue.
+//
+//   - State.Queue always stays the source queue (what Play/Cue installed);
+//   - State.Index is the source cursor: the Queue entry that is loaded while
+//     no Play-Next track is current, and otherwise the Queue entry the
+//     source resumes at when the run drains. At a run entered from the last
+//     source track (or with no source at all) the cursor rests at
+//     Index == len(Queue) and the run drains to idle;
+//   - while a Play-Next track is loaded, State.PlayNextActive is true and
+//     the current track is State.PlayNext[State.PlayNextPos] — NOT
+//     Queue[Index]. Consumers must read the current track through
+//     State.Current, which mirrors the classical Queue[Index] lookup and
+//     extends it to temporary tracks. In particular position persistence
+//     (resume) must be suspended while a temporary track is current:
+//     Queue[Index] is not loaded then, and Index is not a playlist row that
+//     has started playing. Scrobbling treats temporary tracks as ordinary
+//     plays (their IDs are ordinary server track IDs);
+//   - the run advances on natural end-of-file and on Next: after the last
+//     temporary track the source resumes at Queue[Index], or, when the
+//     source is exhausted or empty, the player idles exactly like
+//     end-of-queue;
+//   - Previous walks back through the run (PlayNextPos decreases), then
+//     returns to Queue[Index-1] — the source track the run displaced. The
+//     run stays armed while the source plays and resumes at its cursor on
+//     the next natural end-of-file or Next. At the run's start with no
+//     earlier source track (cursor at 0, or no source queue) Previous
+//     restarts the current temporary track;
+//   - an armed run with nothing loaded (idle or stopped player) starts on
+//     the next Next or natural end-of-file; with an empty or ended source
+//     queue it is the whole remaining programme and drains to idle;
+//   - Play and Cue replace the whole programme — source queue, cursor and
+//     any pending run — so a stale temporary track can never follow a new
+//     queue. Stop keeps everything, like the source queue;
+//   - prefetch follows the effective play order: the run's upcoming tracks
+//     first, then the source around the cursor.
 //
 // # Concurrency and responsiveness
 //
@@ -119,6 +161,22 @@ type State struct {
 	Volume   float64
 	Error    string
 
+	// PlayNext is the temporary play-next run in play order: the tracks
+	// queued via Player.PlayNext that play before the source queue resumes
+	// at Index. Entries before PlayNextPos have already played (that history
+	// is what Previous walks back through); the strictly pending tracks are
+	// PlayNextPending. The run is never persisted and never mutates Queue.
+	PlayNext []Track
+	// PlayNextPos is the position of the run's current track within
+	// PlayNext; -1 when no run exists.
+	PlayNextPos int
+	// PlayNextActive reports that the loaded, paused or loading track is the
+	// temporary Play-Next track at PlayNext[PlayNextPos] rather than
+	// Queue[Index]. It deliberately stays true while the player is stopped
+	// mid-run; the current-track helpers gate on Playing/Paused/Loading,
+	// where "current" is meaningful at all.
+	PlayNextActive bool
+
 	// PlaySeq identifies the current play occurrence. The player bumps it
 	// once for every file load it actually starts — a Play handover, Next,
 	// Previous (including a restart of the first track) and natural
@@ -126,6 +184,71 @@ type State struct {
 	// touch it, so any change is proof a new play began, even when a
 	// consumer coalesces snapshots and misses the loading window.
 	PlaySeq uint64
+}
+
+// Current returns the track the player is positioned on — the loaded,
+// paused or loading one — and whether any track is current at all. A
+// temporary Play-Next track is returned (with temp true) whenever one is
+// current; otherwise the source queue entry at Index is. This is the
+// supported replacement for the raw Queue[Index] lookup, which misses
+// temporary tracks entirely. ok mirrors the classic gate: a track counts as
+// current only while it is playing, paused or loading.
+func (s State) Current() (t Track, temp bool, ok bool) {
+	if t, temp := s.PlayNextCurrent(); temp {
+		return t, true, true
+	}
+	if s.Index < 0 || s.Index >= len(s.Queue) {
+		return Track{}, false, false
+	}
+	if !(s.Playing || s.Paused || s.Loading) {
+		return Track{}, false, false
+	}
+	return s.Queue[s.Index], false, true
+}
+
+// PlayNextCurrent returns the temporary Play-Next track the player is
+// positioned on, if one is current: loaded, paused or loading. temp is
+// false when the current track (if any) belongs to the source queue, when
+// the player is stopped or idle, or when no run exists.
+func (s State) PlayNextCurrent() (t Track, temp bool) {
+	if !s.PlayNextActive || s.PlayNextPos < 0 || s.PlayNextPos >= len(s.PlayNext) {
+		return Track{}, false
+	}
+	if !(s.Playing || s.Paused || s.Loading) {
+		return Track{}, false
+	}
+	return s.PlayNext[s.PlayNextPos], true
+}
+
+// PlayNextPending returns the queued Play-Next tracks that have not yet
+// played, in play order: after the current track while a Play-Next track is
+// loaded (or paused/loading), otherwise from the run's cursor — which also
+// covers a run stopped mid-track, whose interrupted track is still to come.
+func (s State) PlayNextPending() []Track {
+	if s.PlayNextPos < 0 || s.PlayNextPos >= len(s.PlayNext) {
+		return nil
+	}
+	from := s.PlayNextPos
+	if s.PlayNextActive && (s.Playing || s.Paused || s.Loading) {
+		from = s.PlayNextPos + 1
+	}
+	if from >= len(s.PlayNext) {
+		return nil
+	}
+	return s.PlayNext[from:]
+}
+
+// HasNext reports whether a Next command has somewhere to go: a Play-Next
+// track still to come, or a source track beyond the cursor (which a drained
+// run or a plain Next would play).
+func (s State) HasNext() bool {
+	if len(s.PlayNextPending()) > 0 {
+		return true
+	}
+	if s.PlayNextActive {
+		return s.Index >= 0 && s.Index < len(s.Queue)
+	}
+	return s.Index+1 >= 0 && s.Index+1 < len(s.Queue)
 }
 
 // Options configures New. Zero values select defaults: CacheDir falls back
@@ -205,6 +328,16 @@ type Player struct {
 	// loadCurrent so a replacement load can never inherit it. Engine
 	// goroutine only.
 	pendingSeek float64
+
+	// Play-Next run (engine goroutine only). pnRun holds the queued tracks
+	// in play order and never mutates in place once published; pnPos is the
+	// cursor of the run's current track within pnRun (the entry the run
+	// resumes at when inactive) and pnActive reports that pnRun[pnPos] is
+	// the file mpv last loaded, rather than a Queue entry. pnPos is always
+	// within pnRun while the run exists and is -1 exactly when it does not.
+	pnRun    []Track
+	pnPos    int
+	pnActive bool
 }
 
 // tuning holds internal bounds; tests shrink them to keep tests fast.
@@ -388,6 +521,7 @@ func newPlayer(ctx context.Context, opts Options, s seams) (*Player, error) {
 		pending:      make(map[uint64]chan ipcMsg),
 		tune:         tune,
 		pendingSeek:  -1,
+		pnPos:        -1,
 	}
 	p.dl = &downloader{
 		client:     s.client,
@@ -472,6 +606,7 @@ func newPlayer(ctx context.Context, opts Options, s seams) (*Player, error) {
 	}
 	p.mu.Lock()
 	p.st.Volume = vol
+	p.st.PlayNextPos = -1 // published run state: no run exists
 	p.mu.Unlock()
 
 	// Make sure mpv survived startup.
@@ -784,33 +919,92 @@ func (p *Player) handleProperty(name string, raw json.RawMessage) {
 	}
 }
 
-// advanceEOF moves to the next queue entry after a natural end of file, or
-// stops cleanly at the end of the queue.
+// advanceEOF moves to the next track in effective play order after a natural
+// end of file, or stops cleanly at the end. A pending Play-Next run always
+// has priority: a source track's end starts (or continues) the run, and the
+// run's own end either resumes the source at the preserved cursor or idles
+// like end-of-queue when the source is exhausted or empty.
 func (p *Player) advanceEOF() {
 	if p.eofConsumed {
 		return // this file already ended once; never double-advance
 	}
 	p.eofConsumed = true
 	p.mu.RLock()
-	playing, loading, index, n := p.st.Playing, p.st.Loading, p.st.Index, len(p.st.Queue)
+	playing, loading := p.st.Playing, p.st.Loading
+	index, n := p.st.Index, len(p.st.Queue)
 	p.mu.RUnlock()
 	if !playing || loading || p.loadPending {
 		return // stale or a replacement load is already going somewhere
 	}
-	if index+1 >= n {
+	switch {
+	case p.pnRun != nil && p.pnActive:
+		// A Play-Next track finished. Its successors play before the source;
+		// after the last one the run is consumed and the source resumes at
+		// the cursor (or everything stops when there is nothing left).
+		if p.pnPos+1 < len(p.pnRun) {
+			p.pnPos++
+			p.mutate(func(st *State) {
+				p.publishPN(st)
+				st.Position = 0
+				st.Duration = 0
+			})
+			_ = p.loadTemp()
+			return
+		}
+		p.pnRun, p.pnPos, p.pnActive = nil, -1, false
+		if index >= 0 && index < n {
+			p.mutate(func(st *State) {
+				p.publishPN(st)
+				st.Position = 0
+				st.Duration = 0
+			})
+			_ = p.loadCurrent()
+			return
+		}
 		p.mutate(func(st *State) {
+			p.publishPN(st)
 			st.Playing = false
 			st.Position = 0
 			st.Duration = 0
 		})
-		return
+	case p.pnRun != nil:
+		// The source track that was playing ended with a run armed: the run
+		// plays next. The cursor moves past the finished track (or rests one
+		// past the end when it was the last) so the run drains into the
+		// source's true successor.
+		p.pnActive = true
+		if next := min(index+1, n); next != index {
+			index = next
+			p.mutate(func(st *State) {
+				st.Index = index
+				st.Position = 0
+				st.Duration = 0
+				p.publishPN(st)
+			})
+		} else {
+			p.mutate(func(st *State) {
+				st.Position = 0
+				st.Duration = 0
+				p.publishPN(st)
+			})
+		}
+		_ = p.loadTemp()
+	default:
+		if index+1 >= n {
+			p.mutate(func(st *State) {
+				st.Playing = false
+				st.Position = 0
+				st.Duration = 0
+			})
+			return
+		}
+		p.mutate(func(st *State) {
+			st.Index = index + 1
+			st.Position = 0
+			st.Duration = 0
+		})
+		_ = p.loadCurrent()
 	}
-	p.mutate(func(st *State) {
-		st.Index = index + 1
-		st.Position = 0
-		st.Duration = 0
-	})
-	_ = p.loadCurrent()
 }
 
 // applyCueSeek seeks the freshly cued file to its saved position — but only
@@ -861,8 +1055,6 @@ func (p *Player) cueSeekTarget(pos float64) float64 {
 // loadCurrent loads the track at the current index, preferring a cached file
 // over the remote URL. Engine goroutine only.
 func (p *Player) loadCurrent() error {
-	p.cancelProbe()    // a new load invalidates any in-flight failure diagnosis
-	p.pendingSeek = -1 // a plain load never inherits an armed cued seek
 	p.mu.RLock()
 	index, n := p.st.Index, len(p.st.Queue)
 	p.mu.RUnlock()
@@ -872,6 +1064,20 @@ func (p *Player) loadCurrent() error {
 	p.mu.RLock()
 	t := p.st.Queue[index]
 	p.mu.RUnlock()
+	return p.loadTrack(t)
+}
+
+// loadTemp loads the run's current Play-Next track, preferring a cached file
+// over the remote URL. Engine goroutine only.
+func (p *Player) loadTemp() error {
+	return p.loadTrack(p.pnRun[p.pnPos])
+}
+
+// loadTrack loads t, preferring a cached file over the remote URL. Engine
+// goroutine only.
+func (p *Player) loadTrack(t Track) error {
+	p.cancelProbe()    // a new load invalidates any in-flight failure diagnosis
+	p.pendingSeek = -1 // a plain load never inherits an armed cued seek
 
 	target := t.URL
 	remote := true
@@ -916,6 +1122,14 @@ func (p *Player) loadCurrent() error {
 	})
 	p.startPrefetch()
 	return nil
+}
+
+// publishPN copies the engine-owned run state into the published snapshot.
+// Engine goroutine only; call inside a mutate.
+func (p *Player) publishPN(st *State) {
+	st.PlayNext = p.pnRun
+	st.PlayNextPos = p.pnPos
+	st.PlayNextActive = p.pnActive
 }
 
 // command sends one IPC command and waits for its correlated reply. Engine
@@ -981,8 +1195,10 @@ func (p *Player) command(timeout time.Duration, args ...any) (json.RawMessage, e
 	}
 }
 
-// startPrefetch (re)starts background downloads for the next two queue
-// tracks, cancelling any previous generation first. Engine goroutine only.
+// startPrefetch (re)starts background downloads for the next tracks in
+// effective play order — the pending Play-Next run first, then the source
+// queue around the cursor — cancelling any previous generation first.
+// Engine goroutine only.
 func (p *Player) startPrefetch() {
 	if p.prefetchCancel != nil {
 		p.prefetchCancel()
@@ -995,13 +1211,34 @@ func (p *Player) startPrefetch() {
 
 	p.mu.RLock()
 	q, index := p.st.Queue, p.st.Index
+	pn, pos, active := p.st.PlayNext, p.st.PlayNextPos, p.st.PlayNextActive
 	p.mu.RUnlock()
-	for off := 1; off <= p.tune.prefetchAhead; off++ {
-		i := index + off
-		if i >= len(q) {
+
+	// Upcoming tracks in the order they will play: while the run is active
+	// its successors, then the source from the resume cursor; otherwise the
+	// run from its cursor (it starts before the source moves on), then the
+	// source after the loaded track.
+	upcoming := make([]Track, 0, len(pn)+len(q))
+	if len(pn) > 0 && pos >= 0 {
+		from := pos
+		if active {
+			from = pos + 1
+		}
+		upcoming = append(upcoming, pn[from:]...)
+	}
+	sourceFrom := index + 1
+	if active {
+		sourceFrom = max(index, 0)
+	}
+	for i := sourceFrom; i < len(q); i++ {
+		upcoming = append(upcoming, q[i])
+	}
+
+	count := 0
+	for _, t := range upcoming {
+		if count >= p.tune.prefetchAhead {
 			break
 		}
-		t := q[i]
 		key := cacheKey(t.URL)
 		if key == "" {
 			continue
@@ -1009,6 +1246,7 @@ func (p *Player) startPrefetch() {
 		if _, cached := p.cache.peek(key); cached {
 			continue // already fully cached
 		}
+		count++
 		p.prefetchWG.Add(1) // engine goroutine only: cannot race shutdown's Wait
 		go func(gen int, key, url string) {
 			defer p.prefetchWG.Done()
@@ -1135,6 +1373,9 @@ func (p *Player) Play(ctx context.Context, tracks []Track, index int) error {
 	copy(q, tracks)
 	return p.call(ctx, func() error {
 		p.cancelPrefetch()
+		// Play replaces the whole programme: the previous queue, cursor and
+		// any pending Play-Next run are dropped together.
+		p.pnRun, p.pnPos, p.pnActive = nil, -1, false
 		// mpv keeps its pause property across loadfile; make sure the new
 		// queue actually starts playing.
 		_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
@@ -1145,6 +1386,7 @@ func (p *Player) Play(ctx context.Context, tracks []Track, index int) error {
 			st.Paused = false
 			st.Position = 0
 			st.Duration = 0
+			p.publishPN(st)
 		})
 		return p.loadCurrent()
 	})
@@ -1187,6 +1429,9 @@ func (p *Player) Cue(ctx context.Context, tracks []Track, index int, position fl
 			return fmt.Errorf("player: cue paused: %w", err)
 		}
 		p.cancelPrefetch()
+		// Like Play, Cue replaces the whole programme: a stale Play-Next run
+		// must never follow a freshly restored queue.
+		p.pnRun, p.pnPos, p.pnActive = nil, -1, false
 		p.mutate(func(st *State) {
 			st.Queue = q
 			st.Index = index
@@ -1194,6 +1439,7 @@ func (p *Player) Cue(ctx context.Context, tracks []Track, index int, position fl
 			st.Paused = true
 			st.Position = position
 			st.Duration = 0
+			p.publishPN(st)
 		})
 		if err := p.loadCurrent(); err != nil {
 			return err
@@ -1299,13 +1545,64 @@ func (p *Player) Stop(ctx context.Context) error {
 	})
 }
 
-// Next skips to the following track. At the end of the queue it is a no-op
-// (the GUI can detect the position via Snapshot).
+// Next skips to the following track in effective play order: the next
+// Play-Next track while a run exists (starting it when it is only armed),
+// otherwise the next source track. Starting or skipping past the run
+// consumes it; afterwards the source resumes at the cursor, or — at the end
+// of the source — the player idles. At the end of everything Next is a
+// no-op (the GUI can detect the position via Snapshot).
 func (p *Player) Next(ctx context.Context) error {
 	return p.call(ctx, func() error {
 		p.mu.RLock()
 		index, n := p.st.Index, len(p.st.Queue)
 		p.mu.RUnlock()
+		if p.pnRun != nil {
+			if !p.pnActive {
+				// The run starts now: the cursor moves past the track it
+				// displaces (one past the end when there is no successor),
+				// and the run resumes there when it drains.
+				p.pnActive = true
+				if next := min(index+1, n); next != index {
+					index = next
+					p.mutate(func(st *State) {
+						st.Index = index
+						st.Position = 0
+						st.Duration = 0
+						p.publishPN(st)
+					})
+				} else {
+					p.mutate(func(st *State) {
+						st.Position = 0
+						st.Duration = 0
+						p.publishPN(st)
+					})
+				}
+				return p.loadTemp()
+			}
+			if p.pnPos+1 < len(p.pnRun) {
+				p.pnPos++
+				p.mutate(func(st *State) {
+					p.publishPN(st)
+					st.Position = 0
+					st.Duration = 0
+				})
+				return p.loadTemp()
+			}
+			// The last Play-Next track is skipped: the run is consumed and
+			// the source resumes at the cursor (or the player stays idle at
+			// the end of everything).
+			p.pnRun, p.pnPos, p.pnActive = nil, -1, false
+			if index >= 0 && index < n {
+				p.mutate(func(st *State) {
+					p.publishPN(st)
+					st.Position = 0
+					st.Duration = 0
+				})
+				return p.loadCurrent()
+			}
+			p.mutate(func(st *State) { p.publishPN(st) })
+			return nil
+		}
 		if n == 0 {
 			return errors.New("player: queue is empty")
 		}
@@ -1321,12 +1618,48 @@ func (p *Player) Next(ctx context.Context) error {
 	})
 }
 
-// Previous goes back one track; at the first track it restarts it.
+// Previous goes back one track in effective play order; at the first track
+// it restarts it. While a Play-Next run is active it first walks back
+// through the run itself, then — at the run's first track — returns to the
+// source track the run displaced (Queue[Index-1]), leaving the run armed so
+// it resumes at its cursor on the next natural end-of-file or Next. At the
+// run's start with no earlier source track (no source queue, or cursor at
+// 0) the current Play-Next track restarts.
 func (p *Player) Previous(ctx context.Context) error {
 	return p.call(ctx, func() error {
 		p.mu.RLock()
 		index, n := p.st.Index, len(p.st.Queue)
 		p.mu.RUnlock()
+		if p.pnRun != nil && p.pnPos > 0 {
+			p.pnPos--
+			p.mutate(func(st *State) {
+				p.publishPN(st)
+				st.Position = 0
+				st.Duration = 0
+			})
+			return p.loadTemp()
+		}
+		if p.pnRun != nil && p.pnActive {
+			if index > 0 {
+				// Back into the source; the run stays armed at its start and
+				// resumes after the source track now loading ends.
+				p.pnActive = false
+				p.mutate(func(st *State) {
+					p.publishPN(st)
+					st.Index = index - 1
+					st.Position = 0
+					st.Duration = 0
+				})
+				return p.loadCurrent()
+			}
+			// No earlier source track exists: restart the run's first track.
+			p.mutate(func(st *State) {
+				p.publishPN(st)
+				st.Position = 0
+				st.Duration = 0
+			})
+			return p.loadTemp()
+		}
 		if n == 0 {
 			return errors.New("player: queue is empty")
 		}
@@ -1343,6 +1676,37 @@ func (p *Player) Previous(ctx context.Context) error {
 			})
 		}
 		return p.loadCurrent()
+	})
+}
+
+// PlayNext appends tracks to the temporary play-next run: a FIFO queue that
+// plays — in append order — before the source queue resumes at its cursor.
+// Appending never interrupts the loaded track and never mutates the source
+// queue; the run starts at the next natural end-of-file or Next. It is also
+// accepted with no source queue at all or a fully played one, where the run
+// is the whole remaining programme and the player stays idle until the next
+// Next (a natural end-of-file can only fire while something is loaded).
+// The run lives only in the engine: nothing about it is persisted, and
+// Play/Cue replace it wholesale while Stop keeps it, like the source queue.
+// The error return covers invalid arguments and IPC-adjacent failures;
+// tracks are copied, so later caller mutations are invisible to the player.
+func (p *Player) PlayNext(ctx context.Context, tracks []Track) error {
+	if len(tracks) == 0 {
+		return errors.New("player: no tracks to queue")
+	}
+	q := make([]Track, len(tracks))
+	copy(q, tracks)
+	return p.call(ctx, func() error {
+		if p.pnRun == nil {
+			p.pnRun, p.pnPos = q, 0
+		} else {
+			p.pnRun = append(p.pnRun, q...)
+		}
+		p.mutate(p.publishPN)
+		// The effective upcoming tracks changed, so the prefetch generation
+		// restarts around the run.
+		p.startPrefetch()
+		return nil
 	})
 }
 
@@ -1380,6 +1744,10 @@ func (p *Player) Snapshot() State {
 	s := p.st
 	s.Queue = make([]Track, len(p.st.Queue))
 	copy(s.Queue, p.st.Queue)
+	if len(p.st.PlayNext) > 0 {
+		s.PlayNext = make([]Track, len(p.st.PlayNext))
+		copy(s.PlayNext, p.st.PlayNext)
+	}
 	return s
 }
 
