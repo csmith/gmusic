@@ -60,6 +60,16 @@ func (a *App) resumeRecordLocked(ps player.State) (changed, moved bool) {
 	if !a.sessionOwnsQueue() || a.st.playPlaylist == "" {
 		return false, false
 	}
+	if ps.PlayNextActive {
+		// A temporary play-next track is current — or was, before a stop
+		// mid-run (PlayNextActive deliberately survives the stop, while
+		// Current()'s temp flag does not): Queue[Index] is not loaded and
+		// the source cursor has not played. Recording it — with the
+		// temporary track's position, no less — would corrupt the source's
+		// resume point, so skip until the run drains and the source
+		// resumes at its cursor.
+		return false, false
+	}
 	if ps.Index < 0 || ps.Index >= len(ps.Queue) {
 		return false, false
 	}
@@ -135,12 +145,14 @@ func (a *App) foldFinalResumeLocked(p *player.Player) {
 // It reports ok=false — leaving the default selection — when there is
 // nothing to restore: no pending record, a record for another server or
 // account, a player that already carries a queue this run (a reconnect
-// must never interrupt running playback to re-cue), or a playlist that no
+// must never interrupt running playback to re-cue — a temporary play-next
+// run the user armed is playback in progress too), or a playlist that no
 // longer exists (which also consumes the stale record). Call with a.mu
 // held.
 func (a *App) resumeSelectionLocked(pls []navidrome.Playlist) (index int, ok bool) {
 	r := a.resumePending
-	if r == nil || !sameAccount(r, a.st.creds) || len(a.st.ps.Queue) > 0 {
+	if r == nil || !sameAccount(r, a.st.creds) ||
+		len(a.st.ps.Queue) > 0 || a.st.ps.PlayNextActive {
 		return 0, false
 	}
 	for i, p := range pls {
@@ -165,10 +177,11 @@ func (a *App) cueResumeTry() {
 	case r == nil || !sameAccount(r, a.st.creds):
 		a.mu.Unlock()
 		return
-	case len(a.st.ps.Queue) > 0:
-		// Something already played this run — the restore moment has
-		// passed. Drop the pending record so it can never clobber later
-		// playback (e.g. when the saved playlist is merely re-selected).
+	case len(a.st.ps.Queue) > 0 || a.st.ps.PlayNextActive:
+		// Something already played this run (or a temporary play-next run
+		// the user armed is in progress) — the restore moment has passed.
+		// Drop the pending record so it can never clobber later playback
+		// (e.g. when the saved playlist is merely re-selected).
 		a.resumePending = nil
 		a.mu.Unlock()
 		return

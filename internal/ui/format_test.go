@@ -279,3 +279,80 @@ func TestItoa64(t *testing.T) {
 		t.Errorf("itoa(365) = %q, want 365", got)
 	}
 }
+
+// nowPlayingID and nowPlayingTrack follow the effective programme: a
+// temporary play-next track while one is current, the source entry
+// otherwise — and, while stopped, the parked entry that keeps the
+// transport bar and desktop surfaces showing the last track.
+func TestNowPlayingTempRun(t *testing.T) {
+	ps := player.State{
+		Queue:       []player.Track{{ID: "t1", Title: "One", Artist: "Duo"}},
+		Index:       0,
+		PlayNext:    []player.Track{{ID: "x1", Title: "Temp", Artist: "Guest"}},
+		PlayNextPos: 0,
+		Playing:     true,
+	}
+
+	// While the source track plays (run armed behind it), the source entry
+	// is the current one.
+	if got := nowPlayingID(ps); got != "t1" {
+		t.Errorf("nowPlayingID(source playing) = %q, want t1", got)
+	}
+
+	// Run armed with nothing loaded: nothing is current.
+	idle := ps
+	idle.Playing = false
+	if got := nowPlayingID(idle); got != "" {
+		t.Errorf("nowPlayingID(armed, idle) = %q, want empty", got)
+	}
+
+	// Temp track current: its ID wins over Queue[Index].
+	ps.PlayNextActive = true
+	if got := nowPlayingID(ps); got != "x1" {
+		t.Errorf("nowPlayingID(temp current) = %q, want x1", got)
+	}
+	tr := nowPlayingTrack(ps)
+	if tr == nil || tr.ID != "x1" {
+		t.Errorf("nowPlayingTrack(temp current) = %v, want the temp track", tr)
+	}
+
+	// Stopped mid-run: the strict gate clears, the parked temp track stays.
+	stopped := ps
+	stopped.Playing = false
+	if got := nowPlayingID(stopped); got != "" {
+		t.Errorf("nowPlayingID(stopped mid-run) = %q, want empty", got)
+	}
+	tr = nowPlayingTrack(stopped)
+	if tr == nil || tr.ID != "x1" {
+		t.Errorf("nowPlayingTrack(stopped mid-run) = %v, want the interrupted temp track", tr)
+	}
+
+	// Stopped on the source: the parked source entry stays visible.
+	drained := ps
+	drained.PlayNextActive = false
+	tr = nowPlayingTrack(drained)
+	if tr == nil || tr.ID != "t1" {
+		t.Errorf("nowPlayingTrack(stopped, no run) = %v, want the parked source entry", tr)
+	}
+}
+
+func TestTrackLine(t *testing.T) {
+	if got := trackLine("Song", "Duo"); got != "Song — Duo" {
+		t.Errorf("trackLine = %q, want %q", got, "Song — Duo")
+	}
+	if got := trackLine("Song", ""); got != "Song" {
+		t.Errorf("trackLine(no artist) = %q, want %q", got, "Song")
+	}
+}
+
+func TestHasProgramme(t *testing.T) {
+	if hasProgramme(player.State{}) {
+		t.Error("empty state has no programme")
+	}
+	if !hasProgramme(player.State{Queue: []player.Track{{}}}) {
+		t.Error("queue is a programme")
+	}
+	if !hasProgramme(player.State{PlayNext: []player.Track{{}}}) {
+		t.Error("an armed play-next run is a programme")
+	}
+}

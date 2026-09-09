@@ -78,6 +78,11 @@ type fakeServer struct {
 	failCover      atomic.Bool
 	lastCoverQuery url.Values
 
+	searchMu       sync.Mutex
+	searchLog      []string               // queries, arrival order
+	searchGate     chan []navidrome.Track // non-nil: next search blocks on it
+	searchRequests atomic.Int32
+
 	editMu         sync.Mutex
 	editLog        []editRec
 	ratingRequests atomic.Int32
@@ -220,6 +225,24 @@ func (s *fakeServer) editLogCopy() []editRec {
 func (s *fakeServer) setFailRating(v bool) { s.failRating.Store(v) }
 
 func (s *fakeServer) setFailStar(v bool) { s.failStar.Store(v) }
+
+// queueSearchResponse arms the next search3 request to block until released
+// through the returned channel; the released value is the result set (nil
+// = an HTTP 500 failure).
+func (s *fakeServer) queueSearchResponse() chan []navidrome.Track {
+	ch := make(chan []navidrome.Track)
+	s.mu.Lock()
+	s.searchGate = ch
+	s.mu.Unlock()
+	return ch
+}
+
+// searchLogCopy returns the queries seen so far, in arrival order.
+func (s *fakeServer) searchLogCopy() []string {
+	s.searchMu.Lock()
+	defer s.searchMu.Unlock()
+	return append([]string(nil), s.searchLog...)
+}
 
 // handleEdit records and answers one rating/star/unstar request. The
 // client posts these edits: every parameter — token auth included — is
@@ -387,6 +410,30 @@ func (s *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 
 	case "/rest/unstar":
 		s.handleEdit(w, r, "unstar")
+
+	case "/rest/search3":
+		s.mu.Lock()
+		gate := s.searchGate
+		s.searchGate = nil // single-shot
+		s.mu.Unlock()
+		// Counted and logged after taking a gate slot, so a test waiting on
+		// the counter knows the request is parked on its release channel.
+		s.searchRequests.Add(1)
+		s.searchMu.Lock()
+		s.searchLog = append(s.searchLog, r.URL.Query().Get("query"))
+		s.searchMu.Unlock()
+		if gate != nil {
+			songs := <-gate
+			s.writeSubsonic(w, map[string]any{
+				"status":        "ok",
+				"searchResult3": map[string]any{"song": songs},
+			})
+			return
+		}
+		s.writeSubsonic(w, map[string]any{
+			"status":        "ok",
+			"searchResult3": map[string]any{"song": []navidrome.Track{}},
+		})
 
 	case "/rest/getPlaylist":
 		id := r.URL.Query().Get("id")

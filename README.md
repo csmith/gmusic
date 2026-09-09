@@ -10,10 +10,20 @@ browse your playlists and play them through local mpv playback in a single
 - Track table with Title / Artist / Album — the album column folds in the
   track's position within the album ("Wavetable #3", with a muted number) —
   plus clickable loved hearts and star ratings, play count and duration;
-  click elsewhere on a row to play it. Wheel scrolling moves roughly one
+  click elsewhere on a row to play it, or hit the "+" at the end of a row
+  to queue that track to play next (a temporary run that plays before the
+  playlist resumes where it left off; listed as "Up next" above the
+  sidebar's album art, never persisted). Wheel scrolling moves roughly one
   row per notch. The Play button starts the loaded playlist from the top.
   Metadata comes from the server; explicit love/rating edits appear
   immediately and revert if rejected. Play counts are never bumped locally
+- Search: Ctrl+K opens a search overlay (Escape closes); typing searches
+  the server's library after a short pause in typing, and each result has
+  explicit Play (replaces the playing queue with that track) and Queue
+  (adds it to the play-next run) actions
+- The window title follows playback — ▶ or ⏸ plus the current track's
+  name and artist (a queued temp track when that is what plays) — and
+  shows the plain app name when nothing is playing
 - Transport bar: previous / play-pause / next, position and duration, the
   current track's loved heart and star rating as reported by the server
   (both editable as full-size hover-lit buttons), and a volume slider that
@@ -43,7 +53,9 @@ browse your playlists and play them through local mpv playback in a single
   next start reconnects, opens that playlist and cues the same track and
   position, paused, waiting for you; nothing ever auto-plays. If the
   playlist changed and the saved track is no longer at its saved index,
-  playback cues at the playlist start instead
+  playback cues at the playlist start instead. Temporary play-next tracks
+  never write into the saved position: it keeps pointing at the playlist
+  the run interrupted
 
 ## Requirements
 

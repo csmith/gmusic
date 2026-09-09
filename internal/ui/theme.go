@@ -24,6 +24,7 @@ type colors struct {
 	selectedBg color.NRGBA
 	playingBg  color.NRGBA
 	love       color.NRGBA
+	overlay    color.NRGBA
 }
 
 func defaultColors() colors {
@@ -41,6 +42,7 @@ func defaultColors() colors {
 		selectedBg: color.NRGBA{R: 0x89, G: 0xb4, B: 0xfa, A: 0x2e},
 		playingBg:  color.NRGBA{R: 0x89, G: 0xb4, B: 0xfa, A: 0x24},
 		love:       hexColor(0xf5c2e7),
+		overlay:    color.NRGBA{A: 0x99},
 	}
 }
 

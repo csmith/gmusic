@@ -203,15 +203,15 @@ func newRowHarness(t *testing.T, a *App) *rowHarness {
 	}
 
 	// Column geometry: the shared 16 dp gutters, three flexed text columns
-	// (weights 0.38/0.31/0.31 of what remains — together the full share),
-	// then the rigid heart (26 dp) and stars (72 dp) columns. Flex
-	// rounding shifts cells by a pixel or two; the aim points sit well
-	// clear of the cell edges.
+	// (weights 0.37/0.30/0.30 of what remains — together the full share),
+	// then the rigid heart (26 dp), stars (72 dp), plays (48 dp), time
+	// (56 dp) and queue (34 dp) columns. Flex rounding shifts cells by a
+	// pixel or two; the aim points sit well clear of the cell edges.
 	var m unit.Metric
 	tableW := windowWidthDp - sidebarWidthDp
 	left := m.Dp(tableInset.Left)
-	const heartW, starsW, playsW, timeW = 26, 72, 48, 56
-	texts := tableW - left - m.Dp(tableInset.Right) - heartW - starsW - playsW - timeW
+	const heartW, starsW, playsW, timeW, queueW = 26, 72, 48, 56, 34
+	texts := tableW - left - m.Dp(tableInset.Right) - heartW - starsW - playsW - timeW - queueW
 	y := func() float32 { return float32(h.rowH / 2) }
 	h.title = f32.Pt(float32(left+40), y())
 	h.heart = f32.Pt(float32(left+texts+heartW/2), y())
@@ -306,7 +306,7 @@ func TestTableRowsWithWheelInterceptorRouteAllPointerTargets(t *testing.T) {
 		t.Fatal("pointer target not found in table")
 		return f32.Point{}
 	}
-	click(findTarget(895, func() bool {
+	click(findTarget(861, func() bool {
 		for i := range a.w.rowLoveBtns {
 			if a.w.rowLoveBtns[i].Hovered() {
 				return true
@@ -315,7 +315,7 @@ func TestTableRowsWithWheelInterceptorRouteAllPointerTargets(t *testing.T) {
 		return false
 	}))
 	waitFor(t, "full-table heart", func() bool { return s.starRequests.Load() == 1 })
-	click(findTarget(930, func() bool {
+	click(findTarget(938, func() bool {
 		for i := range a.w.rowStarsBtns {
 			for k := range a.w.rowStarsBtns[i] {
 				if a.w.rowStarsBtns[i][k].Hovered() {

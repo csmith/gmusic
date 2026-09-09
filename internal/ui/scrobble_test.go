@@ -671,3 +671,47 @@ func TestScrobbleSubmissionThrottledAfterFailure(t *testing.T) {
 			s.npRequests.Load(), s.subRequests.Load())
 	}
 }
+
+// A temporary play-next track scrobbles like any other: the now-playing
+// notice and the submission carry the temporary track's server ID, read
+// through State.Current().
+func TestScrobbleCoversPlayNextTempTracks(t *testing.T) {
+	a, s, clk := newScrobbleApp(t)
+
+	ps := func(pos float64) player.State {
+		return player.State{
+			Queue:          scrobbleQueue(),
+			Index:          0, // the source cursor, parked during the run
+			PlayNext:       []player.Track{{ID: "x1", Title: "Temp", Duration: 300}},
+			PlayNextPos:    0,
+			PlayNextActive: true,
+			Playing:        true,
+			Position:       pos,
+			Duration:       300,
+			PlaySeq:        7,
+		}
+	}
+
+	// Playback of the temp track starts: now-playing announces the temp id
+	// (the first tick only seeds the play occurrence).
+	a.scrobbleTick(ps(1))
+	waitFor(t, "now-playing for the temp track", func() bool { return s.npRequests.Load() == 1 })
+	log := s.scrobbleLog()
+	if len(log) != 1 || log[0].id != "x1" || log[0].submission {
+		t.Fatalf("scrobble log = %+v, want [now-playing x1]", log)
+	}
+
+	// Listening credit accumulates across the temp track's snapshots.
+	for i := 2; listenedOf(a) < 150; i++ {
+		clk.Advance(time.Second)
+		a.scrobbleTick(ps(float64(i)))
+		if i > 400 {
+			t.Fatal("listening credit never reached the threshold")
+		}
+	}
+	waitFor(t, "submission for the temp track", func() bool { return s.subRequests.Load() == 1 })
+	log = s.scrobbleLog()
+	if len(log) != 2 || log[1].id != "x1" || !log[1].submission {
+		t.Errorf("scrobble log = %+v, want [now-playing x1, submission x1]", log)
+	}
+}

@@ -11,6 +11,8 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/widget"
+
+	"chameth.com/gmusic/internal/navidrome"
 )
 
 // wheelNotchUnits is gio's scroll-unit distance for one mouse wheel notch:
@@ -27,11 +29,12 @@ type tableScrollState struct{}
 // equivalent of the transport bar's pause button.
 //
 // The filter is global, so the guards are what keep the shortcut from
-// firing while text is being entered or the connection form covers the
-// app: typed characters reach gio editors through the separate edit-event
-// path (never through this key event), so consuming the raw Space
-// keystroke loses no text — the guards only stop the transport action.
-// Modifiers are not matched (Ctrl/Alt/Shift+Space are left alone).
+// firing while text is being entered, while the search overlay is up, or
+// while the connection form covers the app: typed characters reach gio
+// editors through the separate edit-event path (never through this key
+// event), so consuming the raw Space keystroke loses no text — the guards
+// only stop the transport action. Modifiers are not matched
+// (Ctrl/Alt/Shift+Space are left alone).
 func (a *App) handleSpaceKey(gtx layout.Context) {
 	for {
 		ev, ok := gtx.Event(key.Filter{Name: key.NameSpace})
@@ -42,7 +45,7 @@ func (a *App) handleSpaceKey(gtx layout.Context) {
 		if !ok || e.State != key.Press {
 			continue
 		}
-		if a.showForm() || a.textEntryFocused(gtx) || !a.spaceMayToggle() {
+		if a.showForm() || a.searchOpen || a.textEntryFocused(gtx) || !a.spaceMayToggle() {
 			continue
 		}
 		a.transportPause()
@@ -51,13 +54,14 @@ func (a *App) handleSpaceKey(gtx layout.Context) {
 
 // spaceMayToggle reports whether there is something loaded to toggle.
 func (a *App) spaceMayToggle() bool {
-	return a.snap.playerReady && len(a.snap.ps.Queue) > 0
+	return a.snap.playerReady && hasProgramme(a.snap.ps)
 }
 
-// textEntryFocused reports whether one of the connection form's editors
-// holds the keyboard focus.
+// textEntryFocused reports whether one of the app's editors — the
+// connection form's or the search overlay's — holds the keyboard focus.
 func (a *App) textEntryFocused(gtx layout.Context) bool {
-	return gtx.Focused(&a.w.urlEd) || gtx.Focused(&a.w.userEd) || gtx.Focused(&a.w.passEd)
+	return gtx.Focused(&a.w.urlEd) || gtx.Focused(&a.w.userEd) ||
+		gtx.Focused(&a.w.passEd) || gtx.Focused(&a.w.searchEd)
 }
 
 // handleTableWheel scrolls the track table roughly one row per wheel
@@ -98,20 +102,21 @@ func (a *App) handleTableWheel(gtx layout.Context) {
 
 // handleTableRowEvents drains the track table's row interactions: a click
 // on a row's loved heart or rating stars edits that row's track through
-// the same optimistic, sequenced edits as the transport bar, and a click
-// anywhere else on the row plays from it.
+// the same optimistic, sequenced edits as the transport bar, a click on
+// the queue control appends the track to the temporary play-next run, and
+// a click anywhere else on the row plays from it.
 //
-// The edit controls are nested inside the row's clickable area, and gio
-// delivers pointer events to nested areas' parents as well, so a heart or
-// star click also completes the row's own click. Rows edited this frame
-// therefore have their play click drained and dropped: loving a track must
-// never start playing it.
+// The controls are nested inside the row's clickable area, and gio
+// delivers pointer events to nested areas' parents as well, so a heart,
+// star or queue click also completes the row's own click. Rows whose
+// controls fired this frame therefore have their play click drained and
+// dropped: loving or queueing a track must never start playing it.
 func (a *App) handleTableRowEvents(gtx layout.Context) {
 	a.ensureRowEditWidgets()
-	edited := make(map[int]bool)
+	consumed := make(map[int]bool)
 	for i := range a.w.rowLoveBtns {
 		for a.w.rowLoveBtns[i].Clicked(gtx) {
-			edited[i] = true
+			consumed[i] = true
 			if i >= len(a.snap.tracks) {
 				continue
 			}
@@ -123,17 +128,26 @@ func (a *App) handleTableRowEvents(gtx layout.Context) {
 			if !a.w.rowStarsBtns[i][k].Clicked(gtx) {
 				continue
 			}
-			edited[i] = true
+			consumed[i] = true
 			if i >= len(a.snap.tracks) {
 				continue
 			}
 			a.editTableRow(a.snap.tracks[i], a.snap.gen, editRating, ratingToggleValue(k+1, a.snap.tracks[i].Rating))
 		}
 	}
+	for i := range a.w.rowQueueBtns {
+		for a.w.rowQueueBtns[i].Clicked(gtx) {
+			consumed[i] = true
+			if i >= len(a.snap.tracks) {
+				continue
+			}
+			a.queueTracksNext([]navidrome.Track{a.snap.tracks[i]}, a.snap.gen)
+		}
+	}
 	for i := range a.w.trackRows {
 		for a.w.trackRows[i].Clicked(gtx) {
-			if edited[i] {
-				continue // the edit controls' bubbled click: not a play request
+			if consumed[i] {
+				continue // a control's bubbled click: not a play request
 			}
 			a.playFrom(i)
 		}
@@ -146,6 +160,9 @@ func (a *App) ensureRowEditWidgets() {
 	if n := len(a.snap.tracks); len(a.w.rowLoveBtns) != n {
 		a.w.rowLoveBtns = make([]widget.Clickable, n)
 		a.w.rowStarsBtns = make([][5]widget.Clickable, n)
+	}
+	if n := len(a.snap.tracks); len(a.w.rowQueueBtns) != n {
+		a.w.rowQueueBtns = make([]widget.Clickable, n)
 	}
 }
 

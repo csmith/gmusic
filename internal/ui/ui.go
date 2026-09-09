@@ -63,6 +63,9 @@ const (
 	// the config only after the slider has settled.
 	volumeCmdDelay  = 150 * time.Millisecond
 	volumeSaveDelay = time.Second
+
+	// Search queries are debounced before reaching the server.
+	searchDebounceDelay = 250 * time.Millisecond
 )
 
 type connState int
@@ -113,6 +116,10 @@ type state struct {
 	playerErr   string // mpv missing etc; browsing still works
 	ps          player.State
 
+	searchResults []navidrome.Track // newest query's results, relevance order
+	searchErr     string
+	searchLoading bool
+
 	opErr string // most recent transient operation error
 }
 
@@ -141,6 +148,9 @@ type snapshot struct {
 	curArt           paint.ImageOp   // decoded cover for curCover, zero if not fetched
 	curMeta          navidrome.Track // playing track's server metadata, valid when curMetaOK
 	curMetaOK        bool            // the playing track's metadata is known this session
+	searchResults    []navidrome.Track
+	searchErr        string
+	searchLoading    bool
 }
 
 // widgets holds every Gio widget. Only the frame goroutine touches it.
@@ -161,11 +171,18 @@ type widgets struct {
 	trackList             widget.List
 	plRows                []widget.Clickable
 	trackRows             []widget.Clickable
+	rowQueueBtns          []widget.Clickable // per-row queue-to-play-next
 	// Track table row edit controls and the wheel-scroll interceptor; all
 	// frame-goroutine-only. See input.go for how they are driven.
 	rowLoveBtns  []widget.Clickable
 	rowStarsBtns [][5]widget.Clickable
 	tableWheel   tableScrollState
+	// Search overlay widgets: the query editor, its result list and the
+	// per-result Play and Queue buttons; all frame-goroutine-only.
+	searchEd        widget.Editor
+	searchList      widget.List
+	searchPlayBtns  []widget.Clickable
+	searchQueueBtns []widget.Clickable
 }
 
 // App is the whole gmusic window.
@@ -227,10 +244,31 @@ type App struct {
 	resumeSavePending  bool
 	resumeSaveInterval time.Duration
 
+	// Search overlay and window title. searchOpen is frame-goroutine-only
+	// bookkeeping; the search sequence, debounce timer and title record are
+	// a.mu-guarded because debounce timer and shutdown goroutines touch
+	// them. searchDebounce is shrunk by tests.
+	searchOpen     bool // the overlay is up over the browser
+	searchSeq      int  // only the newest query stores results
+	searchTimer    *time.Timer
+	searchDebounce time.Duration
+	windowTitle    string // last title applied via applyTitle
+
 	// transportPause toggles transport pause/resume. New installs the real
 	// playerOp call; the Space shortcut goes through it, and tests replace
 	// it so keyboard dispatch is observable without spawning mpv.
 	transportPause func()
+
+	// playNextHandover appends resolved tracks to the player's temporary
+	// play-next run. New installs the real player.PlayNext call (bounded by
+	// the player-op timeout); the queue actions hand their appends to a
+	// single pump goroutine (pnCh) which calls it, and tests replace it so
+	// queue actions are observable without spawning mpv.
+	playNextHandover func(p *player.Player, tracks []player.Track) error
+	// pnCh serializes play-next handovers onto the pump goroutine in click
+	// order; pnAppendQueue bounds how many may pile up while the player is
+	// stuck (a full channel surfaces an error instead of blocking frames).
+	pnCh chan pnAppend
 
 	// Debounce timers fire on timer goroutines; they only read
 	// mutex-guarded fields and are stopped during shutdown so no stale
@@ -253,25 +291,28 @@ type App struct {
 func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{
-		log:          log,
-		cfgPath:      cfgPath,
-		cacheDir:     userCacheDir(log),
-		ctx:          ctx,
-		cancel:       cancel,
-		urlCache:     make(map[string]string),
-		editSeq:      make(map[editKey]int),
-		artCache:     make(map[string]paint.ImageOp),
-		artFailAfter: make(map[string]time.Time),
-		theme:        newTheme(defaultColors()),
-		cols:         defaultColors(),
-		lastSelected: -1,
-		scr:          newScrobbler(),
+		log:            log,
+		cfgPath:        cfgPath,
+		cacheDir:       userCacheDir(log),
+		ctx:            ctx,
+		cancel:         cancel,
+		urlCache:       make(map[string]string),
+		editSeq:        make(map[editKey]int),
+		artCache:       make(map[string]paint.ImageOp),
+		artFailAfter:   make(map[string]time.Time),
+		theme:          newTheme(defaultColors()),
+		cols:           defaultColors(),
+		lastSelected:   -1,
+		scr:            newScrobbler(),
+		searchDebounce: searchDebounceDelay,
+		pnCh:           make(chan pnAppend, pnAppendQueue),
 	}
 	a.st.creds = cfg
 	a.st.conn = connForm
 	a.st.selected = -1
 	a.w.plList.Axis = layout.Vertical
 	a.w.trackList.Axis = layout.Vertical
+	a.w.searchList.Axis = layout.Vertical
 	a.w.urlEd.SingleLine = true
 	a.w.urlEd.Submit = true
 	a.w.userEd.SingleLine = true
@@ -293,6 +334,14 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 		defer cancel()
 		return p.Play(ctx, queue, index)
 	}
+	a.playNextHandover = func(p *player.Player, tracks []player.Track) error {
+		ctx, cancel := context.WithTimeout(a.ctx, playerOpTimeout)
+		defer cancel()
+		return p.PlayNext(ctx, tracks)
+	}
+	// One pump goroutine serializes play-next appends so rapid queue
+	// actions reach the player in click order.
+	go a.pumpPlayNext()
 	a.cueQueue = func(p *player.Player, queue []player.Track, index int, position float64) error {
 		ctx, cancel := context.WithTimeout(a.ctx, playTimeout)
 		defer cancel()
@@ -401,6 +450,9 @@ func (a *App) snapshotState() {
 		curArt:           art,
 		curMeta:          meta,
 		curMetaOK:        metaOK,
+		searchResults:    a.st.searchResults,
+		searchErr:        a.st.searchErr,
+		searchLoading:    a.st.searchLoading,
 	}
 }
 
@@ -409,18 +461,26 @@ func (a *App) snapshotState() {
 // ---------------------------------------------------------------------------
 
 func (a *App) handleEvents(gtx layout.Context) {
-	// Escape closes the settings overlay (abandoning any reconnect it
-	// started); when there is no connection the form is the app, so there
-	// is nothing to close back to.
+	// Escape closes the search overlay when it is up, else the settings
+	// overlay (abandoning any reconnect it started); when there is no
+	// connection the form is the app, so there is nothing to close back to.
 	for {
 		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
 		if !ok {
 			break
 		}
 		if e, ok := ev.(key.Event); ok && e.State == key.Press {
-			a.closeSettings()
+			if a.searchOpen {
+				a.closeSearch()
+			} else {
+				a.closeSettings()
+			}
 		}
 	}
+
+	// Ctrl+K opens the search overlay over the online browser and focuses
+	// its text field.
+	a.handleSearchKeys(gtx)
 
 	// Space toggles transport play/pause unless text is being entered or
 	// the connection form covers the app.
@@ -451,6 +511,32 @@ func (a *App) handleEvents(gtx layout.Context) {
 		}
 		if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
 			a.submitConnect()
+		}
+	}
+
+	// Search overlay: typing (re)arms the debounced query, Enter dispatches
+	// immediately, and each result row's buttons play or queue that track.
+	for {
+		ev, ok := a.w.searchEd.Update(gtx)
+		if !ok {
+			break
+		}
+		switch ev.(type) {
+		case widget.ChangeEvent:
+			a.scheduleSearch()
+		case widget.SubmitEvent:
+			a.searchSubmit()
+		}
+	}
+	a.ensureSearchWidgets()
+	for i := range a.w.searchPlayBtns {
+		for a.w.searchPlayBtns[i].Clicked(gtx) {
+			a.playSearchResult(i)
+		}
+	}
+	for i := range a.w.searchQueueBtns {
+		for a.w.searchQueueBtns[i].Clicked(gtx) {
+			a.queueSearchResult(i)
 		}
 	}
 
@@ -533,6 +619,18 @@ func (a *App) ensureRowWidgets() {
 	}
 	if n := len(a.snap.tracks); len(a.w.trackRows) != n {
 		a.w.trackRows = make([]widget.Clickable, n)
+	}
+	if n := len(a.snap.tracks); len(a.w.rowQueueBtns) != n {
+		a.w.rowQueueBtns = make([]widget.Clickable, n)
+	}
+}
+
+// ensureSearchWidgets keeps the per-result Play and Queue buttons in sync
+// with the search results, mirroring ensureRowWidgets.
+func (a *App) ensureSearchWidgets() {
+	if n := len(a.snap.searchResults); len(a.w.searchPlayBtns) != n {
+		a.w.searchPlayBtns = make([]widget.Clickable, n)
+		a.w.searchQueueBtns = make([]widget.Clickable, n)
 	}
 }
 
@@ -655,6 +753,11 @@ func (a *App) resetSessionLocked() {
 	a.st.tracksErr = ""
 	a.st.tracksLoading = false
 	a.st.resolving = false
+	// Search results came from the old session's client and belong to its
+	// server/account just as much as the playlists do.
+	a.st.searchResults = nil
+	a.st.searchErr = ""
+	a.st.searchLoading = false
 }
 
 // fetchPlaylists refreshes the sidebar. Only the newest fetch stores its
@@ -790,9 +893,32 @@ func (a *App) selectPlaylist(i int) {
 
 // indexTracksLocked merges a freshly loaded track list into the session's
 // track-id → metadata index, which feeds the current track's album art (and
-// the transport bar's rating/loved display). The map is replaced wholesale
-// so frames never observe an in-place mutation. Call with a.mu held.
+// the transport bar's rating/loved display) and bumps the metadata
+// revision, marking a server refetch for in-flight edit rollbacks. The map
+// is replaced wholesale so frames never observe an in-place mutation, and
+// the merge carries existing entries over — including metadata indexed for
+// temporary play-next tracks, which therefore survives playlist refetches.
+// Call with a.mu held.
 func (a *App) indexTracksLocked(tracks []navidrome.Track) {
+	a.mergeTracksLocked(tracks)
+	a.metaRevision++
+}
+
+// indexSessionTracksLocked merges ad-hoc session tracks — search results
+// about to play or queued as temporary play-next tracks — into the
+// metadata index without bumping the metadata revision: no server refetch
+// happened, so an in-flight edit must still be allowed to roll back.
+// Call with a.mu held.
+func (a *App) indexSessionTracksLocked(tracks []navidrome.Track) {
+	a.mergeTracksLocked(tracks)
+}
+
+// mergeTracksLocked rebuilds the metadata index with the given tracks
+// merged over the existing entries. Call with a.mu held.
+func (a *App) mergeTracksLocked(tracks []navidrome.Track) {
+	if len(tracks) == 0 {
+		return
+	}
 	next := make(map[string]navidrome.Track, len(a.metaByID)+len(tracks))
 	for id, tr := range a.metaByID {
 		next[id] = tr
@@ -801,14 +927,12 @@ func (a *App) indexTracksLocked(tracks []navidrome.Track) {
 		next[tr.ID] = tr
 	}
 	a.metaByID = next
-	a.metaRevision++
 }
 
-// playFrom resolves the stream URL of every track in the selected playlist
-// (once per track, cached) and hands the queue to the player with start
-// index i. Resolution is cheap (a local URL build), so resolving all tracks
-// in one pass keeps replays instant. The handover is dropped when a newer
-// play started, the selection changed or the connection was re-established.
+// playFrom plays the selected playlist from row i: the queue replaces
+// whatever the player ran before, and the resume record gains the
+// playlist's identity. The handover is dropped when a newer play started,
+// the selection changed or the connection was re-established.
 func (a *App) playFrom(i int) {
 	a.mu.Lock()
 	if len(a.st.tracks) == 0 || i < 0 || i >= len(a.st.tracks) {
@@ -816,9 +940,28 @@ func (a *App) playFrom(i int) {
 		return
 	}
 	tracks := a.st.tracks
-	tracksSeq := a.tracksSeq
-	gen := a.st.gen
 	plID := a.st.selectedID // the playlist whose tracks are being queued
+	tableSeq := a.tracksSeq
+	a.mu.Unlock()
+	a.playTracks(tracks, plID, i, tableSeq)
+}
+
+// playTracks resolves the stream URL of every given track (once per track,
+// cached) and hands the queue to the player with start index index,
+// replacing whatever it ran before. plID is the playlist identity committed
+// with the handover for resume recording; "" when the queue has no playlist
+// origin (a direct search-result play), which leaves the existing record —
+// keyed to its own playlist — alone. tableSeq, when positive, drops the
+// handover when the track table changed since the click (the playlist the
+// user saw is gone); 0 marks a queue that did not come from the table.
+// Resolution is cheap (a local URL build), so resolving all tracks in one
+// pass keeps replays instant.
+func (a *App) playTracks(tracks []navidrome.Track, plID string, index, tableSeq int) {
+	if len(tracks) == 0 || index < 0 || index >= len(tracks) {
+		return
+	}
+	a.mu.Lock()
+	gen := a.st.gen
 	p, ready := a.st.player, a.st.playerReady
 	a.playSeq++
 	seq := a.playSeq
@@ -864,11 +1007,13 @@ func (a *App) playFrom(i int) {
 		a.mu.Lock()
 		queue, resErr := a.resolveQueueLocked(a.st.client, tracks)
 		stale := resErr == nil &&
-			(seq != a.playSeq || tracksSeq != a.tracksSeq || gen != a.st.gen)
+			(seq != a.playSeq ||
+				(tableSeq > 0 && tableSeq != a.tracksSeq) ||
+				gen != a.st.gen)
 		if resErr == nil && !stale {
 			// The handover will go ahead: this queue belongs to this
 			// session, so scrobbling may proceed for it, and the resume
-			// record gains its playlist identity.
+			// record gains its playlist identity (if any).
 			a.st.playGen = gen
 			a.st.playPlaylist = plID
 		}
@@ -881,7 +1026,7 @@ func (a *App) playFrom(i int) {
 			return
 		}
 
-		if err := a.playQueue(p, queue, i); err != nil {
+		if err := a.playQueue(p, queue, index); err != nil {
 			a.setOpErr("play: " + sanitizeErr(err))
 		}
 	}()
@@ -976,6 +1121,7 @@ func (a *App) watchPlayer(p *player.Player) {
 		a.update(func(s *state) { s.ps = ps })
 		a.scrobbleTick(ps)
 		a.resumeTick(ps)
+		a.applyTitle(ps)
 		// Publish status/metadata/capabilities to the desktop (MPRIS).
 		a.media.Update()
 		a.invalidate()
@@ -1075,8 +1221,8 @@ func (a *App) shutdown() {
 		// it is still alive, so the final flush below persists an
 		// up-to-date restore point.
 		a.foldFinalResumeLocked(p)
-		t1, t2, t3 := a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer
-		a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer = nil, nil, nil
+		t1, t2, t3, t4 := a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer, a.searchTimer
+		a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer, a.searchTimer = nil, nil, nil, nil
 		a.resumeSavePending = false
 		a.mu.Unlock()
 		if t1 != nil {
@@ -1087,6 +1233,9 @@ func (a *App) shutdown() {
 		}
 		if t3 != nil {
 			t3.Stop()
+		}
+		if t4 != nil {
+			t4.Stop()
 		}
 		if p != nil {
 			if err := p.Close(); err != nil {
@@ -1131,15 +1280,36 @@ func (s *snapshot) transportErr() string {
 	return s.ps.Error
 }
 
-// nowPlayingID returns the ID of the track the player is on, if any.
+// nowPlayingID returns the ID of the track the player is on, if any: the
+// loaded, paused or loading entry of the effective programme — a temporary
+// play-next track when one is current, else the source queue entry at
+// Index. A stopped player has no current track.
 func nowPlayingID(ps player.State) string {
-	if ps.Index < 0 || ps.Index >= len(ps.Queue) {
+	t, _, ok := ps.Current()
+	if !ok {
 		return ""
 	}
-	if !(ps.Playing || ps.Paused || ps.Loading) {
-		return ""
+	return t.ID
+}
+
+// currentOrParkedTrack returns the track presentation surfaces show as the
+// player's current one: the loaded, paused or loading entry of the
+// effective programme (source queue or temporary play-next run), or — only
+// while the player is stopped — the interrupted temporary track or the
+// parked source entry, so the transport bar and desktop shells keep
+// showing the last track after Stop, like every native player. ok is false
+// only when the player holds nothing at all.
+func currentOrParkedTrack(ps player.State) (player.Track, bool) {
+	if t, _, ok := ps.Current(); ok {
+		return t, true
 	}
-	return ps.Queue[ps.Index].ID
+	if ps.PlayNextActive && ps.PlayNextPos >= 0 && ps.PlayNextPos < len(ps.PlayNext) {
+		return ps.PlayNext[ps.PlayNextPos], true
+	}
+	if ps.Index >= 0 && ps.Index < len(ps.Queue) {
+		return ps.Queue[ps.Index], true
+	}
+	return player.Track{}, false
 }
 
 // progressRatio is the transport bar's 0..1 playback position.

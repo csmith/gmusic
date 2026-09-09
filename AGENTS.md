@@ -57,7 +57,11 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   track tags are honoured via mpv (`--replaygain=track`, clipping
   prevented by lowering the gain, 0 dB fallback so untagged files are
   never attenuated)
-- `internal/ui/` — the Gio window
+- `internal/ui/` — the Gio window: playlist sidebar, track table (rows
+  play on click, with loved/rating edits and a queue-to-play-next action
+  per row), transport bar, a search overlay (Ctrl+K: debounced track
+  search with Play/Queue actions per result), and a window title that
+  follows playback (▶/⏸ + current track, app name when idle)
 
 ## Key details
 
@@ -67,7 +71,8 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   only mutate the mutex-guarded `state` struct and call
   `window.Invalidate()`; frames copy the state out under the lock
 - Every async operation is sequenced (`connectSeq`, `playlistsSeq`,
-  `tracksSeq`, `playSeq`): a stale response never overwrites a newer one.
+  `tracksSeq`, `playSeq`, `searchSeq`, plus the play-next pump's strict
+  FIFO): a stale response never overwrites a newer one.
   Playback additionally captures the connection generation (`gen`, bumped on
   every successful connect) so a reconnect drops whatever an older client
   was resolving, and credentials are only persisted after a successful Ping.
@@ -91,6 +96,27 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 - Stream URLs are resolved once per track when play is pressed (cached in
   `urlCache`) and the whole queue is handed to the player in one call; the
   buffering/prefetch strategy lives entirely in `internal/player`
+- Temporary play-next tracks (`internal/ui/playnext.go`): the track
+  table's per-row "+" action and the search overlay's Queue button append
+  tracks to the player's run through one pump goroutine (click order
+  preserved, generation-guarded so a reconnect drops stale appends). The
+  pending run renders above the centered sidebar album art ("Up next",
+  capped rows + "+N more"). Queued tracks join the session `metaByID`
+  index (no revision bump), so album art, the transport bar's
+  heart/stars, and edits treat them like any other track — and playlist
+  refetches merge over the index instead of wiping them. All
+  current-track consumers read `State.Current`/`HasNext` (strict gate) or
+  `currentOrParkedTrack` (transport text, MPRIS metadata: keeps showing
+  the interrupted temp track / parked source entry after Stop); the
+  window title follows `Current`
+- The search overlay (`internal/ui/search.go`): Ctrl+K opens it over the
+  online browser and focuses its field; typing is debounced (250 ms)
+  before hitting `SearchTracks`, Enter searches immediately, Escape
+  closes; a newer query or a reconnect drops older results wholesale.
+  Each result has explicit Play (single-track queue replaces the source
+  programme, commits no playlist identity, consumes a pending startup
+  restore, closes the overlay) and Queue (appends to the run, overlay
+  stays open) actions
 - Scrobbling keys off the player's `State.PlaySeq` (bumped once per file
   load the player starts): any change is a new play occurrence — now-playing
   (`scrobble`, submission=false) fires once the track actually plays,
@@ -115,7 +141,12 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 - Playback position persistence (`internal/ui/resume.go`): player
   snapshots update the resume record only while the live session owns the
   queue and its playlist origin is known (`playPlaylist`, committed at
-  handover time — the queue outlives sidebar selections). Position-only
+  handover time — the queue outlives sidebar selections), and never while
+  a temporary play-next run is active (`ps.PlayNextActive`, which —
+  unlike `Current`'s temp flag — survives a stop mid-run): `Queue[Index]`
+  is not loaded then and the source cursor has not played, so recording
+  it would corrupt the source's resume point. The startup restore
+  likewise stands down over an armed run. Position-only
   saves are throttled; playlist/track changes flush immediately; shutdown
   folds the player's freshest snapshot into the final flush. On the next
   startup the record restores only for a matching server+account, only
