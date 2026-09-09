@@ -32,12 +32,17 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   file = defaults (volume 70). Saved atomically, dir 0700 / file 0600,
   **password in plaintext by design**
 - `internal/navidrome/` — minimal Subsonic REST client: ping, playlists,
-  playlist tracks, stream URLs (token+salt auth, secrets never in errors).
-  Scrobbles (now-playing and submissions) go out as HTTP POSTs with every
-  parameter — token auth included — form-encoded in the body, so no secret
-  ever rides in a URL
+  playlist tracks, track search (`search3`, songs only, count clamped to
+  1–200, context-cancellable), stream URLs (token+salt auth, secrets never
+  in errors). Scrobbles (now-playing and submissions) go out as HTTP POSTs
+  with every parameter — token auth included — form-encoded in the body, so
+  no secret ever rides in a URL
 - `internal/player/` — mpv-backed playback process: queue, pause/next/prev,
-  volume, cued startup restore (`Cue` loads a queue paused at a saved
+  volume, temporary play-next queue (`PlayNext` appends tracks that play
+  before the source queue resumes at its preserved cursor; `State.Current`
+  resolves the loaded track incl. temporary ones, `State.PlayNextPending`
+  exposes what is still to come; the run is never persisted and Play/Cue
+  replace it), cued startup restore (`Cue` loads a queue paused at a saved
   position; the seek is deferred to file-loaded, guarded by the load
   sequence, and clamped inside the file's real duration so resuming can
   never roll straight into the next track), hybrid stream cache (uncached
