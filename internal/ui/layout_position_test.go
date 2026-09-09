@@ -148,7 +148,7 @@ func TestSidebarSectionRulesPositionAndDoNotDouble(t *testing.T) {
 	// last even though it renders between the error line and rule-queue —
 	// the fill and origin checks below pin its visual position.)
 	rec, d := laySidebarContent(a, windowHeightDp)
-	assert.Equal(t, d.Size.X, sidebarWidthDp)
+	assert.Equal(t, sidebarWidthDp, d.Size.X)
 	assert.Equal(t, []string{
 		"header", "rule-heading", "playlists-error", "rule-queue", "art", "playlists",
 	}, rec.order, "idle sidebar: queue slot and its closing rule must be absent")

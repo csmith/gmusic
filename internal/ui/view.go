@@ -341,9 +341,13 @@ func (a *App) layoutArtSquare(gtx layout.Context, side int) layout.Dimensions {
 
 // sidebarDivider draws the vertical rule between the sidebar and the table.
 func (a *App) sidebarDivider(gtx layout.Context) layout.Dimensions {
-	defer clip.Rect{Max: image.Pt(gtx.Dp(1), gtx.Constraints.Max.Y)}.Push(gtx.Ops).Pop()
+	size := gtx.Constraints.Max
+	defer clip.Rect{
+		Min: image.Pt(max(0, size.X-gtx.Dp(1)), 0),
+		Max: size,
+	}.Push(gtx.Ops).Pop()
 	paint.Fill(gtx.Ops, a.cols.divider)
-	return layout.Dimensions{Size: image.Pt(gtx.Dp(1), gtx.Constraints.Max.Y)}
+	return layout.Dimensions{Size: size}
 }
 
 // sidebarRule is one of the sidebar's faint horizontal section dividers:
