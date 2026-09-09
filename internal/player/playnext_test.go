@@ -6,6 +6,9 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // playNextQueue builds a source queue of n tracks plus m temporary
@@ -687,6 +690,224 @@ func TestPlayNextPrefetchFollowsRun(t *testing.T) {
 	}
 	waitForCacheHit(t, env.p, temp[0].URL) // the run is prefetched, ahead of the source
 	waitForCacheHit(t, env.p, temp[1].URL)
+}
+
+// TestPlayNextArmedRunPrefetchPrioritizesRunOverSource: appending temporary
+// tracks starts downloading them at once, ahead of the source queue. While
+// two uncached run tracks are pending, the bounded prefetch window (the next
+// two tracks in effective play order) is spent on the run and the source's
+// following track is not fetched; once the run's tracks are cached the
+// source's window refills around its own cursor.
+func TestPlayNextArmedRunPrefetchPrioritizesRunOverSource(t *testing.T) {
+	hs := newHitServer(t, map[string]string{
+		"/track1.mp3": "S1", "/track2.mp3": "S2", "/track3.mp3": "S3",
+		"/temp0.mp3": "X0", "/temp1.mp3": "X1", "/temp2.mp3": "X2",
+	})
+	env := newTestPlayer(t, func(cfg *testConfig) {
+		cfg.Opts.CacheDir = t.TempDir()
+		cfg.Seams.client = hs.Client()
+	})
+	ctx := context.Background()
+	source := sampleQueue(hs.URL, 4)
+	_, temp := playNextQueue(hs.URL, 0, 3)
+
+	require.NoError(t, env.p.Play(ctx, source, 0))
+	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
+	waitForCacheHit(t, env.p, source[1].URL)
+	waitForCacheHit(t, env.p, source[2].URL)
+	assert.Zero(t, hs.hitsFor("/track3.mp3"),
+		"the window is the next two tracks; track3 must not download")
+
+	// Arming a run with two uncached tracks consumes the whole window: both
+	// download immediately on append and outrank the source.
+	require.NoError(t, env.p.PlayNext(ctx, temp[:2]))
+	waitForCacheHit(t, env.p, temp[0].URL)
+	waitForCacheHit(t, env.p, temp[1].URL)
+	assert.Zero(t, hs.hitsFor("/track3.mp3"),
+		"the run's pending tracks outrank the source in the bounded window")
+
+	// With the run's earlier tracks cached, appending one more track
+	// restarts the window: the new run track and the source's next track
+	// share the two download slots.
+	require.NoError(t, env.p.PlayNext(ctx, temp[2:]))
+	waitForCacheHit(t, env.p, temp[2].URL)
+	waitForCacheHit(t, env.p, source[3].URL)
+	assert.Equal(t, int64(1), hs.hitsFor("/track3.mp3"),
+		"the source's window refills once the run's tracks are cached")
+}
+
+// TestPlayNextTempTracksPlayFromCachedFiles: temporary tracks prefetched by
+// the armed run are played from the local cache — mpv is handed the cached
+// file path, exactly like upcoming playlist tracks — and after the run
+// drains the source resumes from the cache at its preserved cursor. No
+// track is ever re-downloaded.
+func TestPlayNextTempTracksPlayFromCachedFiles(t *testing.T) {
+	hs := newHitServer(t, map[string]string{
+		"/track1.mp3": "S1", "/track2.mp3": "S2",
+		"/temp0.mp3": "X0", "/temp1.mp3": "X1",
+	})
+	env := newTestPlayer(t, func(cfg *testConfig) {
+		cfg.Opts.CacheDir = t.TempDir()
+		cfg.Seams.client = hs.Client()
+	})
+	ctx := context.Background()
+	source, temp := playNextQueue(hs.URL, 2, 2)
+
+	require.NoError(t, env.p.Play(ctx, source, 0))
+	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
+	require.NoError(t, env.p.PlayNext(ctx, temp))
+	x0 := waitForCacheHit(t, env.p, temp[0].URL)
+	x1 := waitForCacheHit(t, env.p, temp[1].URL)
+	require.Equal(t, int64(1), hs.hitsFor("/temp0.mp3"), "append-time prefetch only")
+	require.Equal(t, int64(1), hs.hitsFor("/temp1.mp3"), "append-time prefetch only")
+
+	// The source track's natural end starts the run from the cache. The
+	// LoadedCount gate pins the wait to the new file actually loading: the
+	// ended track's Playing flag stays up while the transition is in flight.
+	env.mpv.EndFile("eof")
+	waitFor(t, env.p, "temp0 playing", func(s State) bool {
+		return s.PlayNextActive && s.PlayNextPos == 0 && s.Playing && !s.Loading &&
+			env.mpv.LoadedCount() == 2
+	})
+	loads := env.mpv.LoadFiles()
+	require.GreaterOrEqual(t, len(loads), 2)
+	assert.Equal(t, x0, loads[1], "run start must load the cached temp file")
+
+	// The run advances through its cached tracks.
+	env.mpv.EndFile("eof")
+	waitFor(t, env.p, "temp1 playing", func(s State) bool {
+		return s.PlayNextActive && s.PlayNextPos == 1 && s.Playing && !s.Loading &&
+			env.mpv.LoadedCount() == 3
+	})
+	loads = env.mpv.LoadFiles()
+	require.GreaterOrEqual(t, len(loads), 3)
+	assert.Equal(t, x1, loads[2], "run advance must load the cached temp file")
+
+	// Drain: the source resumes at its preserved cursor, also from cache.
+	env.mpv.EndFile("eof")
+	waitFor(t, env.p, "source resumed", func(s State) bool {
+		return !s.PlayNextActive && s.Index == 1 && s.Playing && !s.Loading &&
+			env.mpv.LoadedCount() == 4
+	})
+	s1 := env.p.cache.path(cacheKey(source[1].URL))
+	loads = env.mpv.LoadFiles()
+	require.GreaterOrEqual(t, len(loads), 4)
+	assert.Equal(t, s1, loads[3], "drain must resume the source from its cached file")
+	assert.Equal(t, int64(1), hs.hitsFor("/temp0.mp3"), "no re-download at play time")
+	assert.Equal(t, int64(1), hs.hitsFor("/temp1.mp3"), "no re-download at play time")
+	assert.Equal(t, int64(1), hs.hitsFor("/track1.mp3"), "no re-download at drain time")
+}
+
+// TestPlayNextPrefetchWindowFollowsEffectiveOrderThroughDrain: the bounded
+// two-track window tracks the effective play order across the whole run —
+// an armed run pins it on its pending tracks; an active run covers the run's
+// successors first, then the source from its resume cursor; after the drain
+// the source's window resumes and keeps extending on source transitions.
+func TestPlayNextPrefetchWindowFollowsEffectiveOrderThroughDrain(t *testing.T) {
+	bodies := map[string]string{}
+	for i := 1; i <= 8; i++ {
+		bodies[fmt.Sprintf("/track%d.mp3", i)] = fmt.Sprintf("S%d", i)
+	}
+	bodies["/temp0.mp3"] = "X0"
+	bodies["/temp1.mp3"] = "X1"
+	hs := newHitServer(t, bodies)
+	env := newTestPlayer(t, func(cfg *testConfig) {
+		cfg.Opts.CacheDir = t.TempDir()
+		cfg.Seams.client = hs.Client()
+	})
+	ctx := context.Background()
+	source := sampleQueue(hs.URL, 9) // t0 plays; t7/t8 stay beyond every window
+	_, temp := playNextQueue(hs.URL, 0, 2)
+	uncached := func(paths ...string) int64 {
+		var total int64
+		for _, p := range paths {
+			total += hs.hitsFor(p)
+		}
+		return total
+	}
+	far := []string{"/track5.mp3", "/track6.mp3", "/track7.mp3", "/track8.mp3"}
+
+	require.NoError(t, env.p.Play(ctx, source, 0))
+	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
+	waitForCacheHit(t, env.p, source[1].URL)
+	waitForCacheHit(t, env.p, source[2].URL)
+	assert.Zero(t, uncached(far...), "window covers only the next two source tracks")
+
+	// The armed run pins the window on its pending tracks.
+	require.NoError(t, env.p.PlayNext(ctx, temp))
+	waitForCacheHit(t, env.p, temp[0].URL)
+	waitForCacheHit(t, env.p, temp[1].URL)
+	assert.Zero(t, uncached("/track3.mp3", "/track4.mp3"),
+		"the armed run outranks the source")
+	assert.Zero(t, uncached(far...))
+
+	// While the run is active the window covers the source from its resume
+	// cursor (Index moved to 1 when the run started): tracks 3 and 4 are the
+	// next two uncached, still bounded. The LoadedCount gate pins the wait
+	// to the new file actually loading: the ended track's Playing flag stays
+	// up while a transition is in flight.
+	env.mpv.EndFile("eof")
+	waitFor(t, env.p, "temp0 playing", func(s State) bool {
+		return s.PlayNextActive && s.PlayNextPos == 0 && s.Playing && !s.Loading &&
+			env.mpv.LoadedCount() == 2
+	})
+	waitForCacheHit(t, env.p, source[3].URL)
+	waitForCacheHit(t, env.p, source[4].URL)
+	assert.Zero(t, uncached("/track5.mp3", "/track6.mp3", "/track7.mp3", "/track8.mp3"),
+		"the window stays bounded while the run holds it")
+
+	// The next run advance frees both slots for the source tail.
+	env.mpv.EndFile("eof")
+	waitFor(t, env.p, "temp1 playing", func(s State) bool {
+		return s.PlayNextActive && s.PlayNextPos == 1 && s.Playing && !s.Loading &&
+			env.mpv.LoadedCount() == 3
+	})
+	waitForCacheHit(t, env.p, source[5].URL)
+	waitForCacheHit(t, env.p, source[6].URL)
+	assert.Zero(t, uncached("/track7.mp3", "/track8.mp3"))
+
+	// Drain: the source resumes at its preserved cursor, from cache. The
+	// drain's own prefetch restart is the first window that reaches tracks 7
+	// and 8 — every run-held window kept them out of reach — and it pulls
+	// both with its two slots.
+	env.mpv.EndFile("eof")
+	waitFor(t, env.p, "source resumed", func(s State) bool {
+		return !s.PlayNextActive && s.Index == 1 && s.Playing && !s.Loading &&
+			env.mpv.LoadedCount() == 4
+	})
+	waitForCacheHit(t, env.p, source[7].URL)
+	waitForCacheHit(t, env.p, source[8].URL)
+	assert.Equal(t, int64(1), hs.hitsFor("/track7.mp3"),
+		"the source's window resumes at the drain, reaching the tracks the run held back")
+	assert.Equal(t, int64(1), hs.hitsFor("/track8.mp3"))
+
+	// Post-drain source transitions keep the window rolling, and every
+	// load still comes from the cache.
+	env.mpv.EndFile("eof")
+	waitFor(t, env.p, "advanced to track 2", func(s State) bool {
+		return !s.PlayNextActive && s.Index == 2 && s.Playing && !s.Loading &&
+			env.mpv.LoadedCount() == 5
+	})
+	waitForCacheHit(t, env.p, source[7].URL)
+	waitForCacheHit(t, env.p, source[8].URL)
+	assert.Equal(t, int64(1), hs.hitsFor("/track7.mp3"),
+		"the source's window resumes after the run drains")
+	assert.Equal(t, int64(1), hs.hitsFor("/track8.mp3"))
+
+	// Every loadfile after the initial play targeted a cached local file.
+	path := func(u string) string { return env.p.cache.path(cacheKey(u)) }
+	assert.Equal(t, []string{
+		source[0].URL,
+		path(temp[0].URL), path(temp[1].URL),
+		path(source[1].URL), path(source[2].URL),
+	}, env.mpv.LoadFiles(), "transitions must play from the cache, not the network")
+	for _, p := range []string{
+		"/temp0.mp3", "/temp1.mp3",
+		"/track1.mp3", "/track2.mp3", "/track3.mp3", "/track4.mp3", "/track5.mp3", "/track6.mp3",
+	} {
+		assert.Equal(t, int64(1), hs.hitsFor(p),
+			"each prefetched URL must be fetched exactly once: %s", p)
+	}
 }
 
 // TestPlayNextSnapshotIsACopy: mutating a snapshot's PlayNext must not

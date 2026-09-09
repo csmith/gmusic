@@ -41,7 +41,7 @@ func TestCueLoadsPausedAndSeeksToSavedPosition(t *testing.T) {
 	// the snapshot alone cannot distinguish (Cue shows the saved position
 	// before the deferred seek has landed).
 	waitForStateOn(t, env, "cued seek applied", func(s State) bool {
-		return s.Index == 1 && s.Playing && s.Paused && !s.Loading
+		return s.Index == 1 && s.Playing && s.Paused && !s.Loading && s.Position == 30
 	}, func() bool { return slices.Equal(env.mpv.Seeks(), []float64{30}) })
 	st := env.p.Snapshot()
 	if !env.mpv.Paused() {
