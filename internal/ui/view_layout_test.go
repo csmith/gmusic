@@ -534,14 +534,17 @@ func TestAlbumCell(t *testing.T) {
 }
 
 // TestAlbumArtSquareWithoutBorder pins the sidebar art footprint: the art
-// is borderless and keeps a stable artDisplayDp square whether the cover
-// has arrived, is a small image, or the placeholder is showing.
+// is borderless and keeps a square+inset section spanning the whole
+// sidebar width — the lifted minimum that gives layout.Center room to
+// centre it — whether the cover has arrived, is a small image, or the
+// placeholder is showing.
 func TestAlbumArtSquareWithoutBorder(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	goOnline(a)
 
 	var m unit.Metric
-	want := image.Pt(m.Dp(artDisplayDp)+24, m.Dp(artDisplayDp)+12) // + L/R 12, T 8 B 4
+	side := m.Dp(artDisplayDp)
+	want := image.Pt(sidebarWidthDp, side+12) // square + T 8 B 4, full sidebar width
 	lay := func() layout.Dimensions {
 		var ops op.Ops
 		gtx := headlessContext(&ops, sidebarWidthDp, windowHeightDp)
@@ -555,13 +558,13 @@ func TestAlbumArtSquareWithoutBorder(t *testing.T) {
 	// Placeholder (no art fetched).
 	a.snap.curArt = paint.ImageOp{}
 	if d := lay(); d.Size != want {
-		t.Errorf("placeholder art = %v, want the fixed square %v", d.Size, want)
+		t.Errorf("placeholder art = %v, want the full-width square section %v", d.Size, want)
 	}
 
 	// A small decoded cover must not shrink the footprint.
 	a.snap.curArt = paint.NewImageOp(image.NewNRGBA(image.Rect(0, 0, 8, 8)))
 	if d := lay(); d.Size != want {
-		t.Errorf("small cover = %v, want the fixed square %v", d.Size, want)
+		t.Errorf("small cover = %v, want the fixed section %v", d.Size, want)
 	}
 }
 

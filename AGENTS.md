@@ -108,7 +108,7 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   is rejected; appends into a programme the live session does not own are
   dropped, while a queued-only programme — empty source — is established as
   the live session's queue, no playlist origin, at append time). The
-  pending run renders above the centered sidebar album art ("Up next",
+  pending run renders above the centered sidebar album art ("In the queue",
   capped rows + "+N more"). Queued tracks join the session `metaByID`
   index (no revision bump), so album art, the transport bar's
   heart/stars, and edits treat them like any other track — and playlist

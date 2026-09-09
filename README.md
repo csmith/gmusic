@@ -12,7 +12,7 @@ browse your playlists and play them through local mpv playback in a single
   plus clickable loved hearts and star ratings, play count and duration;
   click elsewhere on a row to play it, or hit the "+" at the end of a row
   to queue that track to play next (a temporary run that plays before the
-  playlist resumes where it left off; listed as "Up next" above the
+  playlist resumes where it left off; listed as "In the queue" above the
   sidebar's album art, never persisted). Wheel scrolling moves roughly one
   row per notch. The Play button starts the loaded playlist from the top.
   Metadata comes from the server; explicit love/rating edits appear

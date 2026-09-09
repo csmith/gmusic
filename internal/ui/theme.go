@@ -25,6 +25,7 @@ type colors struct {
 	playingBg  color.NRGBA
 	love       color.NRGBA
 	overlay    color.NRGBA
+	rule       color.NRGBA // faint section separator on a surface
 }
 
 func defaultColors() colors {
@@ -43,6 +44,7 @@ func defaultColors() colors {
 		playingBg:  color.NRGBA{R: 0x89, G: 0xb4, B: 0xfa, A: 0x24},
 		love:       hexColor(0xf5c2e7),
 		overlay:    color.NRGBA{A: 0x99},
+		rule:       hexColor(0x242534),
 	}
 }
 
