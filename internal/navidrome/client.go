@@ -32,6 +32,14 @@ const (
 	maxResponseBytes = 32 << 20
 )
 
+// Search result bounds: count values at or below zero select the default,
+// larger requests are capped, so one search can never pull an unbounded
+// number of entries from the server.
+const (
+	defaultSearchCount = 20
+	maxSearchCount     = 200
+)
+
 // Playlist is a server-side playlist summary.
 type Playlist struct {
 	ID        string `json:"id"`
@@ -159,6 +167,41 @@ func (c *Client) Scrobble(ctx context.Context, id string, submission bool) error
 		"submission": []string{strconv.FormatBool(submission)},
 	})
 	return err
+}
+
+// SearchTracks searches the server library for songs matching query and
+// returns them in server relevance order. It uses the Subsonic search3
+// endpoint with songs only (artists and albums are not requested). An empty
+// or whitespace-only query is rejected rather than silently matching the
+// whole library. count is bounded: values at or below zero select
+// defaultSearchCount and values above maxSearchCount are capped, so one call
+// can never request an unbounded number of entries. The request is bounded
+// by ctx and the client timeout; failures follow the client's usual
+// sanitization rules — never credentials, request URLs or server-supplied
+// error text. An empty result is reported as an empty slice.
+func (c *Client) SearchTracks(ctx context.Context, query string, count int) ([]Track, error) {
+	if strings.TrimSpace(query) == "" {
+		return nil, errors.New("navidrome: search query is empty")
+	}
+	if count <= 0 {
+		count = defaultSearchCount
+	}
+	if count > maxSearchCount {
+		count = maxSearchCount
+	}
+	r, err := c.get(ctx, "search3", url.Values{
+		"query":       []string{query},
+		"songCount":   []string{strconv.Itoa(count)},
+		"artistCount": []string{"0"},
+		"albumCount":  []string{"0"},
+	})
+	if err != nil {
+		return nil, err
+	}
+	if r.SearchResult3 == nil {
+		return []Track{}, nil
+	}
+	return r.SearchResult3.Songs, nil
 }
 
 // StreamURL returns a pre-authenticated streaming URL for the track with the
@@ -359,6 +402,9 @@ type subsonicResponse struct {
 	Playlist *struct {
 		Tracks []Track `json:"entry"`
 	} `json:"playlist"`
+	SearchResult3 *struct {
+		Songs []Track `json:"song"`
+	} `json:"searchResult3"`
 }
 
 // token computes the Subsonic auth token: md5(password + salt), hex-encoded.
