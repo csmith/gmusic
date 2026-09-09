@@ -79,7 +79,11 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   A successful connect commits client, generation, credentials and the
   session reset (stream-URL cache, playlists, selection, tracks) under one
   lock, and the selection is tracked by playlist ID so refreshes survive
-  reorders
+  reorders. All player programme handovers (Play, Cue, the media-key queue
+  restart, play-next appends) run under `handoverMu` with their staleness
+  checks inside the same critical section, so a check that passed cannot be
+  overtaken by a handover that lands first; the state lock is never held
+  across the blocking mpv IPC
 - The track table's play count, rating, loved mark and album track
   position are server-authoritative values from `getPlaylist` entries,
   displayed verbatim; nothing in the UI derives or optimistically bumps
@@ -99,7 +103,11 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 - Temporary play-next tracks (`internal/ui/playnext.go`): the track
   table's per-row "+" action and the search overlay's Queue button append
   tracks to the player's run through one pump goroutine (click order
-  preserved, generation-guarded so a reconnect drops stale appends). The
+  preserved; generation-guarded so a reconnect drops stale appends, and
+  play-sequence-guarded so an append superseded by an intervening Play/Cue
+  is rejected; appends into a programme the live session does not own are
+  dropped, while a queued-only programme — empty source — is established as
+  the live session's queue, no playlist origin, at append time). The
   pending run renders above the centered sidebar album art ("Up next",
   capped rows + "+N more"). Queued tracks join the session `metaByID`
   index (no revision bump), so album art, the transport bar's
@@ -110,13 +118,21 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   the interrupted temp track / parked source entry after Stop); the
   window title follows `Current`
 - The search overlay (`internal/ui/search.go`): Ctrl+K opens it over the
-  online browser and focuses its field; typing is debounced (250 ms)
-  before hitting `SearchTracks`, Enter searches immediately, Escape
-  closes; a newer query or a reconnect drops older results wholesale.
-  Each result has explicit Play (single-track queue replaces the source
+  online browser and focuses its field; typing is debounced (250 ms) before
+  hitting `SearchTracks`, Enter searches immediately, Escape closes. Each
+  query's sequence + generation token is assigned when it is scheduled, not
+  when the debounce fires, so an edit clears the displayed results at once
+  and a close or reconnect cancels the pending dispatch and the in-flight
+  request; a newer query or a reconnect drops older results wholesale (a
+  stale response never clears a newer request's loading flag), and a reopen
+  with retained text re-searches it. Each result has explicit Play
+  (single-track queue replaces the source
   programme, commits no playlist identity, consumes a pending startup
   restore, closes the overlay) and Queue (appends to the run, overlay
-  stays open) actions
+  stays open) actions; both act on the frame's rendered snapshot (track +
+  generation), never on async-mutated live indices. Ad-hoc session inserts
+  (search results about to play or queue) merge into the metadata index
+  without overwriting entries the session already knows
 - Scrobbling keys off the player's `State.PlaySeq` (bumped once per file
   load the player starts): any change is a new play occurrence — now-playing
   (`scrobble`, submission=false) fires once the track actually plays,

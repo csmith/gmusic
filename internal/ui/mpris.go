@@ -186,9 +186,13 @@ func (a *App) restartQueueAtCurrentTrack() {
 // handQueueRestart re-checks under the lock — like playFrom's resolver, so
 // a newer transport play or a reconnect that landed since the snapshot
 // supersedes the restart — and hands the retained queue back to the player
-// at idx. Split from restartQueueAtCurrentTrack so tests can drive the
+// at idx. The re-check and the handover share handoverMu with the other
+// programme handovers, so the check is effective rather than a check-to-use
+// race. Split from restartQueueAtCurrentTrack so tests can drive the
 // staleness re-check deterministically.
 func (a *App) handQueueRestart(p *player.Player, queue []player.Track, idx, seq, gen int) {
+	a.handoverMu.Lock()
+	defer a.handoverMu.Unlock()
 	a.mu.Lock()
 	stale := seq != a.playSeq || gen != a.st.gen
 	a.mu.Unlock()

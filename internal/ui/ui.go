@@ -89,7 +89,9 @@ type state struct {
 	// playGen is the generation whose client resolved the queue the player
 	// is running. Scrobbling only happens while playGen == gen: a queue
 	// resolved by an older session goes silent rather than posting track
-	// ids the live client may not understand.
+	// ids the live client may not understand. It is committed only by
+	// programme handovers (playTracks, cueResumeTry, and a play-next append
+	// onto a truly empty programme), under handoverMu.
 	playGen int
 	// playPlaylist is the ID of the playlist whose tracks form the queue
 	// the player is running; "" when the queue has no known playlist
@@ -245,12 +247,13 @@ type App struct {
 	resumeSaveInterval time.Duration
 
 	// Search overlay and window title. searchOpen is frame-goroutine-only
-	// bookkeeping; the search sequence, debounce timer and title record are
-	// a.mu-guarded because debounce timer and shutdown goroutines touch
-	// them. searchDebounce is shrunk by tests.
-	searchOpen     bool // the overlay is up over the browser
-	searchSeq      int  // only the newest query stores results
-	searchTimer    *time.Timer
+	// bookkeeping; the search sequence, debounce timer, in-flight request
+	// cancellation and title record are a.mu-guarded because debounce timer
+	// and shutdown goroutines touch them. searchDebounce is shrunk by tests.
+	searchOpen     bool           // the overlay is up over the browser
+	searchSeq      int            // only the newest query stores results
+	searchTimer    *time.Timer    // pending debounced dispatch
+	searchCancel   *searchRequest // in-flight request's cancellation handle
 	searchDebounce time.Duration
 	windowTitle    string // last title applied via applyTitle
 
@@ -269,6 +272,18 @@ type App struct {
 	// order; pnAppendQueue bounds how many may pile up while the player is
 	// stuck (a full channel surfaces an error instead of blocking frames).
 	pnCh chan pnAppend
+
+	// handoverMu serializes the programme handovers that reach the player
+	// (playTracks, cueResumeTry, the media-key queue restart and the
+	// play-next pump) together with the staleness checks that gate them, so
+	// a check that passed cannot be invalidated by a handover landing first:
+	// whichever handover takes the mutex installs its programme, and the
+	// loser's re-check — taken inside the same critical section — drops it.
+	// It must never be held while holding a.mu (the state lock is only ever
+	// taken inside it, briefly), and the blocking player IPC runs under it
+	// but outside a.mu. Frame goroutines never wait on it: the handovers
+	// run on their own goroutines.
+	handoverMu sync.Mutex
 
 	// Debounce timers fire on timer goroutines; they only read
 	// mutex-guarded fields and are stopped during shutdown so no stale
@@ -320,6 +335,10 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 	a.w.passEd.SingleLine = true
 	a.w.passEd.Submit = true
 	a.w.passEd.Mask = '•'
+	// The search field is single-line: Enter must dispatch the query
+	// immediately (SubmitEvent), never insert a newline into it.
+	a.w.searchEd.SingleLine = true
+	a.w.searchEd.Submit = true
 	// Prefill the form so a saved connection comes back editable.
 	a.w.urlEd.SetText(cfg.ServerURL)
 	a.w.userEd.SetText(cfg.Username)
@@ -753,8 +772,10 @@ func (a *App) resetSessionLocked() {
 	a.st.tracksErr = ""
 	a.st.tracksLoading = false
 	a.st.resolving = false
-	// Search results came from the old session's client and belong to its
-	// server/account just as much as the playlists do.
+	// Search state came from the old session's client and belongs to its
+	// server/account just as much as the playlists do: stop its pending
+	// debounce timer, cancel its in-flight request, and drop its results.
+	a.stopSearchLocked()
 	a.st.searchResults = nil
 	a.st.searchErr = ""
 	a.st.searchLoading = false
@@ -900,7 +921,7 @@ func (a *App) selectPlaylist(i int) {
 // temporary play-next tracks, which therefore survives playlist refetches.
 // Call with a.mu held.
 func (a *App) indexTracksLocked(tracks []navidrome.Track) {
-	a.mergeTracksLocked(tracks)
+	a.mergeTracksLocked(tracks, true)
 	a.metaRevision++
 }
 
@@ -908,14 +929,18 @@ func (a *App) indexTracksLocked(tracks []navidrome.Track) {
 // about to play or queued as temporary play-next tracks — into the
 // metadata index without bumping the metadata revision: no server refetch
 // happened, so an in-flight edit must still be allowed to roll back.
-// Call with a.mu held.
+// Entries the session already knows win over the ad-hoc copies: the index
+// may hold fresher server-authoritative metadata or an optimistic edit
+// that a stale search result must not overwrite. Call with a.mu held.
 func (a *App) indexSessionTracksLocked(tracks []navidrome.Track) {
-	a.mergeTracksLocked(tracks)
+	a.mergeTracksLocked(tracks, false)
 }
 
 // mergeTracksLocked rebuilds the metadata index with the given tracks
-// merged over the existing entries. Call with a.mu held.
-func (a *App) mergeTracksLocked(tracks []navidrome.Track) {
+// merged over the existing entries; overwrite selects whether known
+// entries are replaced (a server refetch) or preserved (an ad-hoc insert).
+// Call with a.mu held.
+func (a *App) mergeTracksLocked(tracks []navidrome.Track, overwrite bool) {
 	if len(tracks) == 0 {
 		return
 	}
@@ -924,6 +949,11 @@ func (a *App) mergeTracksLocked(tracks []navidrome.Track) {
 		next[id] = tr
 	}
 	for _, tr := range tracks {
+		if !overwrite {
+			if _, known := next[tr.ID]; known {
+				continue
+			}
+		}
 		next[tr.ID] = tr
 	}
 	a.metaByID = next
@@ -1006,11 +1036,24 @@ func (a *App) playTracks(tracks []navidrome.Track, plID string, index, tableSeq 
 
 		a.mu.Lock()
 		queue, resErr := a.resolveQueueLocked(a.st.client, tracks)
-		stale := resErr == nil &&
-			(seq != a.playSeq ||
-				(tableSeq > 0 && tableSeq != a.tracksSeq) ||
-				gen != a.st.gen)
-		if resErr == nil && !stale {
+		a.mu.Unlock()
+		if resErr != nil {
+			a.setOpErr("stream: " + sanitizeErr(resErr))
+			return
+		}
+
+		// The handover is serialized against the play-next pump, the cued
+		// restore and the media-key restart, and the staleness check is
+		// repeated inside the same critical section: a check that passed
+		// before the resolving window must not hand a queue over behind a
+		// newer programme's back. The state lock is held only for the
+		// check and commit, never across the blocking player IPC.
+		a.handoverMu.Lock()
+		a.mu.Lock()
+		stale := seq != a.playSeq ||
+			(tableSeq > 0 && tableSeq != a.tracksSeq) ||
+			gen != a.st.gen
+		if !stale {
 			// The handover will go ahead: this queue belongs to this
 			// session, so scrobbling may proceed for it, and the resume
 			// record gains its playlist identity (if any).
@@ -1018,15 +1061,13 @@ func (a *App) playTracks(tracks []navidrome.Track, plID string, index, tableSeq 
 			a.st.playPlaylist = plID
 		}
 		a.mu.Unlock()
-		if resErr != nil {
-			a.setOpErr("stream: " + sanitizeErr(resErr))
-			return
-		}
 		if stale {
+			a.handoverMu.Unlock()
 			return
 		}
-
-		if err := a.playQueue(p, queue, index); err != nil {
+		err := a.playQueue(p, queue, index)
+		a.handoverMu.Unlock()
+		if err != nil {
 			a.setOpErr("play: " + sanitizeErr(err))
 		}
 	}()
@@ -1223,6 +1264,8 @@ func (a *App) shutdown() {
 		a.foldFinalResumeLocked(p)
 		t1, t2, t3, t4 := a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer, a.searchTimer
 		a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer, a.searchTimer = nil, nil, nil, nil
+		searchCancel := a.searchCancel
+		a.searchCancel = nil
 		a.resumeSavePending = false
 		a.mu.Unlock()
 		if t1 != nil {
@@ -1236,6 +1279,9 @@ func (a *App) shutdown() {
 		}
 		if t4 != nil {
 			t4.Stop()
+		}
+		if searchCancel != nil {
+			searchCancel.cancel()
 		}
 		if p != nil {
 			if err := p.Close(); err != nil {
