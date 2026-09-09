@@ -265,6 +265,124 @@ func TestPlayNextDrainedIdleNextIsNoop(t *testing.T) {
 	}
 }
 
+// TestNextAtLastTempWithExhaustedSourceStopsIntoIdle is the regression for
+// the confirmed Next bug: skipping the last temporary track while the source
+// queue is exhausted used to consume the run and return nil without telling
+// mpv anything — the temporary audio kept playing while Playing stayed true
+// and no current track was published. Next must really stop the loaded
+// playback (stop IPC, stale-EOF/probe handling like Stop) and settle into
+// idle: Playing false, no current track, no run left.
+func TestNextAtLastTempWithExhaustedSourceStopsIntoIdle(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	ctx := context.Background()
+	source, temp := playNextQueue("http://media.invalid", 2, 1)
+
+	if err := env.p.Play(ctx, source, 1); err != nil { // last source track
+		t.Fatalf("Play: %v", err)
+	}
+	waitFor(t, env.p, "playing last source track", func(s State) bool { return s.Index == 1 && s.Playing })
+	if err := env.p.PlayNext(ctx, temp); err != nil {
+		t.Fatalf("PlayNext: %v", err)
+	}
+	env.mpv.EndFile("eof") // s1 ends → the run starts, cursor rests one past the end
+	st := waitFor(t, env.p, "temp playing at end of source", func(s State) bool {
+		return s.PlaySeq == 2 && s.PlayNextActive && s.Playing && !s.Loading
+	})
+	if st.Index != len(source) {
+		t.Errorf("Index = %d, want %d (one past the end)", st.Index, len(source))
+	}
+
+	loads, stops := len(env.mpv.LoadFiles()), env.mpv.StopCount()
+	if err := env.p.Next(ctx); err != nil {
+		t.Fatalf("Next at last temp with exhausted source: %v", err)
+	}
+	// The loaded playback really stopped: exactly one stop went out and no
+	// new file was loaded.
+	if now := env.mpv.StopCount(); now != stops+1 {
+		t.Errorf("stop commands = %d, want %d: Next left mpv playing", now, stops+1)
+	}
+	if now := len(env.mpv.LoadFiles()); now != loads {
+		t.Errorf("loadfile count changed (%d → %d) on skip-to-idle", loads, now)
+	}
+
+	// The state is fully idle: Playing false, no current-track metadata.
+	st = waitFor(t, env.p, "idle after last temp skipped", func(s State) bool {
+		return !s.Playing && !s.Loading && !s.Paused && s.Position == 0 && s.Duration == 0
+	})
+	if st.PlayNextActive || len(st.PlayNext) != 0 || st.PlayNextPos != -1 {
+		t.Errorf("run not cleared: active=%v len=%d pos=%d", st.PlayNextActive, len(st.PlayNext), st.PlayNextPos)
+	}
+	if _, _, ok := st.Current(); ok {
+		t.Errorf("Current still reports %+v while idle", st.Queue)
+	}
+
+	// Stale end-files from the stopped playback (the stop command's own
+	// end-file "stop" plus a late duplicate "eof") must not disturb the
+	// idle state or set an error.
+	env.mpv.EndFile("eof")
+	env.mpv.EndFile("stop")
+	time.Sleep(50 * time.Millisecond)
+	st = env.p.Snapshot()
+	if st.Playing || st.Loading || st.Error != "" || st.Position != 0 {
+		t.Errorf("stale end-files disturbed idle state: playing=%v loading=%v pos=%v error=%q",
+			st.Playing, st.Loading, st.Position, st.Error)
+	}
+	if _, _, ok := st.Current(); ok {
+		t.Error("Current resurrected by stale end-files")
+	}
+
+	// A further Next stays a no-op: nothing left anywhere.
+	loads, stops = len(env.mpv.LoadFiles()), env.mpv.StopCount()
+	if err := env.p.Next(ctx); err != nil {
+		t.Fatalf("Next once idle: %v", err)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if now := len(env.mpv.LoadFiles()); now != loads {
+		t.Errorf("Next once idle loaded another file (%d → %d)", loads, now)
+	}
+	if now := env.mpv.StopCount(); now != stops {
+		t.Errorf("Next once idle sent stop commands (%d → %d)", stops, now)
+	}
+}
+
+// TestNextAtLastTempWithNoSourceStopsIntoIdle: the same skip-to-idle bug,
+// for a run with no source queue at all.
+func TestNextAtLastTempWithNoSourceStopsIntoIdle(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	ctx := context.Background()
+	_, temp := playNextQueue("http://media.invalid", 0, 1)
+
+	if err := env.p.PlayNext(ctx, temp); err != nil {
+		t.Fatalf("PlayNext with no source queue: %v", err)
+	}
+	if err := env.p.Next(ctx); err != nil {
+		t.Fatalf("Next to start run: %v", err)
+	}
+	waitFor(t, env.p, "temp playing without source", func(s State) bool {
+		return s.PlayNextActive && s.Playing && !s.Loading
+	})
+
+	loads, stops := len(env.mpv.LoadFiles()), env.mpv.StopCount()
+	if err := env.p.Next(ctx); err != nil {
+		t.Fatalf("Next at last temp without source: %v", err)
+	}
+	if now := env.mpv.StopCount(); now != stops+1 {
+		t.Errorf("stop commands = %d, want %d: Next left mpv playing", now, stops+1)
+	}
+	if now := len(env.mpv.LoadFiles()); now != loads {
+		t.Errorf("loadfile count changed (%d → %d) on skip-to-idle", loads, now)
+	}
+	st := waitFor(t, env.p, "idle after last temp without source", func(s State) bool {
+		return !s.Playing && !s.Loading && !s.Paused
+	})
+	if st.PlayNextActive || len(st.PlayNext) != 0 || st.PlayNextPos != -1 {
+		t.Errorf("run not cleared: active=%v len=%d pos=%d", st.PlayNextActive, len(st.PlayNext), st.PlayNextPos)
+	}
+	if _, tempNow, ok := st.Current(); ok || tempNow {
+		t.Error("Current still reports a track while idle")
+	}
+}
+
 // TestPreviousWalksBackThroughRun covers Previous inside the run: it steps
 // back through the temporary tracks, then returns to the displaced source
 // track, and the run resumes after that source track ends again.
@@ -440,8 +558,9 @@ func TestPlayAndCueReplaceRun(t *testing.T) {
 }
 
 // TestStopKeepsRun: Stop preserves the run like the source queue; the
-// interrupted temp track stays the run's cursor and Next skips to the next
-// one.
+// interrupted temp track stays the run's cursor and — since it is still
+// reported by PlayNextPending — Next restarts that interrupted track rather
+// than skipping to its successor. The run then continues normally.
 func TestStopKeepsRun(t *testing.T) {
 	env := newTestPlayer(t, nil)
 	ctx := context.Background()
@@ -479,13 +598,35 @@ func TestStopKeepsRun(t *testing.T) {
 		t.Errorf("PlayNextPending after stop = %+v, want [x1 x2]", pending)
 	}
 
-	// Next skips the interrupted track and plays x2.
+	// Next restarts the interrupted track, exactly as the pending list
+	// (still starting at x1) promises: no successor is skipped over.
+	loads := len(env.mpv.LoadFiles())
 	if err := env.p.Next(ctx); err != nil {
 		t.Fatalf("Next after stop: %v", err)
 	}
-	waitFor(t, env.p, "x2 after stop", func(s State) bool {
-		return s.PlayNextPos == 2 && s.Playing && !s.Loading && env.mpv.LoadedCount() == 4
+	st = waitFor(t, env.p, "interrupted x1 restarted", func(s State) bool {
+		return s.PlayNextPos == 1 && s.Playing && !s.Loading && env.mpv.LoadedCount() == loads+1
 	})
+	if pending := st.PlayNextPending(); len(pending) != 1 || pending[0].ID != "x2" {
+		t.Errorf("PlayNextPending after restart = %+v, want [x2]", pending)
+	}
+	if got := env.mpv.LoadFiles(); got[len(got)-1] != temp[1].URL {
+		t.Errorf("Next after stop loaded %s, want the interrupted %s", got[len(got)-1], temp[1].URL)
+	}
+
+	// The run continues normally from the restart: x2, then the source at
+	// the preserved cursor.
+	env.mpv.EndFile("eof") // x1 ends → x2
+	waitFor(t, env.p, "x2", func(s State) bool {
+		return s.PlayNextPos == 2 && !s.Loading && env.mpv.LoadedCount() == loads+2
+	})
+	env.mpv.EndFile("eof") // x2 ends → source resumes
+	st = waitFor(t, env.p, "source resumed after restarted run", func(s State) bool {
+		return !s.PlayNextActive && s.Index == 1 && s.Playing && !s.Loading && env.mpv.LoadedCount() == loads+3
+	})
+	if len(st.PlayNext) != 0 || st.PlayNextPos != -1 {
+		t.Errorf("run not consumed after drain: len=%d pos=%d", len(st.PlayNext), st.PlayNextPos)
+	}
 }
 
 // TestPlayNextArmedWhileIdleStartsOnNext: a run queued while the player is
