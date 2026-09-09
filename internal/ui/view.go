@@ -187,26 +187,59 @@ func (a *App) layoutSidebar(gtx layout.Context) layout.Dimensions {
 			return backgroundFill(gtx, a.cols.surface)
 		}),
 		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(a.layoutSidebarHeader),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if a.snap.playlistsErr == "" {
-						return layout.Dimensions{}
-					}
-					return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						t := material.Caption(a.theme, a.snap.playlistsErr)
-						t.Color = a.cols.danger
-						t.MaxLines = 2
-						return t.Layout(gtx)
-					})
-				}),
-				layout.Flexed(1, a.layoutPlaylistList),
-				layout.Rigid(a.layoutPlayNext),
-				layout.Rigid(a.layoutNowPlayingArt),
-			)
+			return a.layoutSidebarContent(gtx, nil)
 		}),
 		layout.Stacked(a.sidebarDivider),
 	)
+}
+
+// sidebarSlot is one section of the sidebar's vertical stack.
+type sidebarSlot struct {
+	name   string
+	flexed bool
+	w      layout.Widget
+}
+
+// layoutSidebarContent stacks the sidebar's sections: the heading, a rule
+// under it, the playlists error line, the playlist list, a rule, the
+// play-next queue section, a rule between the queue section and the album
+// art — present only while a queue section is shown, or two rules would
+// double up across the collapsed slot — and the album art. wrap, when
+// non-nil, wraps every slot so tests can record the constraints and
+// geometry of each section as the flex lays them out.
+func (a *App) layoutSidebarContent(gtx layout.Context, wrap func(name string, w layout.Widget) layout.Widget) layout.Dimensions {
+	if wrap == nil {
+		wrap = func(_ string, w layout.Widget) layout.Widget { return w }
+	}
+	slots := []sidebarSlot{
+		{name: "header", w: a.layoutSidebarHeader},
+		{name: "rule-heading", w: a.sidebarRule},
+		{name: "playlists-error", w: a.layoutSidebarError},
+		{name: "playlists", flexed: true, w: a.layoutPlaylistList},
+		{name: "rule-queue", w: a.sidebarRule},
+	}
+	if a.hasQueuedRun() {
+		slots = append(slots,
+			sidebarSlot{name: "queue", w: a.layoutPlayNext},
+			sidebarSlot{name: "rule-art", w: a.sidebarRule},
+		)
+	}
+	slots = append(slots, sidebarSlot{name: "art", w: a.layoutNowPlayingArt})
+	children := make([]layout.FlexChild, 0, len(slots))
+	for _, s := range slots {
+		if s.flexed {
+			children = append(children, layout.Flexed(1, wrap(s.name, s.w)))
+		} else {
+			children = append(children, layout.Rigid(wrap(s.name, s.w)))
+		}
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+// hasQueuedRun reports whether the play-next queue section is on screen:
+// it gates the queue slot and the rule that closes it above the album art.
+func (a *App) hasQueuedRun() bool {
+	return len(a.snap.ps.PlayNextPending()) > 0
 }
 
 // playNextShowLimit caps how many pending play-next rows render above the
@@ -215,7 +248,7 @@ func (a *App) layoutSidebar(gtx layout.Context) layout.Dimensions {
 const playNextShowLimit = 4
 
 // layoutPlayNext renders the pending temporary play-next run above the
-// album art: an "Up next" caption, up to playNextShowLimit compact
+// album art: an "In the queue" caption, up to playNextShowLimit compact
 // "Title — Artist" rows, and a "+N more" line when truncated. It renders
 // nothing while no run is pending, leaving the sidebar to end at the art.
 func (a *App) layoutPlayNext(gtx layout.Context) layout.Dimensions {
@@ -231,7 +264,7 @@ func (a *App) layoutPlayNext(gtx layout.Context) layout.Dimensions {
 			}
 			children := make([]layout.FlexChild, 0, n+2)
 			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				t := material.Caption(a.theme, "Up next")
+				t := material.Caption(a.theme, "In the queue")
 				t.Color = a.cols.muted
 				return layout.Inset{Bottom: unit.Dp(2)}.Layout(gtx, t.Layout)
 			}))
@@ -264,20 +297,46 @@ func (a *App) layoutPlayNext(gtx layout.Context) layout.Dimensions {
 // already a distinct panel, a rule around the cover only added noise —
 // and keeps a fixed square footprint so nothing below jumps as art arrives.
 func (a *App) layoutNowPlayingArt(gtx layout.Context) layout.Dimensions {
+	// A squeezed sidebar (a small window, a long queue) must not overflow:
+	// the square shrinks to the height actually left, and the section
+	// disappears once even its insets no longer fit.
+	if gtx.Constraints.Max.Y <= gtx.Dp(12) {
+		return layout.Dimensions{}
+	}
 	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			side := gtx.Dp(artDisplayDp)
-			gtx.Constraints.Min.X, gtx.Constraints.Max.X = side, side
+			side := min(gtx.Dp(artDisplayDp), gtx.Constraints.Max.Y)
+			// Direction.Center centres a child within its *minimum*
+			// constraints, never the offered maximum — clamping the box to
+			// the square (the old code) left the art pinned at the left
+			// edge. Lift the minimum to the full offered width and to the
+			// square's height: the art lands mid-sidebar while the section
+			// still reports the square-plus-inset footprint.
+			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = side, side
 			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				if a.snap.curArt != (paint.ImageOp{}) {
-					img := widget.Image{Src: a.snap.curArt, Fit: widget.ScaleDown}
-					img.Position = layout.Center
-					return img.Layout(gtx)
-				}
-				return paintIcon(gtx, a.cols.divider, unit.Dp(56), iconDisc)
+				return a.layoutArtSquare(gtx, side)
 			})
 		})
+}
+
+// layoutArtSquare paints the exact side×side box the art is displayed in:
+// the fetched cover scaled down inside it, or the quiet record
+// placeholder centred within it. The fixed square keeps the section's
+// footprint stable so nothing below jumps as art arrives.
+func (a *App) layoutArtSquare(gtx layout.Context, side int) layout.Dimensions {
+	gtx.Constraints.Min.X, gtx.Constraints.Max.X = side, side
+	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = side, side
+	if a.snap.curArt != (paint.ImageOp{}) {
+		img := widget.Image{Src: a.snap.curArt, Fit: widget.ScaleDown}
+		img.Position = layout.Center
+		return img.Layout(gtx)
+	}
+	// paintIcon reports only its glyph box, so centre it in the square
+	// explicitly.
+	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		return paintIcon(gtx, a.cols.divider, unit.Dp(56), iconDisc)
+	})
 }
 
 // sidebarDivider draws the vertical rule between the sidebar and the table.
@@ -285,6 +344,29 @@ func (a *App) sidebarDivider(gtx layout.Context) layout.Dimensions {
 	defer clip.Rect{Max: image.Pt(gtx.Dp(1), gtx.Constraints.Max.Y)}.Push(gtx.Ops).Pop()
 	paint.Fill(gtx.Ops, a.cols.divider)
 	return layout.Dimensions{Size: image.Pt(gtx.Dp(1), gtx.Constraints.Max.Y)}
+}
+
+// sidebarRule is one of the sidebar's faint horizontal section dividers:
+// one pixel thin, spanning the sidebar's full width.
+func (a *App) sidebarRule(gtx layout.Context) layout.Dimensions {
+	h := gtx.Dp(1)
+	defer clip.Rect{Max: image.Pt(gtx.Constraints.Max.X, h)}.Push(gtx.Ops).Pop()
+	paint.Fill(gtx.Ops, a.cols.rule)
+	return layout.Dimensions{Size: image.Pt(gtx.Constraints.Max.X, h)}
+}
+
+// layoutSidebarError renders the playlists fetch error under the heading,
+// and nothing while the last fetch succeeded.
+func (a *App) layoutSidebarError(gtx layout.Context) layout.Dimensions {
+	if a.snap.playlistsErr == "" {
+		return layout.Dimensions{}
+	}
+	return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		t := material.Caption(a.theme, a.snap.playlistsErr)
+		t.Color = a.cols.danger
+		t.MaxLines = 2
+		return t.Layout(gtx)
+	})
 }
 
 func (a *App) layoutSidebarHeader(gtx layout.Context) layout.Dimensions {
@@ -1042,27 +1124,39 @@ const (
 	searchPanelHeightDp = 480
 )
 
-// layoutSearchOverlay dims the browser and centers the search panel: the
-// query field, a status line (loader, error or result count) and the result
-// rows, each with explicit Play and Queue actions.
+// layoutSearchOverlay dims the browser and centers the search panel over
+// the whole window: the query field, a status line (loader, error or
+// result count) and the result rows, each with explicit Play and Queue
+// actions.
 func (a *App) layoutSearchOverlay(gtx layout.Context) layout.Dimensions {
 	// Dim the whole browser behind the panel.
 	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 	paint.Fill(gtx.Ops, a.cols.overlay)
-	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		w := min(gtx.Dp(searchPanelWidthDp), gtx.Constraints.Max.X)
-		h := min(gtx.Dp(searchPanelHeightDp), gtx.Constraints.Max.Y)
-		gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-		gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
-		return widget.Border{
-			Color:        a.cols.divider,
-			Width:        unit.Dp(1),
-			CornerRadius: unit.Dp(8),
-		}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-			paint.Fill(gtx.Ops, a.cols.surface)
-			return layout.UniformInset(unit.Dp(12)).Layout(gtx, a.layoutSearchBody)
-		})
+	// Direction.Center centres a child within its *minimum* constraints,
+	// and a Stack's Stacked child gets its minimum zeroed — so without
+	// lifting Min the panel landed in the window's top-left corner. Lift
+	// it to the full window so the dialog centres over everything,
+	// transport bar included.
+	gtx.Constraints.Min = gtx.Constraints.Max
+	return layout.Center.Layout(gtx, a.layoutSearchPanel)
+}
+
+// layoutSearchPanel is the dialog itself: a bordered surface clamped to
+// the window in narrow layouts, holding the search body inside a 12 dp
+// inset.
+func (a *App) layoutSearchPanel(gtx layout.Context) layout.Dimensions {
+	w := min(gtx.Dp(searchPanelWidthDp), gtx.Constraints.Max.X)
+	h := min(gtx.Dp(searchPanelHeightDp), gtx.Constraints.Max.Y)
+	gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
+	return widget.Border{
+		Color:        a.cols.divider,
+		Width:        unit.Dp(1),
+		CornerRadius: unit.Dp(8),
+	}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+		paint.Fill(gtx.Ops, a.cols.surface)
+		return layout.UniformInset(unit.Dp(12)).Layout(gtx, a.layoutSearchBody)
 	})
 }
 
