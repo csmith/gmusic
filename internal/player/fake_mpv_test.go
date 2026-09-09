@@ -51,6 +51,7 @@ type fakeMPV struct {
 	failSetPause string // when set, set_property pause replies with this error text and applies nothing
 	failDuration bool   // when set, get_property duration replies "property unavailable"
 	loads        []string
+	stops        int // number of stop commands received
 	seeks        []float64
 	observed     map[uint64]string
 	stopped      chan struct{}
@@ -177,6 +178,7 @@ func (f *fakeMPV) handle(cmd []any, id uint64) {
 		f.mu.Lock()
 		f.current = ""
 		f.loaded = false
+		f.stops++
 		f.mu.Unlock()
 		f.reply(id, nil, "success")
 		f.emit(map[string]any{"event": "end-file", "reason": "stop"})
@@ -382,6 +384,13 @@ func (f *fakeMPV) EndFile(reason string) {
 
 // TimePos emits a time-pos property change.
 func (f *fakeMPV) TimePos(v float64) { f.property(obsTimePos, "time-pos", v) }
+
+// StopCount reports how many stop commands the fake has received.
+func (f *fakeMPV) StopCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stops
+}
 
 // LoadFiles returns a copy of the targets passed to loadfile, in order.
 func (f *fakeMPV) LoadFiles() []string {

@@ -73,8 +73,14 @@
 //     plays (their IDs are ordinary server track IDs);
 //   - the run advances on natural end-of-file and on Next: after the last
 //     temporary track the source resumes at Queue[Index], or, when the
-//     source is exhausted or empty, the player idles exactly like
-//     end-of-queue;
+//     source is exhausted or empty, the player stops into idle exactly
+//     like end-of-queue — a still-playing last temporary track is really
+//     stopped (stop IPC, like Stop), never left playing without current
+//     track metadata;
+//   - Next on a run stopped mid-track (Stop keeps it) restarts the
+//     interrupted track — the one PlayNextPending still reports — instead
+//     of advancing to its successor, so Next and the pending list always
+//     agree on what plays next;
 //   - Previous walks back through the run (PlayNextPos decreases), then
 //     returns to Queue[Index-1] — the source track the run displaced. The
 //     run stays armed while the source plays and resumes at its cursor on
@@ -1509,7 +1515,9 @@ func (p *Player) Stop(ctx context.Context) error {
 		// command, so without this a late probe result could refine the
 		// error text of a session the user just stopped. Cancelling alone
 		// can lose the race against a result already queued; the loadSeq
-		// bump makes dispatch drop it.
+		// bump makes dispatch drop it. (stopIntoIdle invalidates again for
+		// the sessions that reach it; a double bump is harmless — loadSeq is
+		// an opaque generation.)
 		p.cancelProbe()
 		p.loadSeq++
 		p.mu.RLock()
@@ -1518,43 +1526,59 @@ func (p *Player) Stop(ctx context.Context) error {
 		if !playing && !loading {
 			return nil
 		}
-		// Stop is authoritative over a parked natural-end advance: the EOF
-		// belongs to the track being stopped, so drop it instead of letting
-		// it fire right after the stop. Marking the slot consumed also
-		// swallows a delayed duplicate end-file "eof" arriving later.
-		p.dropDeferredEOF()
-		p.eofConsumed = true
-		if _, err := p.command(p.tune.cmdTimeout, "stop"); err != nil {
-			return err
-		}
-		// A load still in flight is aborted and never lands: its end-file
-		// "stop" is deliberately ignored by the event handler, so the
-		// in-flight marker must be cleared here.
-		p.loadPending = false
-		p.mutate(func(st *State) {
-			st.Playing = false
-			st.Paused = false
-			st.Loading = false
-			st.Position = 0
-			st.Duration = 0
-		})
-		// mpv keeps its pause property across stop; a later resume must not
-		// come back silently paused.
-		_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
-		return nil
+		return p.stopIntoIdle()
 	})
+}
+
+// stopIntoIdle halts mpv and publishes the stopped, idle end state: the
+// shared tail of Stop and of a Next that skips the last temporary track at
+// the end of everything. It is authoritative over a parked natural-end
+// advance (the EOF belongs to the track being stopped: drop it, and mark
+// the slot consumed so a late duplicate end-file "eof" is swallowed too),
+// cancels any in-flight stream-failure diagnosis and invalidates its
+// sequence so a result that already raced past cancellation is dropped,
+// clears the in-flight load marker (a load aborted by the stop never lands:
+// its end-file "stop" is deliberately ignored by the event handler) and
+// clears mpv's pause property so a later load never comes back silently
+// paused. Engine goroutine only.
+func (p *Player) stopIntoIdle() error {
+	p.dropDeferredEOF()
+	p.eofConsumed = true
+	p.cancelProbe()
+	p.loadSeq++
+	if _, err := p.command(p.tune.cmdTimeout, "stop"); err != nil {
+		return err
+	}
+	p.loadPending = false
+	p.mutate(func(st *State) {
+		p.publishPN(st)
+		st.Playing = false
+		st.Paused = false
+		st.Loading = false
+		st.Position = 0
+		st.Duration = 0
+	})
+	_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
+	return nil
 }
 
 // Next skips to the following track in effective play order: the next
 // Play-Next track while a run exists (starting it when it is only armed),
-// otherwise the next source track. Starting or skipping past the run
-// consumes it; afterwards the source resumes at the cursor, or — at the end
-// of the source — the player idles. At the end of everything Next is a
-// no-op (the GUI can detect the position via Snapshot).
+// otherwise the next source track. A run stopped mid-track (Stop keeps it)
+// restarts its interrupted track — the one State.PlayNextPending still
+// reports — instead of advancing to its successor, so Next and the pending
+// list always agree on what plays next. Starting or skipping past the run
+// consumes it; afterwards the source resumes at the cursor, or — when the
+// source is exhausted or empty — the player stops into idle: a still
+// playing or loading last temporary track is really stopped (stop IPC,
+// exactly like Stop), never left playing without current-track metadata.
+// Once nothing is loaded and nothing is left anywhere, Next is a no-op
+// (the GUI can detect the position via Snapshot).
 func (p *Player) Next(ctx context.Context) error {
 	return p.call(ctx, func() error {
 		p.mu.RLock()
 		index, n := p.st.Index, len(p.st.Queue)
+		playing, paused, loading := p.st.Playing, p.st.Paused, p.st.Loading
 		p.mu.RUnlock()
 		if p.pnRun != nil {
 			if !p.pnActive {
@@ -1579,6 +1603,18 @@ func (p *Player) Next(ctx context.Context) error {
 				}
 				return p.loadTemp()
 			}
+			// A run stopped mid-track keeps its interrupted track pending
+			// (State.PlayNextPending reports it as still to come), so Next
+			// starts that track rather than advancing past it — the pending
+			// list and the skip button must agree on what plays next.
+			if !playing && !paused && !loading {
+				p.mutate(func(st *State) {
+					p.publishPN(st)
+					st.Position = 0
+					st.Duration = 0
+				})
+				return p.loadTemp()
+			}
 			if p.pnPos+1 < len(p.pnRun) {
 				p.pnPos++
 				p.mutate(func(st *State) {
@@ -1589,8 +1625,9 @@ func (p *Player) Next(ctx context.Context) error {
 				return p.loadTemp()
 			}
 			// The last Play-Next track is skipped: the run is consumed and
-			// the source resumes at the cursor (or the player stays idle at
-			// the end of everything).
+			// the source resumes at the cursor — or, with nothing left
+			// anywhere, the player stops into idle instead of leaving the
+			// temporary track's audio playing with no current track.
 			p.pnRun, p.pnPos, p.pnActive = nil, -1, false
 			if index >= 0 && index < n {
 				p.mutate(func(st *State) {
@@ -1600,8 +1637,7 @@ func (p *Player) Next(ctx context.Context) error {
 				})
 				return p.loadCurrent()
 			}
-			p.mutate(func(st *State) { p.publishPN(st) })
-			return nil
+			return p.stopIntoIdle()
 		}
 		if n == 0 {
 			return errors.New("player: queue is empty")
