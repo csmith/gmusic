@@ -971,9 +971,9 @@ func (a *App) playFrom(i int) {
 	}
 	tracks := a.st.tracks
 	plID := a.st.selectedID // the playlist whose tracks are being queued
-	tableSeq := a.tracksSeq
+	tableSeq, gen := a.tracksSeq, a.st.gen
 	a.mu.Unlock()
-	a.playTracks(tracks, plID, i, tableSeq)
+	a.playTracks(tracks, plID, i, tableSeq, gen)
 }
 
 // playTracks resolves the stream URL of every given track (once per track,
@@ -986,11 +986,20 @@ func (a *App) playFrom(i int) {
 // user saw is gone); 0 marks a queue that did not come from the table.
 // Resolution is cheap (a local URL build), so resolving all tracks in one
 // pass keeps replays instant.
-func (a *App) playTracks(tracks []navidrome.Track, plID string, index, tableSeq int) {
+func (a *App) playTracks(tracks []navidrome.Track, plID string, index, tableSeq, expectedGen int) {
 	if len(tracks) == 0 || index < 0 || index >= len(tracks) {
 		return
 	}
 	a.mu.Lock()
+	if expectedGen != a.st.gen {
+		a.mu.Unlock()
+		return
+	}
+	if plID == "" {
+		// Ad-hoc metadata belongs to the same session as the displayed
+		// result. Commit it only after validating that session under this lock.
+		a.indexSessionTracksLocked(tracks)
+	}
 	gen := a.st.gen
 	p, ready := a.st.player, a.st.playerReady
 	a.playSeq++

@@ -78,7 +78,7 @@ func TestQueueNextRejectedAfterInterveningPlay(t *testing.T) {
 
 	// The user presses Play: the play handover counter moves before
 	// anything reaches the player.
-	a.playTracks([]navidrome.Track{{ID: "p1"}}, "pl1", 0, 0)
+	a.playTracks([]navidrome.Track{{ID: "p1"}}, "pl1", 0, 0, 1)
 
 	// Release the parked append. The play handover must wait for it
 	// (serialization), install the new programme — replacing the run the
@@ -151,6 +151,23 @@ func TestQueueNextEstablishesEmptyProgrammeOwnership(t *testing.T) {
 	}
 	if !owns {
 		t.Error("sessionOwnsQueue = false; queued-only playback would not scrobble")
+	}
+}
+
+func TestQueueNextPreservesOriginBeforeWatcherCatchesUp(t *testing.T) {
+	a := newPlayNextApp(t)
+	a.st.playGen = a.st.gen
+	a.st.playPlaylist = "source-playlist"
+	// Play has committed ownership, but the watcher still reports empty.
+	a.st.ps = player.State{}
+	called := false
+	a.playNextHandover = func(_ *player.Player, _ []player.Track) error {
+		called = true
+		return nil
+	}
+	a.applyPlayNext(pnAppend{tracks: []player.Track{{ID: "next"}}, gen: a.st.gen, playSeq: a.playSeq})
+	if !called || a.st.playPlaylist != "source-playlist" {
+		t.Fatalf("append called=%v, playlist=%q; source origin must survive a lagging watcher", called, a.st.playPlaylist)
 	}
 }
 

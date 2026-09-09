@@ -383,6 +383,31 @@ func TestSearchReopenSearchesRetainedQuery(t *testing.T) {
 	})
 }
 
+func TestSearchPlayRejectsPreviousSessionSnapshot(t *testing.T) {
+	a, _ := newSearchApp(t)
+	a.mu.Lock()
+	a.st.searchResults = []navidrome.Track{{ID: "old-session", Title: "Old"}}
+	a.mu.Unlock()
+	a.snapshotState()
+	a.mu.Lock()
+	a.st.gen++
+	seq := a.playSeq
+	a.mu.Unlock()
+	var calls atomic.Int32
+	a.playQueue = func(_ *player.Player, _ []player.Track, _ int) error {
+		calls.Add(1)
+		return nil
+	}
+	a.playSearchResult(0)
+	a.mu.Lock()
+	_, indexed := a.metaByID["old-session"]
+	changed := a.playSeq != seq
+	a.mu.Unlock()
+	if indexed || changed || calls.Load() != 0 {
+		t.Fatalf("stale search action: indexed=%v changed play sequence=%v handovers=%d", indexed, changed, calls.Load())
+	}
+}
+
 func TestSearchActionsUseDisplayedSnapshot(t *testing.T) {
 	a, _ := newSearchApp(t)
 

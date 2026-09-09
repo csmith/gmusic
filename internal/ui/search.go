@@ -227,10 +227,7 @@ func (a *App) playSearchResult(i int) {
 		return
 	}
 	res := a.snap.searchResults[i]
-	a.mu.Lock()
-	a.indexSessionTracksLocked([]navidrome.Track{res})
-	a.mu.Unlock()
-	a.playTracks([]navidrome.Track{res}, "", 0, 0)
+	a.playTracks([]navidrome.Track{res}, "", 0, 0, a.snap.gen)
 	a.closeSearch()
 }
 

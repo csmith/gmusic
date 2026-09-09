@@ -107,7 +107,9 @@ func (a *App) applyPlayNext(req pnAppend) {
 		a.mu.Unlock()
 		return
 	}
-	if sourceEmpty {
+	if sourceEmpty && a.st.playGen != a.st.gen {
+		// The watcher snapshot can lag an already committed Play/Cue.
+		// Never erase the playlist origin of a programme we already own.
 		// A queued-only programme is a programme like any other: this
 		// session resolved the tracks, so from here on scrobbling, album
 		// art and transport edits treat the run as the live session's
