@@ -465,10 +465,11 @@ func TestTableHeaderAlignsWithRows(t *testing.T) {
 		rx += rd2.Size.X
 	}
 
-	// The album-position column is gone: seven cells, led by the three
-	// wide text columns — not a narrow "#" gutter touching the title.
-	if len(hp.dims) != 7 {
-		t.Fatalf("table has %d columns, want 7", len(hp.dims))
+	// The album-position column is gone: eight cells, led by the three
+	// wide text columns — not a narrow "#" gutter touching the title —
+	// and ending with the narrow queue action.
+	if len(hp.dims) != 8 {
+		t.Fatalf("table has %d columns, want 8", len(hp.dims))
 	}
 	if _, d := hp.at(0); d.Size.X < tableW/4 {
 		t.Errorf("title column width %d, want a wide flexed text column", d.Size.X)
@@ -488,7 +489,7 @@ func TestAlbumCell(t *testing.T) {
 	// Capture the constraints tableColumns actually hands the album cell.
 	tableW := windowWidthDp - sidebarWidthDp
 	var rp columnProbe
-	wrapped := make([]layout.Widget, 7)
+	wrapped := make([]layout.Widget, 8)
 	for k, c := range a.tableRowCells(0) {
 		wrapped[k] = rp.wrap(k, c)
 	}
@@ -724,5 +725,125 @@ func TestRootFrameNarrowLayouts(t *testing.T) {
 				rx += rd2.Size.X
 			}
 		})
+	}
+}
+
+// TestSidebarPlayNextSectionRenders pins the play-next section's contract:
+// it renders nothing while no run is pending, sits above the album art
+// when tracks are queued, caps the visible rows, and marks the overflow.
+func TestSidebarPlayNextSectionRenders(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	goOnline(a)
+
+	// No pending run: zero dimensions, the sidebar ends at the art. The
+	// section is called here the way the sidebar's Flex calls it: a Rigid
+	// slot with the minimum zeroed (an Exact context would force a fill).
+	var ops op.Ops
+	if d := a.layoutPlayNext(rigidSlotContext(&ops, sidebarWidthDp, windowHeightDp)); d.Size != (image.Point{}) {
+		t.Fatalf("play-next section without a run = %v, want zero", d.Size)
+	}
+
+	pending := func(n int) {
+		tracks := make([]player.Track, n)
+		for i := range tracks {
+			tracks[i] = player.Track{ID: fmt.Sprintf("x%d", i), Title: fmt.Sprintf("Temp %d", i), Artist: "Guest"}
+		}
+		a.mu.Lock()
+		a.st.ps.PlayNext = tracks
+		a.st.ps.PlayNextPos = 0
+		a.mu.Unlock()
+		a.snapshotState()
+	}
+
+	pending(2)
+	ops = op.Ops{}
+	d := a.layoutPlayNext(rigidSlotContext(&ops, sidebarWidthDp, windowHeightDp))
+	if d.Size.X <= 0 || d.Size.Y <= 0 {
+		t.Fatalf("play-next section with a run = %v, want a rendered block", d.Size)
+	}
+	short := d.Size.Y
+
+	// More pending than playNextShowLimit: the section stays bounded —
+	// taller than the short one (the overflow line) but capped, so a long
+	// run can never push the album art out of the sidebar.
+	pending(20)
+	ops = op.Ops{}
+	long := a.layoutPlayNext(rigidSlotContext(&ops, sidebarWidthDp, windowHeightDp))
+	if long.Size.Y <= short {
+		t.Errorf("truncated section height %d, want more than the %d of a short run (overflow line)", long.Size.Y, short)
+	}
+	if cap := playNextShowLimit*40 + 60; long.Size.Y > cap {
+		t.Errorf("truncated section height %d, want a cap near %d", long.Size.Y, cap)
+	}
+}
+
+// TestPlayNextSectionSitsAboveArt checks the sidebar flex order: the
+// play-next section renders between the playlist list and the album art,
+// so queued temporary tracks appear above the centered cover.
+func TestPlayNextSectionSitsAboveArt(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	goOnline(a)
+	a.mu.Lock()
+	a.st.ps.PlayNext = []player.Track{{ID: "x1", Title: "Temp One", Artist: "Guest"}}
+	a.st.ps.PlayNextPos = 0
+	a.mu.Unlock()
+	a.snapshotState()
+
+	var ops op.Ops
+	gtx := headlessContext(&ops, sidebarWidthDp, windowHeightDp)
+	d := a.layoutSidebar(gtx)
+	if d.Size.Y <= 0 {
+		t.Fatal("sidebar did not render")
+	}
+	// The sidebar must stay within its width and not overflow the window
+	// height with the extra section present.
+	if d.Size.X != sidebarWidthDp {
+		t.Errorf("sidebar width = %d, want %d", d.Size.X, sidebarWidthDp)
+	}
+	if d.Size.Y > windowHeightDp {
+		t.Errorf("sidebar height = %d, want within the window", d.Size.Y)
+	}
+}
+
+// TestSearchOverlayLayoutRenders checks the overlay fills the window over
+// the browser and renders its panel with results, without panicking.
+func TestSearchOverlayLayoutRenders(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	goOnline(a)
+	a.searchOpen = true
+	a.mu.Lock()
+	a.st.searchResults = []navidrome.Track{
+		{ID: "s1", Title: "Hit", Artist: "Stars", Album: "Alb", Duration: 200},
+		{ID: "s2", Title: "Second"},
+	}
+	a.mu.Unlock()
+	a.snapshotState()
+	a.ensureSearchWidgets()
+
+	var ops op.Ops
+	gtx := headlessContext(&ops, windowWidthDp, windowHeightDp)
+	d := a.layoutRoot(gtx)
+	if d.Size != (image.Point{X: windowWidthDp, Y: windowHeightDp}) {
+		t.Errorf("overlay root = %v, want the full window", d.Size)
+	}
+
+	// The panel's body renders standalone too, status line included.
+	ops = op.Ops{}
+	gtx = headlessContext(&ops, searchPanelWidthDp, searchPanelHeightDp)
+	if d := a.layoutSearchBody(gtx); d.Size.X != searchPanelWidthDp {
+		t.Errorf("search body width = %d, want the panel width", d.Size.X)
+	}
+}
+
+// TestTransportProgrammeGates checks the effective-programme gate: the
+// transport controls treat an armed play-next run as something to control,
+// while an idle empty player stays gated.
+func TestTransportProgrammeGates(t *testing.T) {
+	if hasProgramme(player.State{}) {
+		t.Error("empty state gated on")
+	}
+	run := player.State{PlayNext: []player.Track{{ID: "x1"}}, PlayNextPos: 0}
+	if !hasProgramme(run) {
+		t.Error("armed run must arm the transport")
 	}
 }

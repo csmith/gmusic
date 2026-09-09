@@ -38,8 +38,10 @@ func (m *mediaAdapter) Status() media.Status {
 	}
 	st.CanPlay = true
 	st.CanPause = true
-	st.CanNext = ps.Index+1 < len(ps.Queue)
-	st.CanPrevious = len(ps.Queue) > 0
+	// HasNext covers the temporary play-next run too: while it is pending
+	// or current, Next plays it (then resumes the source at its cursor).
+	st.CanNext = ps.HasNext()
+	st.CanPrevious = len(ps.Queue) > 0 || len(ps.PlayNext) > 0
 	switch {
 	case ps.Playing && ps.Paused:
 		st.State = media.Paused
@@ -49,11 +51,14 @@ func (m *mediaAdapter) Status() media.Status {
 	default:
 		st.State = media.Stopped
 	}
-	// Track metadata stays published while the queue exists, even when
-	// stopped — desktop shells keep showing the last track, like every
-	// native player. The stream URL never crosses this boundary: media.Track
-	// has no field for it (stream URLs embed auth tokens).
-	if t := nowPlayingTrack(ps); t != nil {
+	// Track metadata stays published while the player holds a programme,
+	// even when stopped — desktop shells keep showing the last track, like
+	// every native player. Current covers the temporary play-next run; the
+	// parked fallbacks cover Stop mid-run (the interrupted temporary track)
+	// and Stop on the source queue. The stream URL never crosses this
+	// boundary: media.Track has no field for it (stream URLs embed auth
+	// tokens).
+	if t, ok := currentOrParkedTrack(ps); ok {
 		dur := secondsDur(ps.Duration)
 		if dur <= 0 {
 			dur = time.Duration(t.Duration) * time.Second

@@ -4,6 +4,7 @@ import (
 	"image"
 	"image/color"
 	"math"
+	"strings"
 
 	"gioui.org/io/event"
 	"gioui.org/io/pointer"
@@ -27,6 +28,18 @@ func (a *App) layoutRoot(gtx layout.Context) layout.Dimensions {
 	if a.showForm() {
 		return a.layoutForm(gtx)
 	}
+	if a.searchOpen {
+		return layout.Stack{Alignment: layout.NW}.Layout(gtx,
+			layout.Expanded(a.layoutBrowser),
+			layout.Stacked(a.layoutSearchOverlay),
+		)
+	}
+	return a.layoutBrowser(gtx)
+}
+
+// layoutBrowser is the online main view: sidebar + track table over a
+// transport bar. The search overlay stacks over it when open.
+func (a *App) layoutBrowser(gtx layout.Context) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Flexed(1, a.layoutMain),
 		layout.Rigid(a.layoutTransport),
@@ -188,11 +201,59 @@ func (a *App) layoutSidebar(gtx layout.Context) layout.Dimensions {
 					})
 				}),
 				layout.Flexed(1, a.layoutPlaylistList),
+				layout.Rigid(a.layoutPlayNext),
 				layout.Rigid(a.layoutNowPlayingArt),
 			)
 		}),
 		layout.Stacked(a.sidebarDivider),
 	)
+}
+
+// playNextShowLimit caps how many pending play-next rows render above the
+// album art; the rest collapse into a "+N more" line, so a long run can
+// never push the album art out of the sidebar.
+const playNextShowLimit = 4
+
+// layoutPlayNext renders the pending temporary play-next run above the
+// album art: an "Up next" caption, up to playNextShowLimit compact
+// "Title — Artist" rows, and a "+N more" line when truncated. It renders
+// nothing while no run is pending, leaving the sidebar to end at the art.
+func (a *App) layoutPlayNext(gtx layout.Context) layout.Dimensions {
+	pending := a.snap.ps.PlayNextPending()
+	if len(pending) == 0 {
+		return layout.Dimensions{}
+	}
+	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(2), Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			n := len(pending)
+			if n > playNextShowLimit {
+				n = playNextShowLimit
+			}
+			children := make([]layout.FlexChild, 0, n+2)
+			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+				t := material.Caption(a.theme, "Up next")
+				t.Color = a.cols.muted
+				return layout.Inset{Bottom: unit.Dp(2)}.Layout(gtx, t.Layout)
+			}))
+			for k := 0; k < n; k++ {
+				tr := pending[k]
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					t := material.Body2(a.theme, trackLine(tr.Title, tr.Artist))
+					t.Color = a.cols.primary
+					t.MaxLines = 1
+					t.Truncator = "…"
+					return t.Layout(gtx)
+				}))
+			}
+			if extra := len(pending) - n; extra > 0 {
+				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					t := material.Caption(a.theme, "+"+itoa(extra)+" more")
+					t.Color = a.cols.muted
+					return t.Layout(gtx)
+				}))
+			}
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		})
 }
 
 // layoutNowPlayingArt shows the current track's album art at the bottom
@@ -420,17 +481,19 @@ const rowEditTargetDp = 24
 // and cell padding. The metadata columns (loved, rating, plays, duration)
 // are rigid so star and heart glyphs never squish; the three text columns
 // share what remains, weighted (Flexed weights are relative, not absolute).
-// cells holds exactly seven widgets in column order; see tableHeaderCells
-// and tableRowCells.
+// The last column is the row's queue-to-play-next action. cells holds
+// exactly eight widgets in column order; see tableHeaderCells and
+// tableRowCells.
 func tableColumns(gtx layout.Context, cells ...layout.Widget) layout.Dimensions {
 	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(0.38, cells[0]),
-		layout.Flexed(0.31, cells[1]),
-		layout.Flexed(0.31, cells[2]),
+		layout.Flexed(0.37, cells[0]),
+		layout.Flexed(0.30, cells[1]),
+		layout.Flexed(0.30, cells[2]),
 		layout.Rigid(rigidWidth(gtx.Dp(26), cells[3])),
 		layout.Rigid(rigidWidth(gtx.Dp(72), cells[4])),
 		layout.Rigid(rigidWidth(gtx.Dp(48), cells[5])),
 		layout.Rigid(rigidWidth(gtx.Dp(56), cells[6])),
+		layout.Rigid(rigidWidth(gtx.Dp(34), cells[7])),
 	)
 }
 
@@ -468,6 +531,11 @@ func (a *App) tableHeaderCells() []layout.Widget {
 		},
 		a.headerCell("Plays", text.End),
 		a.headerCell("Time", text.End),
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return paintIcon(gtx, a.cols.secondary, unit.Dp(11), iconPlus)
+			})
+		},
 	}
 }
 
@@ -569,6 +637,16 @@ func (a *App) tableRowCells(i int) []layout.Widget {
 			t.Alignment = text.End
 			return cellPad.Layout(gtx, t.Layout)
 		},
+		a.rowQueueCell(i),
+	}
+}
+
+// rowQueueCell is row i's queue action: appends the track to the player's
+// temporary play-next run without disturbing the source queue.
+func (a *App) rowQueueCell(i int) layout.Widget {
+	return func(gtx layout.Context) layout.Dimensions {
+		return a.tableEditControl(gtx, &a.w.rowQueueBtns[i], iconPlus, editStarDp,
+			a.cols.secondary, "Queue to play next")
 	}
 }
 
@@ -707,14 +785,14 @@ func (a *App) layoutTransport(gtx layout.Context) layout.Dimensions {
 						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
 							return layout.Flex{}.Layout(gtx,
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if !s.playerReady || len(s.ps.Queue) == 0 {
+									if !s.playerReady || !hasProgramme(s.ps) {
 										gtx = gtx.Disabled()
 									}
 									return a.iconButton(gtx, &a.w.prevBtn, iconPrev, a.cols.primary, "Previous track")
 								}),
 								layout.Rigid(spacer(2)),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if !s.playerReady || len(s.ps.Queue) == 0 {
+									if !s.playerReady || !hasProgramme(s.ps) {
 										gtx = gtx.Disabled()
 									}
 									kind := iconPlay
@@ -725,7 +803,7 @@ func (a *App) layoutTransport(gtx layout.Context) layout.Dimensions {
 								}),
 								layout.Rigid(spacer(2)),
 								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if !s.playerReady || len(s.ps.Queue) == 0 {
+									if !s.playerReady || !hasProgramme(s.ps) {
 										gtx = gtx.Disabled()
 									}
 									return a.iconButton(gtx, &a.w.nextBtn, iconNext, a.cols.primary, "Next track")
@@ -752,7 +830,9 @@ func (a *App) layoutTransport(gtx layout.Context) layout.Dimensions {
 // rating, and clicking the star matching the current rating clears it.
 // Edits apply optimistically and revert if the server rejects them.
 func (a *App) layoutTransportMeta(gtx layout.Context) layout.Dimensions {
-	if !a.snap.curMetaOK || len(a.snap.ps.Queue) == 0 {
+	// curMetaOK already implies a current track: it is resolved from the
+	// playing track's session metadata, temporary play-next tracks included.
+	if !a.snap.curMetaOK {
 		return layout.Dimensions{}
 	}
 	heartCol := a.cols.divider // unloved: the quiet placeholder heart
@@ -856,7 +936,7 @@ func (a *App) layoutTransportInfo(gtx layout.Context) layout.Dimensions {
 					return t.Layout(gtx)
 				}),
 				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if len(s.ps.Queue) == 0 {
+					if _, ok := currentOrParkedTrack(s.ps); !ok {
 						return layout.Dimensions{}
 					}
 					t := material.Caption(a.theme,
@@ -867,7 +947,7 @@ func (a *App) layoutTransportInfo(gtx layout.Context) layout.Dimensions {
 			)
 		}),
 		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if len(s.ps.Queue) == 0 {
+			if _, ok := currentOrParkedTrack(s.ps); !ok {
 				return layout.Dimensions{}
 			}
 			return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
@@ -952,24 +1032,188 @@ func spacer(dp unit.Dp) layout.Widget {
 	}
 }
 
+// ---------------------------------------------------------------------------
+// Search overlay
+// ---------------------------------------------------------------------------
+
+const (
+	// Size of the overlay panel; both clamp to the window in narrow lays.
+	searchPanelWidthDp  = 560
+	searchPanelHeightDp = 480
+)
+
+// layoutSearchOverlay dims the browser and centers the search panel: the
+// query field, a status line (loader, error or result count) and the result
+// rows, each with explicit Play and Queue actions.
+func (a *App) layoutSearchOverlay(gtx layout.Context) layout.Dimensions {
+	// Dim the whole browser behind the panel.
+	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+	paint.Fill(gtx.Ops, a.cols.overlay)
+	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+		w := min(gtx.Dp(searchPanelWidthDp), gtx.Constraints.Max.X)
+		h := min(gtx.Dp(searchPanelHeightDp), gtx.Constraints.Max.Y)
+		gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+		gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
+		return widget.Border{
+			Color:        a.cols.divider,
+			Width:        unit.Dp(1),
+			CornerRadius: unit.Dp(8),
+		}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+			paint.Fill(gtx.Ops, a.cols.surface)
+			return layout.UniformInset(unit.Dp(12)).Layout(gtx, a.layoutSearchBody)
+		})
+	})
+}
+
+// layoutSearchBody is the panel's content: heading, query editor, status
+// line and the scrolling result list.
+func (a *App) layoutSearchBody(gtx layout.Context) layout.Dimensions {
+	s := &a.snap
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			t := material.H6(a.theme, "Search tracks")
+			t.Color = a.cols.primary
+			return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, t.Layout)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return widget.Border{
+				Color:        a.cols.divider,
+				Width:        unit.Dp(1),
+				CornerRadius: unit.Dp(4),
+			}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+				return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+					e := material.Editor(a.theme, &a.w.searchEd, "Title, artist or album…")
+					e.Color = a.cols.primary
+					return e.Layout(gtx)
+				})
+			})
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(2)}.Layout(gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+							t := material.Caption(a.theme, "Enter to search · Esc to close")
+							t.Color = a.cols.muted
+							return t.Layout(gtx)
+						}),
+						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+							switch {
+							case s.searchLoading:
+								return material.Loader(a.theme).Layout(gtx)
+							case s.searchErr != "":
+								t := material.Caption(a.theme, s.searchErr)
+								t.Color = a.cols.danger
+								t.MaxLines = 2
+								return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, t.Layout)
+							case len(s.searchResults) > 0:
+								t := material.Caption(a.theme,
+									itoa(len(s.searchResults))+" results")
+								t.Color = a.cols.secondary
+								return t.Layout(gtx)
+							default:
+								return layout.Dimensions{}
+							}
+						}),
+					)
+				})
+		}),
+		layout.Rigid(a.hDivider),
+		layout.Flexed(1, a.layoutSearchResults),
+	)
+}
+
+// layoutSearchResults lists the current query's results; without results it
+// shows a quiet hint while the query is empty and a "no results" note once
+// one has landed empty.
+func (a *App) layoutSearchResults(gtx layout.Context) layout.Dimensions {
+	s := &a.snap
+	if len(s.searchResults) == 0 {
+		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
+			msg := "Type to search the library"
+			if strings.TrimSpace(a.w.searchEd.Text()) != "" && !s.searchLoading && s.searchErr == "" {
+				msg = "No results"
+			}
+			t := material.Body2(a.theme, msg)
+			t.Color = a.cols.secondary
+			return t.Layout(gtx)
+		})
+	}
+	return material.List(a.theme, &a.w.searchList).Layout(gtx, len(s.searchResults),
+		func(gtx layout.Context, i int) layout.Dimensions {
+			return a.layoutSearchResult(gtx, i, s.searchResults[i])
+		})
+}
+
+// layoutSearchResult renders one result row: title over its secondary
+// line, then the explicit Play and Queue actions.
+func (a *App) layoutSearchResult(gtx layout.Context, i int, tr navidrome.Track) layout.Dimensions {
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					t := material.Body2(a.theme, tr.Title)
+					t.Color = a.cols.primary
+					t.MaxLines = 1
+					t.Truncator = "…"
+					return t.Layout(gtx)
+				}),
+				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+					t := material.Caption(a.theme, searchResultSub(tr))
+					t.Color = a.cols.secondary
+					t.MaxLines = 1
+					t.Truncator = "…"
+					return t.Layout(gtx)
+				}),
+			)
+		}),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return a.iconButton(gtx, &a.w.searchPlayBtns[i], iconPlay, a.cols.accent,
+				"Play this track, replacing the queue")
+		}),
+		layout.Rigid(spacer(2)),
+		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
+			return a.iconButton(gtx, &a.w.searchQueueBtns[i], iconPlus, a.cols.secondary,
+				"Queue this track to play next")
+		}),
+	)
+}
+
 // nowPlayingText renders the "Title — Artist" line for the transport bar.
 func nowPlayingText(ps player.State) string {
 	track := nowPlayingTrack(ps)
 	if track == nil {
 		return "Nothing playing"
 	}
-	if track.Artist == "" {
-		return track.Title
-	}
-	return track.Title + " — " + track.Artist
+	return trackLine(track.Title, track.Artist)
 }
 
-// nowPlayingTrack returns the queue entry the player is positioned on.
-func nowPlayingTrack(ps player.State) *player.Track {
-	if ps.Index < 0 || ps.Index >= len(ps.Queue) {
-		return nil
+// trackLine renders "Title — Artist", omitting the artist when empty.
+func trackLine(title, artist string) string {
+	if artist == "" {
+		return title
 	}
-	return &ps.Queue[ps.Index]
+	return title + " — " + artist
+}
+
+// nowPlayingTrack returns the track the player is positioned on: the
+// loaded, paused or loading entry of the effective programme — a temporary
+// play-next track when one is current — or, while the player is stopped,
+// the interrupted temporary track or the parked source entry. nil when the
+// player holds nothing at all.
+func nowPlayingTrack(ps player.State) *player.Track {
+	if t, ok := currentOrParkedTrack(ps); ok {
+		return &t
+	}
+	return nil
+}
+
+// hasProgramme reports whether the player holds anything skippable: a
+// source queue or a temporary play-next run (which arms the transport even
+// before the user has played anything).
+func hasProgramme(ps player.State) bool {
+	return len(ps.Queue) > 0 || len(ps.PlayNext) > 0
 }
 
 // volumePercent rounds a 0..100 volume for display.

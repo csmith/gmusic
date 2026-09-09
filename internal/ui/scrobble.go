@@ -102,13 +102,15 @@ func (a *App) scrobbleTickLocked(ps player.State) {
 		s.tok++
 	}
 
-	tr := nowPlayingTrack(ps)
-	// A stopped player (Player.Stop) keeps its queue and index but clears
-	// the playing/paused/loading flags: such snapshots belong to no active
-	// play, so they earn no credit and never announce or submit. The
-	// play's submission already earned stays final; a stopped play simply
-	// stops accumulating.
-	if tr == nil || nowPlayingID(ps) == "" {
+	// Current covers the whole effective programme — a temporary play-next
+	// track scrobbles like any other, its ID being an ordinary server
+	// track ID. A stopped player (Player.Stop) keeps its queue and index
+	// but clears the playing/paused/loading flags: such snapshots belong
+	// to no active play, so they earn no credit and never announce or
+	// submit. The play's submission already earned stays final; a stopped
+	// play simply stops accumulating.
+	tr, _, ok := ps.Current()
+	if !ok || tr.ID == "" {
 		s.lastPos, s.lastAt = ps.Position, now
 		return
 	}

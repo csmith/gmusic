@@ -452,3 +452,119 @@ func TestPlayFromCommitsPlaylistIdentity(t *testing.T) {
 		t.Errorf("resume record = %+v, want playlist a (the queue's origin)", r)
 	}
 }
+
+// resumeOwnedState installs a live session owning a playlist queue.
+func resumeOwnedState(a *App) {
+	a.mu.Lock()
+	a.st.gen = 1
+	a.st.playGen = 1
+	a.st.playPlaylist = "a"
+	a.st.client = &navidrome.Client{}
+	a.st.creds.ServerURL = "https://music.example.com"
+	a.st.creds.Username = "alice"
+	a.mu.Unlock()
+}
+
+// A temporary play-next track that is current must never be recorded as
+// the source's resume point: Queue[Index] is not loaded and the source
+// cursor has not played. The record resumes only once the run drains and
+// the source track actually plays again.
+func TestResumeTickSkipsWhilePlayNextActive(t *testing.T) {
+	dir := t.TempDir()
+	a := newTestAppAt(t, config.Config{Volume: 50}, dir+"/config.json")
+	resumeOwnedState(a)
+
+	ps := player.State{
+		Queue:       []player.Track{{ID: "t1"}, {ID: "t2"}},
+		Index:       1, // the source cursor: never played during the run
+		Position:    87,
+		PlayNext:    []player.Track{{ID: "x1", Title: "Temp"}},
+		PlayNextPos: 0,
+		Playing:     true,
+	}
+	ps.PlayNextActive = true
+	a.resumeTick(ps)
+	if a.st.creds.Resume != nil {
+		t.Fatalf("recorded %+v while a temporary track was current; the source cursor was never played", a.st.creds.Resume)
+	}
+
+	// The run drains; the source resumes at its cursor and now records.
+	ps.PlayNextActive = false
+	ps.Position = 3
+	a.resumeTick(ps)
+	if r := a.st.creds.Resume; r == nil || r.TrackID != "t2" || r.TrackIndex != 1 {
+		t.Fatalf("record after drain = %+v, want source track t2 at index 1", r)
+	}
+}
+
+// The specific stopped-mid-run hazard: Current()'s temp flag is gone (the
+// helpers gate on playing/paused/loading) but the run is still armed, so
+// the source cursor has still not played. The guard keys on
+// PlayNextActive, which deliberately survives the stop.
+func TestResumeTickSkipsStoppedMidRun(t *testing.T) {
+	dir := t.TempDir()
+	a := newTestAppAt(t, config.Config{Volume: 50}, dir+"/config.json")
+	resumeOwnedState(a)
+
+	ps := player.State{
+		Queue:    []player.Track{{ID: "t1"}, {ID: "t2"}},
+		Index:    1,
+		Position: 5,
+		PlayNext: []player.Track{{ID: "x1"}},
+		// stopped: no Playing/Paused/Loading
+	}
+	ps.PlayNextActive = true
+	a.resumeTick(ps)
+	if a.st.creds.Resume != nil {
+		t.Fatalf("recorded %+v for a stop mid-run; the parked source track was never played", a.st.creds.Resume)
+	}
+}
+
+// A pending startup restore must never fire over a play-next run the user
+// armed: the selection skips it and the cue drops the pending record.
+func TestResumeRestoreSkipsPlayNextRun(t *testing.T) {
+	s := startFakeServer(t)
+	s.setLibrary(
+		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
+		map[string][]navidrome.Track{
+			"a": {{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}},
+		},
+	)
+
+	var sink cueSink
+	a := newTestApp(t, resumeConfig(s.URL(), "alice", "a", 0, "t1", 0))
+	sink.install(a)
+
+	a.mu.Lock()
+	a.st.creds.ServerURL = s.URL()
+	a.st.creds.Username = "alice"
+	a.st.ps = player.State{
+		PlayNext:       []player.Track{{ID: "x1"}},
+		PlayNextPos:    0,
+		PlayNextActive: true, // a run the user armed (stopped mid-play)
+	}
+	a.resumePending = &config.Resume{
+		ServerURL: s.URL(), Username: "alice", PlaylistID: "a",
+		TrackIndex: 0, TrackID: "t1",
+	}
+	a.mu.Unlock()
+
+	a.mu.Lock()
+	_, ok := a.resumeSelectionLocked(a.st.playlists)
+	a.mu.Unlock()
+	if ok {
+		t.Error("resume selection offered a restore over an armed play-next run")
+	}
+
+	a.cueResumeTry()
+	time.Sleep(20 * time.Millisecond)
+	if cues := sink.recorded(); len(cues) != 0 {
+		t.Errorf("cued %d time(s); a pending restore must never clobber a play-next run", len(cues))
+	}
+	a.mu.Lock()
+	consumed := a.resumePending == nil
+	a.mu.Unlock()
+	if !consumed {
+		t.Error("the overruled pending record was not dropped")
+	}
+}

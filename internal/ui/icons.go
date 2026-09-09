@@ -27,6 +27,7 @@ const (
 	iconCog
 	iconHeart
 	iconStar
+	iconPlus
 	iconDisc
 
 	iconButtonSizeDp = 36
@@ -165,6 +166,10 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 		}
 		p.Close()
 		fill(p.End())
+	case iconPlus:
+		// Add-to-queue: a bold plus.
+		rect(10.6, 5.5, 13.4, 18.5)
+		rect(5.5, 10.6, 18.5, 13.4)
 	case iconDisc:
 		// An album: an outer disc ring with a centre hole.
 		stroke(circle(12, 12, 8.2), 1.8*px)

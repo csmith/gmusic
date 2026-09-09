@@ -506,3 +506,85 @@ func equalQueues(a, b []player.Track) bool {
 	}
 	return true
 }
+
+// MPRIS capabilities and metadata must follow the effective programme: a
+// pending play-next run offers Next (HasNext) and Previous, a run current
+// with source remaining still offers Next, and the published track is the
+// temporary one while it plays.
+func TestMediaStatusMapsPlayNextRun(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	adapt := &mediaAdapter{app: a}
+	run := []player.Track{
+		{ID: "x1", Title: "Temp One", Artist: "Guest", Album: "Mix", Duration: 100},
+		{ID: "x2", Title: "Temp Two", Duration: 100},
+	}
+
+	// Idle player, run armed: Next will start the run; nothing loaded yet,
+	// so no metadata is published.
+	setPS(a, true, player.State{PlayNext: run})
+	st := adapt.Status()
+	if !st.CanNext || !st.CanPrevious {
+		t.Errorf("armed run caps = next:%v prev:%v, want true/true", st.CanNext, st.CanPrevious)
+	}
+	if st.Track.ID != "" {
+		t.Errorf("armed run published track %q before anything loaded", st.Track.ID)
+	}
+
+	// Temp track current with source remaining behind the cursor: Next
+	// moves within the run.
+	setPS(a, true, player.State{
+		Queue:          []player.Track{{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}},
+		Index:          1,
+		PlayNext:       run,
+		PlayNextPos:    0,
+		PlayNextActive: true,
+		Playing:        true,
+		Duration:       42,
+		Position:       7,
+	})
+	st = adapt.Status()
+	if !st.CanNext {
+		t.Error("run current with pending temp track: CanNext = false")
+	}
+	if !st.CanPrevious {
+		t.Error("run current: Previous must stay available")
+	}
+	if st.Track.ID != "x1" || st.Track.Title != "Temp One" || st.Track.Artist != "Guest" {
+		t.Errorf("status track = %+v, want the current temporary track", st.Track)
+	}
+
+	// Last temp track current, source cursor past the end (run entered
+	// from the last source track): nothing after the run.
+	setPS(a, true, player.State{
+		Queue:          []player.Track{{ID: "t1"}},
+		Index:          1,
+		PlayNext:       run,
+		PlayNextPos:    1,
+		PlayNextActive: true,
+		Playing:        true,
+	})
+	if st := adapt.Status(); st.CanNext {
+		t.Error("last temp track of an exhausted programme: CanNext = true")
+	}
+}
+
+// Stopping mid-run keeps publishing the interrupted temporary track —
+// PlayNextActive survives the stop even though the strict Current() gate
+// no longer reports it — mirroring how native players keep showing the
+// last track after Stop.
+func TestMediaStatusStoppedMidRunKeepsTempTrack(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	run := []player.Track{{ID: "x1", Title: "Temp One", Duration: 100}}
+	setPS(a, true, player.State{
+		Queue:          []player.Track{{ID: "t1", Title: "One"}},
+		Index:          0,
+		PlayNext:       run,
+		PlayNextPos:    0,
+		PlayNextActive: true,
+		// stopped
+	})
+	st := (&mediaAdapter{app: a}).Status()
+	if st.Track.ID != "x1" {
+		t.Errorf("stopped mid-run published track %q, want the interrupted temp track", st.Track.ID)
+	}
+}
