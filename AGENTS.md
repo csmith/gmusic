@@ -67,6 +67,20 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 
 - Gio UI (`gioui.org` v0.10.1) is the GUI toolkit — requires CGO and
   platform graphics libraries to build
+- Single instance per OS user (`internal/singleinstance/`): the first
+  launch owns an exclusive flock on `gmusic.lock` under
+  `$XDG_RUNTIME_DIR/gmusic` (fallback: the private config dir) and serves a
+  `raise` protocol on `gmusic.sock` beside it; a second launch detects the
+  held lock, notifies with a bounded wait and exits before config load, UI
+  or player construction. Only the lock owner ever unlinks the socket file
+  (so crash leftovers are provably stale) and the lock file is never
+  unlinked (unlinked-inode race). Activation applies via `App.Raise` →
+  Gio `window.Perform(ActionRaise)`: raised and focused on X11, a silent
+  no-op on Wayland (Gio's Wayland backend implements only `ActionClose`).
+  Requests arriving before the window exists queue in `App.pendingRaise`
+  and apply when `Run` creates it; `ui.App.Run` exits via `os.Exit`, so the
+  lock relies on the kernel releasing it at process death rather than on
+  `main`'s deferred cleanup
 - The UI thread owns all widgets (`internal/ui`); server/player goroutines
   only mutate the mutex-guarded `state` struct and call
   `window.Invalidate()`; frames copy the state out under the lock

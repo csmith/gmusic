@@ -96,6 +96,12 @@ install hint and playback retries the next time you press play.
 go run .          # or: make build && ./gmusic
 ```
 
+Only one instance runs per user: launching gmusic again while it is up
+asks the running window to raise itself and exits immediately, before
+touching the config or playback. Activation works on X11; on Wayland, Gio
+cannot raise or focus a window, so there the second launch just exits and
+the existing window stays where it is (still playing).
+
 ## Configuration
 
 Credentials are stored in a private JSON file:
@@ -153,4 +159,6 @@ CI (Forgejo) runs `go build` and `go test` on every push.
   or their auth tokens.
 - gmusic builds its UI with Gio, which is portable, but the shipped
   configuration targets Linux desktops; on other platforms the MPRIS
-  server is compiled out and everything else behaves the same.
+  server is compiled out and everything else behaves the same. Single-
+  instance enforcement is Linux-only too: elsewhere every launch opens
+  its own window.

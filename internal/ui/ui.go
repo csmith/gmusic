@@ -34,6 +34,7 @@ import (
 
 	"gioui.org/app"
 	"gioui.org/io/key"
+	"gioui.org/io/system"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
@@ -194,9 +195,13 @@ type App struct {
 	cacheDir string
 
 	window *app.Window
-	theme  *material.Theme
-	cols   colors
-	w      widgets
+	// pendingRaise records an activation request (a second launch asking
+	// this instance to raise its window) that arrived before the window
+	// existed; applied once Run creates it (a.mu-guarded).
+	pendingRaise bool
+	theme        *material.Theme
+	cols         colors
+	w            widgets
 
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -386,15 +391,53 @@ func userCacheDir(log *slog.Logger) string {
 	return filepath.Join(base, "gmusic")
 }
 
+// Raise asks the window to come to the foreground. Single-instance
+// activation (a second launch) forwards its request here, from a goroutine.
+// Best effort: a request arriving before the window exists is remembered
+// and applied when Run creates it; on Wayland, Gio cannot raise or focus a
+// window, so desktop shells may ignore the request entirely.
+func (a *App) Raise() {
+	a.mu.Lock()
+	w := a.window
+	if w == nil {
+		a.pendingRaise = true
+		a.mu.Unlock()
+		return
+	}
+	a.mu.Unlock()
+	// Perform dispatches to the window's own event loop and queues the
+	// action when the driver is not up yet.
+	w.Perform(system.ActionRaise)
+}
+
+// takePendingRaise reports and clears an activation request queued before
+// the window existed. Called from Run's goroutine when creating the window.
+func (a *App) takePendingRaise() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	pending := a.pendingRaise
+	a.pendingRaise = false
+	return pending
+}
+
 // Run opens the window and serves it until it closes. app.Main must run on
 // the process' main thread; the window loop itself runs on this goroutine.
 func (a *App) Run() {
 	go func() {
-		a.window = &app.Window{}
-		a.window.Option(
+		w := &app.Window{}
+		w.Option(
 			app.Size(unit.Dp(windowWidthDp), unit.Dp(windowHeightDp)),
 			app.Title("gmusic"),
 		)
+		// Publish the window under the lock so Raise (called from other
+		// goroutines) can never race this write, then apply any activation
+		// request that arrived while the window did not exist yet.
+		a.mu.Lock()
+		a.window = w
+		a.mu.Unlock()
+		if a.takePendingRaise() {
+			w.Perform(system.ActionRaise)
+		}
 		// Media keys are best effort: an unavailable session bus only logs.
 		a.media.Start()
 		a.start()
