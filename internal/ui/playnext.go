@@ -120,7 +120,15 @@ func (a *App) applyPlayNext(req pnAppend) {
 	}
 	a.mu.Unlock()
 
-	if err := a.playNextHandover(p, req.tracks); err != nil && a.ctx.Err() == nil {
-		a.setOpErr("queue: " + sanitizeErr(err))
+	if err := a.playNextHandover(p, req.tracks); err != nil {
+		if a.ctx.Err() == nil {
+			a.setOpErr("queue: " + sanitizeErr(err))
+		}
+		return
+	}
+	if len(req.tracks) == 1 {
+		a.log.Info("track queued to play next", "track", req.tracks[0].ID, "title", req.tracks[0].Title)
+	} else {
+		a.log.Info("tracks queued to play next", "count", len(req.tracks))
 	}
 }

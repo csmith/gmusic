@@ -211,6 +211,7 @@ func (a *App) dispatchSearch(query string, seq, gen int) {
 		a.st.searchResults = res
 		a.st.searchErr = ""
 		a.mu.Unlock()
+		a.log.Debug("track search finished", "query", query, "results", len(res))
 		a.invalidate()
 	}()
 }

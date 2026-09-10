@@ -3,6 +3,7 @@ package ui
 import (
 	"errors"
 	"math"
+	"net/url"
 	"os/exec"
 	"strconv"
 	"strings"
@@ -114,6 +115,17 @@ func redactURLs(msg string) string {
 // in navidrome errors, but player errors can quote stream URLs, which do.
 func sanitizeErr(err error) string {
 	return redactURLs(err.Error())
+}
+
+// hostForLog reduces a server URL to its host:port for log lines, so
+// connections can be told apart without logging credentials, paths or
+// query strings. It returns "" when no usable host can be extracted.
+func hostForLog(serverURL string) string {
+	u, err := url.Parse(serverURL)
+	if err != nil {
+		return ""
+	}
+	return u.Host
 }
 
 // friendlyPlayerError turns a player.New failure into something actionable.

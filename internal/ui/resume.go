@@ -207,6 +207,7 @@ func (a *App) cueResumeTry() {
 		pos = 0
 	}
 	tracks := a.st.tracks
+	plID := r.PlaylistID
 	tracksSeq := a.tracksSeq
 	gen := a.st.gen
 	a.playSeq++ // the cue is a queue handover: a newer play supersedes it
@@ -248,6 +249,8 @@ func (a *App) cueResumeTry() {
 		a.handoverMu.Unlock()
 		if err != nil {
 			a.setOpErr("resume: " + sanitizeErr(err))
+			return
 		}
+		a.log.Info("restored saved playback position", "playlist", plID, "index", index, "position_s", int(pos+0.5))
 	}()
 }

@@ -212,7 +212,8 @@ type App struct {
 	playSeq      int
 	ensuring     bool // a player.New attempt is in flight
 	urlCache     map[string]string
-	scr          scrobbler // play tracking for Navidrome scrobbling (a.mu-guarded)
+	scr          scrobbler   // play tracking for Navidrome scrobbling (a.mu-guarded)
+	plog         playTracker // playback event logging (a.mu-guarded)
 	// Session metadata index and cover-art state (a.mu-guarded). metaByID
 	// is keyed by track id and only ever replaced wholesale; artCache maps
 	// cover ids to decoded, frame-ready images with FIFO eviction.
@@ -721,6 +722,7 @@ func (a *App) connect(serverURL, username, password string) {
 		a.mu.Unlock()
 		a.invalidate()
 
+		a.log.Info("connected to server", "server", hostForLog(serverURL))
 		a.saveConfig()
 		a.fetchPlaylists()
 		a.ensurePlayer()
@@ -855,6 +857,7 @@ func (a *App) fetchPlaylists() {
 		}
 		a.mu.Unlock()
 		a.invalidate()
+		a.log.Debug("playlists loaded", "count", len(pl))
 		if action != nil {
 			action()
 		}
@@ -906,6 +909,7 @@ func (a *App) selectPlaylist(i int) {
 		a.st.tracksErr = ""
 		a.indexTracksLocked(tr)
 		a.mu.Unlock()
+		a.log.Info("playlist loaded", "playlist", pl.Name, "playlist_id", pl.ID, "tracks", len(tr))
 		a.invalidate()
 		// The resume playlist's tracks may have just become restorable.
 		a.cueResumeTry()
@@ -1077,6 +1081,7 @@ func (a *App) playTracks(tracks []navidrome.Track, plID string, index, tableSeq,
 		err := a.playQueue(p, queue, index)
 		a.handoverMu.Unlock()
 		if err != nil {
+			a.log.Warn("play handover failed", "err", sanitizeErr(err))
 			a.setOpErr("play: " + sanitizeErr(err))
 		}
 	}()
@@ -1165,12 +1170,14 @@ func (a *App) watchPlayer(p *player.Player) {
 	// never be mistaken for this one's plays.
 	a.mu.Lock()
 	a.scr = newScrobbler()
+	a.plog = playTracker{}
 	a.mu.Unlock()
 	for range p.Updates() {
 		ps := p.Snapshot()
 		a.update(func(s *state) { s.ps = ps })
 		a.scrobbleTick(ps)
 		a.resumeTick(ps)
+		a.playlogTick(ps)
 		a.applyTitle(ps)
 		// Publish status/metadata/capabilities to the desktop (MPRIS).
 		a.media.Update()
@@ -1303,6 +1310,7 @@ func (a *App) shutdown() {
 		// carrying the newest state by construction (saveNow snapshots
 		// under the save lock).
 		a.saveNow()
+		a.log.Info("app stopped")
 	})
 }
 
