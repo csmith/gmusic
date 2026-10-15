@@ -46,8 +46,9 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   position; the seek is deferred to file-loaded, guarded by the load
   sequence, and clamped inside the file's real duration so resuming can
   never roll straight into the next track), hybrid stream cache (uncached
-  plays immediately, next tracks
-  prefetched, local files preferred); reports state via `Snapshot()` and a
+  plays immediately; next tracks prefetched one at a time, and only once
+  mpv reports the playing stream buffered (`demuxer-cache-idle`), so
+  downloads never starve playback; local files preferred); reports state via `Snapshot()` and a
   `Updates()` channel. Subsonic JSON failure envelopes returned instead of
   audio are detected: the prefetcher never caches them, stale JSON cache
   entries from older versions are purged at load time, and a failed direct

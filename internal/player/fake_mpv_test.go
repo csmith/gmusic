@@ -47,6 +47,7 @@ type fakeMPV struct {
 	loaded       bool
 	loadedCount  int
 	autoLoad     bool
+	slowBuffer   bool   // when set, file-loaded is not followed by demuxer-cache-idle
 	failLoadfile string // when set, loadfile replies with this error text
 	failSetPause string // when set, set_property pause replies with this error text and applies nothing
 	failDuration bool   // when set, get_property duration replies "property unavailable"
@@ -255,13 +256,28 @@ func (f *fakeMPV) fileLoaded() {
 	f.loaded = true
 	f.loadedCount++
 	dur := f.duration
+	slow := f.slowBuffer
 	f.mu.Unlock()
 	f.emit(map[string]any{"event": "file-loaded"})
 	if dur > 0 {
 		f.property(obsDuration, "duration", dur)
 	}
 	f.property(obsTimePos, "time-pos", 0.0)
+	if !slow {
+		f.Buffered()
+	}
 }
+
+// SetSlowBuffer stops loads from reporting the demuxer cache idle on their
+// own, holding streams in the still-buffering state until Buffered.
+func (f *fakeMPV) SetSlowBuffer(v bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.slowBuffer = v
+}
+
+// Buffered reports the current file's demuxer cache as idle (fully read).
+func (f *fakeMPV) Buffered() { f.property(obsDemuxIdle, "demuxer-cache-idle", true) }
 
 // LoadedCount reports how many file-loaded events the fake has emitted,
 // letting tests wait until a replacement load has fully landed (the Index

@@ -1,8 +1,9 @@
 // Package player provides audio playback for the gmusic MVP by driving an
 // mpv subprocess over its JSON IPC unix socket, combined with a hybrid disk
 // prefetch cache: the current track streams straight from its source URL
-// while the next two queue tracks download to a size-bounded local cache in
-// the background; track transitions then prefer the cached file.
+// and, once mpv has buffered it, the next two queue tracks download one at a
+// time to a size-bounded local cache in the background; track transitions
+// then prefer the cached file.
 //
 // # Public API (fixed contract for the future GUI)
 //
@@ -95,6 +96,15 @@
 //     queue. Stop keeps everything, like the source queue;
 //   - prefetch follows the effective play order: the run's upcoming tracks
 //     first, then the source around the cursor.
+//
+// # Prefetch priority
+//
+// The playing track always has the link to itself: while a remote stream is
+// still filling mpv's demuxer cache, no prefetch runs (an in-flight one is
+// cancelled by the load). Prefetching starts once mpv reports the demuxer
+// idle (the file is fully buffered, or the readahead target is reached), and
+// downloads the upcoming tracks sequentially rather than in parallel, so on
+// a constrained link background downloads never starve playback.
 //
 // # Concurrency and responsiveness
 //
@@ -312,9 +322,15 @@ type Player struct {
 	// goroutine before run starts).
 	gen            int // prefetch generation; increments on every queue change
 	prefetchCancel context.CancelFunc
-	loadPending    bool   // a loadfile has been sent and not landed yet
-	eofConsumed    bool   // current file already produced its one natural EOF
-	tune           tuning // immutable after New
+	loadPending    bool // a loadfile has been sent and not landed yet
+	// prefetchHeld defers prefetching while the remote stream the latest
+	// load started is still buffering; prefetchArmed records that mpv has
+	// begun that load (start-file or file-loaded), so a demuxer-idle report
+	// left over from the previous file cannot release the hold.
+	prefetchHeld  bool
+	prefetchArmed bool
+	eofConsumed   bool   // current file already produced its one natural EOF
+	tune          tuning // immutable after New
 
 	// stream-failure diagnosis (engine goroutine only): curRemote is the
 	// remote URL mpv was last told to stream (empty when a cached file was
@@ -599,6 +615,7 @@ func newPlayer(ctx context.Context, opts Options, s seams) (*Player, error) {
 		{obsTimePos, "time-pos"},
 		{obsDuration, "duration"},
 		{obsVolume, "volume"},
+		{obsDemuxIdle, "demuxer-cache-idle"},
 	} {
 		if _, err := p.command(tune.initTimeout, "observe_property", o.id, o.name); err != nil {
 			return p.abortInit(proc, err)
@@ -645,10 +662,11 @@ func (p *Player) removeTempState() {
 
 // observed property ids
 const (
-	obsPause    uint64 = 1
-	obsTimePos  uint64 = 2
-	obsDuration uint64 = 3
-	obsVolume   uint64 = 4
+	obsPause     uint64 = 1
+	obsTimePos   uint64 = 2
+	obsDuration  uint64 = 3
+	obsVolume    uint64 = 4
+	obsDemuxIdle uint64 = 5
 )
 
 // event is everything the engine loop processes, in strict FIFO order.
@@ -800,9 +818,11 @@ func (p *Player) handleIPC(b []byte) {
 	case "property-change":
 		p.handleProperty(m.Name, m.Data)
 	case "start-file":
+		p.prefetchArmed = true
 		p.mutate(func(st *State) { st.Loading = true })
 	case "file-loaded":
 		p.loadPending = false
+		p.prefetchArmed = true
 		seek := -1.0
 		if p.pendingSeek >= 0 {
 			seek = p.pendingSeek
@@ -854,6 +874,7 @@ func (p *Player) handleIPC(b []byte) {
 				st.Loading = false
 				st.Error = msg
 			})
+			p.releasePrefetchHold() // a failed stream no longer uses the link
 			// mpv cannot demux the JSON error envelope Subsonic servers
 			// return in place of audio, so its message is usually useless.
 			// Probe the track URL once (byte- and time-bounded, cancelled by
@@ -922,6 +943,14 @@ func (p *Player) handleProperty(name string, raw json.RawMessage) {
 			return
 		}
 		p.mutate(func(st *State) { st.Volume = f })
+	case "demuxer-cache-idle":
+		var idle bool
+		if json.Unmarshal(raw, &idle) != nil || !idle {
+			return
+		}
+		if p.prefetchArmed {
+			p.releasePrefetchHold()
+		}
 	}
 }
 
@@ -1111,6 +1140,9 @@ func (p *Player) loadTrack(t Track) error {
 	}
 	p.loadPending = true
 	p.eofConsumed = false
+	// A remote stream gets the link to itself until mpv has buffered it;
+	// a cached file reads locally, so prefetching can start right away.
+	p.prefetchHeld, p.prefetchArmed = remote, false
 	// loadSeq advances for every accepted load — successful or not — so a
 	// failure diagnosis can never be attributed to a newer attempt.
 	p.loadSeq++
@@ -1203,14 +1235,14 @@ func (p *Player) command(timeout time.Duration, args ...any) (json.RawMessage, e
 
 // startPrefetch (re)starts background downloads for the next tracks in
 // effective play order — the pending Play-Next run first, then the source
-// queue around the cursor — cancelling any previous generation first.
-// Engine goroutine only.
+// queue around the cursor — cancelling any previous generation first. While
+// the current remote stream is still buffering it only cancels; the
+// demuxer-idle report starts the new generation. Engine goroutine only.
 func (p *Player) startPrefetch() {
-	if p.prefetchCancel != nil {
-		p.prefetchCancel()
-		p.prefetchCancel = nil
+	p.cancelPrefetch()
+	if p.prefetchHeld {
+		return
 	}
-	p.gen++
 	gen := p.gen
 	ctx, cancel := context.WithCancel(p.closedCtx)
 	p.prefetchCancel = cancel
@@ -1240,9 +1272,10 @@ func (p *Player) startPrefetch() {
 		upcoming = append(upcoming, q[i])
 	}
 
-	count := 0
+	type job struct{ key, url string }
+	var jobs []job
 	for _, t := range upcoming {
-		if count >= p.tune.prefetchAhead {
+		if len(jobs) >= p.tune.prefetchAhead {
 			break
 		}
 		key := cacheKey(t.URL)
@@ -1252,16 +1285,36 @@ func (p *Player) startPrefetch() {
 		if _, cached := p.cache.peek(key); cached {
 			continue // already fully cached
 		}
-		count++
-		p.prefetchWG.Add(1) // engine goroutine only: cannot race shutdown's Wait
-		go func(gen int, key, url string) {
-			defer p.prefetchWG.Done()
-			err := p.dl.fetch(ctx, url, key)
+		jobs = append(jobs, job{key, t.URL})
+	}
+	if len(jobs) == 0 {
+		return
+	}
+	// One download at a time, in play order: parallel transfers only split
+	// the link and delay the track that plays soonest.
+	p.prefetchWG.Add(1) // engine goroutine only: cannot race shutdown's Wait
+	go func() {
+		defer p.prefetchWG.Done()
+		for _, j := range jobs {
+			err := p.dl.fetch(ctx, j.url, j.key)
 			select {
-			case p.events <- event{kind: evPrefetch, pref: prefetchResult{gen: gen, key: key, err: err}}:
+			case p.events <- event{kind: evPrefetch, pref: prefetchResult{gen: gen, key: j.key, err: err}}:
 			case <-p.closedCtx.Done():
+				return
 			}
-		}(gen, key, t.URL)
+			if ctx.Err() != nil {
+				return
+			}
+		}
+	}()
+}
+
+// releasePrefetchHold starts the prefetch a buffering stream deferred, if
+// any. Engine goroutine only.
+func (p *Player) releasePrefetchHold() {
+	if p.prefetchHeld {
+		p.prefetchHeld = false
+		p.startPrefetch()
 	}
 }
 
@@ -1550,6 +1603,7 @@ func (p *Player) stopIntoIdle() error {
 		return err
 	}
 	p.loadPending = false
+	p.releasePrefetchHold() // nothing streams any more
 	p.mutate(func(st *State) {
 		p.publishPN(st)
 		st.Playing = false

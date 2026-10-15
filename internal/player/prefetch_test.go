@@ -10,6 +10,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // hitServer serves fixed bodies for paths and counts requests.
@@ -108,6 +111,88 @@ func TestPrefetchDownloadsNextTwoTracks(t *testing.T) {
 	if n := hs.hitsFor("/track1.mp3"); n != 1 {
 		t.Errorf("track1 hits = %d, want 1 (prefetch only, cache hit at transition)", n)
 	}
+}
+
+// TestPrefetchWaitsForCurrentStreamToBuffer: a remote stream has the link to
+// itself until mpv reports its demuxer idle. A demuxer-idle report that
+// arrives before mpv has begun the new load belongs to the previous file and
+// must not release the hold.
+func TestPrefetchWaitsForCurrentStreamToBuffer(t *testing.T) {
+	hs := newHitServer(t, map[string]string{"/track1.mp3": "S1", "/track2.mp3": "S2"})
+	env := newTestPlayer(t, func(cfg *testConfig) {
+		cfg.Opts.CacheDir = t.TempDir()
+		cfg.Seams.client = hs.Client()
+	})
+	env.mpv.SetSlowBuffer(true)
+	env.mpv.SetAutoLoad(false)
+	tracks := sampleQueue(hs.URL, 3)
+
+	require.NoError(t, env.p.Play(context.Background(), tracks, 0))
+	env.mpv.Buffered() // stale: the new file has not started loading yet
+	env.mpv.LoadNow()
+	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
+	time.Sleep(100 * time.Millisecond)
+	assert.Zero(t, hs.hitsFor("/track1.mp3")+hs.hitsFor("/track2.mp3"),
+		"nothing may download while the current stream is buffering")
+
+	env.mpv.Buffered()
+	waitForCacheHit(t, env.p, tracks[1].URL)
+	waitForCacheHit(t, env.p, tracks[2].URL)
+}
+
+func TestPrefetchStartsWhenBufferingStreamStops(t *testing.T) {
+	hs := newHitServer(t, map[string]string{"/track1.mp3": "S1"})
+	env := newTestPlayer(t, func(cfg *testConfig) {
+		cfg.Opts.CacheDir = t.TempDir()
+		cfg.Seams.client = hs.Client()
+	})
+	env.mpv.SetSlowBuffer(true)
+	tracks := sampleQueue(hs.URL, 2)
+
+	require.NoError(t, env.p.Play(context.Background(), tracks, 0))
+	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
+	require.NoError(t, env.p.Stop(context.Background()))
+	waitForCacheHit(t, env.p, tracks[1].URL)
+}
+
+func TestPrefetchDownloadsOneTrackAtATime(t *testing.T) {
+	gate := make(chan struct{})
+	firstEntered := make(chan struct{})
+	var secondHits atomic.Int64
+	mux := http.NewServeMux()
+	mux.HandleFunc("/track1.mp3", func(w http.ResponseWriter, r *http.Request) {
+		closeOnce(firstEntered)
+		select {
+		case <-gate:
+		case <-r.Context().Done():
+			return
+		}
+		_, _ = w.Write([]byte("S1"))
+	})
+	mux.HandleFunc("/track2.mp3", func(w http.ResponseWriter, r *http.Request) {
+		secondHits.Add(1)
+		_, _ = w.Write([]byte("S2"))
+	})
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+	env := newTestPlayer(t, func(cfg *testConfig) {
+		cfg.Opts.CacheDir = t.TempDir()
+		cfg.Seams.client = ts.Client()
+	})
+	tracks := sampleQueue(ts.URL, 3)
+
+	require.NoError(t, env.p.Play(context.Background(), tracks, 0))
+	select {
+	case <-firstEntered:
+	case <-time.After(3 * time.Second):
+		t.Fatal("first prefetch never started")
+	}
+	time.Sleep(100 * time.Millisecond)
+	assert.Zero(t, secondHits.Load(), "the second track must wait for the first")
+
+	close(gate)
+	waitForCacheHit(t, env.p, tracks[1].URL)
+	waitForCacheHit(t, env.p, tracks[2].URL)
 }
 
 func TestPrefetchCancelledOnQueueReplacement(t *testing.T) {
