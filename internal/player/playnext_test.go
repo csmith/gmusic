@@ -755,6 +755,9 @@ func TestPlayNextTempTracksPlayFromCachedFiles(t *testing.T) {
 
 	require.NoError(t, env.p.Play(ctx, source, 0))
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
+	// Let the source's next track land first: a prefetch still in flight
+	// when the append or a transition restarts the window is re-requested.
+	waitForCacheHit(t, env.p, source[1].URL)
 	require.NoError(t, env.p.PlayNext(ctx, temp))
 	x0 := waitForCacheHit(t, env.p, temp[0].URL)
 	x1 := waitForCacheHit(t, env.p, temp[1].URL)
