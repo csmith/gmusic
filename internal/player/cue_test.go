@@ -6,6 +6,9 @@ import (
 	"slices"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // waitForStateOn polls a player-state condition and an extra condition
@@ -20,7 +23,8 @@ func waitForStateOn(t *testing.T, env *testEnv, desc string, st func(State) bool
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf(
+			require.FailNowf(
+				t,
 				"timed out waiting for %s; state=%+v seeks=%v",
 				desc,
 				env.p.Snapshot(),
@@ -35,9 +39,7 @@ func TestCueLoadsPausedAndSeeksToSavedPosition(t *testing.T) {
 	// The pause must be set before loadfile so the file never makes a sound.
 	env := newTestPlayer(t, nil)
 	q := sampleQueue("http://media.invalid", 3)
-	if err := env.p.Cue(context.Background(), q, 1, 30); err != nil {
-		t.Fatalf("Cue: %v", err)
-	}
+	require.NoError(t, env.p.Cue(context.Background(), q, 1, 30), "Cue")
 	// waitForStateOn polls the player snapshot and fn (an extra condition,
 	// e.g. on the fake's command log) together, for assertions whose truth
 	// the snapshot alone cannot distinguish (Cue shows the saved position
@@ -52,40 +54,24 @@ func TestCueLoadsPausedAndSeeksToSavedPosition(t *testing.T) {
 		func() bool { return slices.Equal(env.mpv.Seeks(), []float64{30}) },
 	)
 	st := env.p.Snapshot()
-	if !env.mpv.Paused() {
-		t.Error("mpv pause property = false, want true after Cue")
-	}
-	if got := env.mpv.LoadFiles(); len(got) != 1 || got[0] != q[1].URL {
-		t.Errorf("loadfile targets = %v, want [%s]", got, q[1].URL)
-	}
-	if got := env.mpv.Seeks(); !slices.Equal(got, []float64{30}) {
-		t.Errorf("seeks = %v, want [30]", got)
-	}
-	if st.Position != 30 {
-		t.Errorf("Position = %v, want 30", st.Position)
-	}
-	if st.PlaySeq != 1 {
-		t.Errorf("PlaySeq after cue = %d, want 1 (a play occurrence)", st.PlaySeq)
-	}
+	assert.True(t, env.mpv.Paused(), "mpv pause property after Cue")
+	assert.Equal(t, []string{q[1].URL}, env.mpv.LoadFiles(), "loadfile targets")
+	assert.Equal(t, []float64{30}, env.mpv.Seeks())
+	assert.InDelta(t, 30, st.Position, 0)
+	assert.Equal(t, uint64(1), st.PlaySeq, "PlaySeq after cue (a play occurrence)")
 }
 
 func TestCueClampsSavedPositionToDuration(t *testing.T) {
 	// Parked exactly at EOF, the next resume would advance the queue on its own.
 	env := newTestPlayer(t, nil) // fake mpv reports 180s durations
-	if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, 500); err != nil {
-		t.Fatalf("Cue: %v", err)
-	}
+	require.NoError(t, env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, 500), "Cue")
 	waitFor(t, env.p, "clamped seek", func(s State) bool { return s.Position == 179 })
-	if got := env.mpv.Seeks(); !slices.Equal(got, []float64{179}) {
-		t.Errorf("seeks = %v, want [179]", got)
-	}
+	assert.Equal(t, []float64{179}, env.mpv.Seeks())
 }
 
 func TestCueAtZeroPositionIssuesNoSeek(t *testing.T) {
 	env := newTestPlayer(t, nil)
-	if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, 0); err != nil {
-		t.Fatalf("Cue: %v", err)
-	}
+	require.NoError(t, env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, 0), "Cue")
 	waitFor(
 		t,
 		env.p,
@@ -94,41 +80,26 @@ func TestCueAtZeroPositionIssuesNoSeek(t *testing.T) {
 			return s.Playing && s.Paused && !s.Loading && s.Position == 0
 		},
 	)
-	if got := env.mpv.Seeks(); len(got) != 0 {
-		t.Errorf("seeks = %v, want none", got)
-	}
+	assert.Empty(t, env.mpv.Seeks())
 }
 
 func TestCueNegativePositionClampsToStart(t *testing.T) {
 	env := newTestPlayer(t, nil)
-	if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, -5); err != nil {
-		t.Fatalf("Cue: %v", err)
-	}
+	require.NoError(t, env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, -5), "Cue")
 	waitFor(t, env.p, "cued at start", func(s State) bool { return s.Playing && s.Paused })
-	if got := env.mpv.Seeks(); len(got) != 0 {
-		t.Errorf("seeks = %v, want none", got)
-	}
-	st := env.p.Snapshot()
-	if st.Position != 0 {
-		t.Errorf("Position = %v, want 0", st.Position)
-	}
+	assert.Empty(t, env.mpv.Seeks())
+	assert.Zero(t, env.p.Snapshot().Position)
 }
 
 func TestPlayReplacesCueWithoutInheritingSeek(t *testing.T) {
 	// The armed seek belongs to the cued load, never to the replacement file.
 	env := newTestPlayer(t, nil)
 	env.mpv.SetAutoLoad(false) // hold the cued load in the accepted state
-	if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 3), 1, 30); err != nil {
-		t.Fatalf("Cue: %v", err)
-	}
-	if got := env.mpv.Seeks(); len(got) != 0 {
-		t.Fatalf("seeks before file-loaded = %v, want none", got)
-	}
+	require.NoError(t, env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 3), 1, 30), "Cue")
+	require.Empty(t, env.mpv.Seeks(), "seeks before file-loaded")
 
 	// The user plays something else while the cued file never loaded.
-	if err := env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0), "Play")
 	env.mpv.SetAutoLoad(true)
 	env.mpv.LoadNow() // the replacement file loads
 	waitFor(
@@ -139,22 +110,16 @@ func TestPlayReplacesCueWithoutInheritingSeek(t *testing.T) {
 			return s.Playing && !s.Paused && s.Index == 0
 		},
 	)
-	if got := env.mpv.Seeks(); len(got) != 0 {
-		t.Errorf("seeks = %v, want none (stale cued seek dropped)", got)
-	}
+	assert.Empty(t, env.mpv.Seeks(), "seeks (stale cued seek dropped)")
 }
 
 func TestCueReplacesPlayingQueuePaused(t *testing.T) {
 	// mpv's pause property survives loadfile; Play works around it the other way.
 	env := newTestPlayer(t, nil)
-	if err := env.p.Play(context.Background(), sampleQueue("http://media.invalid", 3), 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, env.p.Play(context.Background(), sampleQueue("http://media.invalid", 3), 0), "Play")
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing && !s.Loading })
 
-	if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 3), 2, 10); err != nil {
-		t.Fatalf("Cue: %v", err)
-	}
+	require.NoError(t, env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 3), 2, 10), "Cue")
 	waitForStateOn(
 		t,
 		env,
@@ -165,51 +130,43 @@ func TestCueReplacesPlayingQueuePaused(t *testing.T) {
 		func() bool { return slices.Equal(env.mpv.Seeks(), []float64{10}) },
 	)
 	st := env.p.Snapshot()
-	if !env.mpv.Paused() {
-		t.Error("mpv pause property = false, want true after Cue")
-	}
-	if st.PlaySeq != 2 {
-		t.Errorf("PlaySeq = %d, want 2 (one per accepted load)", st.PlaySeq)
-	}
-	if st.Position != 10 {
-		t.Errorf("Position = %v, want 10", st.Position)
-	}
+	assert.True(t, env.mpv.Paused(), "mpv pause property after Cue")
+	assert.Equal(t, uint64(2), st.PlaySeq, "PlaySeq (one per accepted load)")
+	assert.InDelta(t, 10, st.Position, 0)
 }
 
 func TestCueValidatesArguments(t *testing.T) {
 	env := newTestPlayer(t, nil)
-	if err := env.p.Cue(context.Background(), nil, 0, 0); err == nil {
-		t.Error("Cue with empty queue: got nil error, want one")
-	}
-	if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 2), 2, 0); err == nil {
-		t.Error("Cue with out-of-range index: got nil error, want one")
-	}
+	require.Error(t, env.p.Cue(context.Background(), nil, 0, 0), "Cue with empty queue")
+	require.Error(
+		t,
+		env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 2), 2, 0),
+		"Cue with out-of-range index",
+	)
 }
 
 func TestCueRefusesToLoadWhenPauseCannotBeSet(t *testing.T) {
 	// A load on an unconfirmed pause could start playing on its own.
 	env := newTestPlayer(t, nil)
 	env.mpv.SetFailSetPause("error setting property")
-	if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 2), 1, 30); err == nil {
-		t.Fatal("Cue with rejected pause set: got nil error, want one")
-	}
-	if got := env.mpv.LoadFiles(); len(got) != 0 {
-		t.Errorf("loadfile targets = %v, want none (no load without a guaranteed pause)", got)
-	}
-	if env.mpv.Paused() {
-		t.Error("mpv pause property = true, want false (rejection leaves it untouched)")
-	}
+	require.Error(
+		t,
+		env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 2), 1, 30),
+		"Cue with rejected pause set",
+	)
+	assert.Empty(t, env.mpv.LoadFiles(), "loadfile targets (no load without a guaranteed pause)")
+	assert.False(t, env.mpv.Paused(), "mpv pause property (rejection leaves it untouched)")
 	st := env.p.Snapshot()
-	if len(st.Queue) != 0 || st.Playing || st.Paused || st.Loading || st.PlaySeq != 0 {
-		t.Errorf("state after failed Cue = %+v, want the previous (idle) state untouched", st)
-	}
+	assert.Empty(t, st.Queue, "state after failed Cue must stay idle: %+v", st)
+	assert.False(t, st.Playing, "state after failed Cue must stay idle: %+v", st)
+	assert.False(t, st.Paused, "state after failed Cue must stay idle: %+v", st)
+	assert.False(t, st.Loading, "state after failed Cue must stay idle: %+v", st)
+	assert.Zero(t, st.PlaySeq, "state after failed Cue must stay idle: %+v", st)
 
 	// Once mpv cooperates again, the same Cue works and stays paused.
 	env.mpv.SetFailSetPause("")
 	q := sampleQueue("http://media.invalid", 2)
-	if err := env.p.Cue(context.Background(), q, 1, 30); err != nil {
-		t.Fatalf("Cue after clearing the rejection: %v", err)
-	}
+	require.NoError(t, env.p.Cue(context.Background(), q, 1, 30), "Cue after clearing the rejection")
 	waitForStateOn(
 		t,
 		env,
@@ -219,18 +176,14 @@ func TestCueRefusesToLoadWhenPauseCannotBeSet(t *testing.T) {
 		},
 		func() bool { return slices.Equal(env.mpv.Seeks(), []float64{30}) },
 	)
-	if !env.mpv.Paused() {
-		t.Error("mpv pause property = false, want true after retried Cue")
-	}
+	assert.True(t, env.mpv.Paused(), "mpv pause property after retried Cue")
 }
 
 func TestCueSkipsSeekWhenDurationInvalid(t *testing.T) {
 	// Without a valid duration a seek is unbounded and could land past the end.
 	env := newTestPlayer(t, nil)
 	env.mpv.SetDuration(0) // success reply with an invalid duration
-	if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, 30); err != nil {
-		t.Fatalf("Cue: %v", err)
-	}
+	require.NoError(t, env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, 30), "Cue")
 	waitFor(
 		t,
 		env.p,
@@ -239,20 +192,14 @@ func TestCueSkipsSeekWhenDurationInvalid(t *testing.T) {
 			return s.Playing && s.Paused && !s.Loading && s.Position == 0
 		},
 	)
-	if got := env.mpv.Seeks(); len(got) != 0 {
-		t.Errorf("seeks = %v, want none (duration unknown)", got)
-	}
-	if st := env.p.Snapshot(); st.Duration != 0 {
-		t.Errorf("Duration = %v, want 0", st.Duration)
-	}
+	assert.Empty(t, env.mpv.Seeks(), "seeks (duration unknown)")
+	assert.Zero(t, env.p.Snapshot().Duration)
 }
 
 func TestCueSkipsSeekWhenDurationQueryFails(t *testing.T) {
 	env := newTestPlayer(t, nil)
 	env.mpv.SetFailDuration(true)
-	if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, 30); err != nil {
-		t.Fatalf("Cue: %v", err)
-	}
+	require.NoError(t, env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, 30), "Cue")
 	waitFor(
 		t,
 		env.p,
@@ -261,9 +208,7 @@ func TestCueSkipsSeekWhenDurationQueryFails(t *testing.T) {
 			return s.Playing && s.Paused && !s.Loading && s.Position == 0
 		},
 	)
-	if got := env.mpv.Seeks(); len(got) != 0 {
-		t.Errorf("seeks = %v, want none (duration unavailable)", got)
-	}
+	assert.Empty(t, env.mpv.Seeks(), "seeks (duration unavailable)")
 }
 
 func TestCueNonFinitePositionCuesAtStart(t *testing.T) {
@@ -273,9 +218,7 @@ func TestCueNonFinitePositionCuesAtStart(t *testing.T) {
 			name,
 			func(t *testing.T) {
 				env := newTestPlayer(t, nil)
-				if err := env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, pos); err != nil {
-					t.Fatalf("Cue: %v", err)
-				}
+				require.NoError(t, env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, pos), "Cue")
 				waitFor(
 					t,
 					env.p,
@@ -284,12 +227,8 @@ func TestCueNonFinitePositionCuesAtStart(t *testing.T) {
 						return s.Playing && s.Paused && !s.Loading && s.Position == 0
 					},
 				)
-				if got := env.mpv.Seeks(); len(got) != 0 {
-					t.Errorf("seeks = %v, want none", got)
-				}
-				if st := env.p.Snapshot(); st.Position != 0 {
-					t.Errorf("Position = %v, want 0", st.Position)
-				}
+				assert.Empty(t, env.mpv.Seeks())
+				assert.Zero(t, env.p.Snapshot().Position)
 			},
 		)
 	}

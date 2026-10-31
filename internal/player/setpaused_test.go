@@ -3,73 +3,56 @@ package player
 import (
 	"context"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestSetPausedPausesIdempotentlyAndResumes(t *testing.T) {
 	// Media keys must be idempotent, unlike the transport's toggle.
 	env := newTestPlayer(t, nil)
-	if err := env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0), "Play")
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing && !s.Loading })
 
 	// Play's own un-pause is the one set so far.
-	if n := env.mpv.PauseSets(); n != 1 {
-		t.Fatalf("pause sets after Play = %d, want 1", n)
-	}
-	if err := env.p.SetPaused(context.Background(), true); err != nil {
-		t.Fatalf("SetPaused(true): %v", err)
-	}
+	require.Equal(t, 1, env.mpv.PauseSets(), "pause sets after Play")
+	require.NoError(t, env.p.SetPaused(context.Background(), true), "SetPaused(true)")
 	waitFor(t, env.p, "paused", func(s State) bool { return s.Paused && s.Playing })
 	st := env.p.Snapshot()
-	if !st.Playing || !st.Paused {
-		t.Errorf("state after pause = playing:%v paused:%v, want playing+paused", st.Playing, st.Paused)
-	}
+	assert.True(t, st.Playing, "state after pause must be playing")
+	assert.True(t, st.Paused, "state after pause must be paused")
 
 	// The idempotence contract: a second Pause key press must not resume.
-	if err := env.p.SetPaused(context.Background(), true); err != nil {
-		t.Fatalf("second SetPaused(true): %v", err)
-	}
-	if n := env.mpv.PauseSets(); n != 2 {
-		t.Errorf("pause sets after repeated SetPaused(true) = %d, want 2 (already in the requested state)", n)
-	}
+	require.NoError(t, env.p.SetPaused(context.Background(), true), "second SetPaused(true)")
+	assert.Equal(
+		t,
+		2,
+		env.mpv.PauseSets(),
+		"pause sets after repeated SetPaused(true) (already in the requested state)",
+	)
 	waitFor(t, env.p, "still paused", func(s State) bool { return s.Paused })
-	if !env.mpv.Paused() {
-		t.Error("fake mpv pause property = false, want true")
-	}
+	assert.True(t, env.mpv.Paused(), "fake mpv pause property")
 
-	if err := env.p.SetPaused(context.Background(), false); err != nil {
-		t.Fatalf("SetPaused(false): %v", err)
-	}
+	require.NoError(t, env.p.SetPaused(context.Background(), false), "SetPaused(false)")
 	waitFor(t, env.p, "resumed", func(s State) bool { return s.Playing && !s.Paused })
-	if env.mpv.Paused() {
-		t.Error("fake mpv pause property = true, want false after resume")
-	}
+	assert.False(t, env.mpv.Paused(), "fake mpv pause property after resume")
 }
 
 func TestSetPausedIdleIsNoop(t *testing.T) {
 	// It must not conjure playback from a retained queue.
 	env := newTestPlayer(t, nil)
-	if err := env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0), "Play")
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
-	if err := env.p.Stop(context.Background()); err != nil {
-		t.Fatalf("Stop: %v", err)
-	}
+	require.NoError(t, env.p.Stop(context.Background()), "Stop")
 	waitFor(t, env.p, "stopped", func(s State) bool { return !s.Playing && !s.Loading })
 	sets := env.mpv.PauseSets() // Play's un-pause + Stop's un-pause
 
 	for _, paused := range []bool{true, false} {
-		if err := env.p.SetPaused(context.Background(), paused); err != nil {
-			t.Fatalf("SetPaused(%v) while idle: %v", paused, err)
-		}
+		require.NoError(t, env.p.SetPaused(context.Background(), paused), "SetPaused(%v) while idle", paused)
 	}
 	st := env.p.Snapshot()
-	if st.Playing || st.Paused || st.Loading {
-		t.Errorf("idle state after SetPaused = %+v, want still stopped", st)
-	}
-	if got := env.mpv.PauseSets(); got != sets {
-		t.Errorf("pause sets = %d, want %d (idle SetPaused must not reach mpv)", got, sets)
-	}
+	assert.False(t, st.Playing, "idle state after SetPaused must stay stopped")
+	assert.False(t, st.Paused, "idle state after SetPaused must stay stopped")
+	assert.False(t, st.Loading, "idle state after SetPaused must stay stopped")
+	assert.Equal(t, sets, env.mpv.PauseSets(), "pause sets (idle SetPaused must not reach mpv)")
 }

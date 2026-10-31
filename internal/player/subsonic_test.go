@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -12,6 +13,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const navidromeMissingFileMessage = "Internal Server Error: " +
@@ -96,11 +100,9 @@ func TestSubsonicFailureMessageParsing(t *testing.T) {
 			tt.name,
 			func(t *testing.T) {
 				msg, ok := subsonicFailureMessage([]byte(tt.body))
-				if ok != tt.wantOK {
-					t.Fatalf("ok = %v, want %v (msg=%q)", ok, tt.wantOK, msg)
-				}
-				if ok && msg != tt.wantMsg {
-					t.Errorf("msg = %q, want %q", msg, tt.wantMsg)
+				require.Equal(t, tt.wantOK, ok, "ok (msg=%q)", msg)
+				if ok {
+					assert.Equal(t, tt.wantMsg, msg)
 				}
 			},
 		)
@@ -121,9 +123,7 @@ func TestIsJSONHead(t *testing.T) {
 		{"", false},
 		{"\xef\xbb\xbf{}", true}, // BOM
 	} {
-		if got := isJSONHead([]byte(tt.head)); got != tt.want {
-			t.Errorf("isJSONHead(%q) = %v, want %v", tt.head, got, tt.want)
-		}
+		assert.Equal(t, tt.want, isJSONHead([]byte(tt.head)), "isJSONHead(%q)", tt.head)
 	}
 }
 
@@ -152,21 +152,14 @@ func TestDownloaderRefusesToCacheSubsonicJSONFailure(t *testing.T) {
 	d, c := newTestDownloader(t, ts.Client(), 1<<20)
 	url := ts.URL + "/song"
 	err := d.fetch(context.Background(), url, cacheKey(url))
-	if err == nil || !strings.Contains(err.Error(), inner) {
-		t.Fatalf("err = %v, want inner server error containing %q", err, inner)
-	}
-	if _, ok := errors.AsType[permanentError](err); !ok {
-		t.Errorf("JSON failure must be permanent (no retry); got %T", err)
-	}
-	if n := hits.Load(); n != 1 {
-		t.Errorf("hits = %d, want 1 (permanent failure must not retry)", n)
-	}
-	if _, ok := c.peek(cacheKey(url)); ok {
-		t.Error("JSON failure response must not be cached")
-	}
-	if entries, _ := os.ReadDir(c.tmpDir); len(entries) != 0 {
-		t.Errorf("tmp dir not clean: %v", entries)
-	}
+	require.ErrorContains(t, err, inner, "want inner server error")
+	_, permanent := errors.AsType[permanentError](err)
+	assert.True(t, permanent, "JSON failure must be permanent (no retry); got %T", err)
+	assert.Equal(t, int64(1), hits.Load(), "hits (permanent failure must not retry)")
+	_, cached := c.peek(cacheKey(url))
+	assert.False(t, cached, "JSON failure response must not be cached")
+	entries, _ := os.ReadDir(c.tmpDir)
+	assert.Empty(t, entries, "tmp dir not clean")
 }
 
 func TestDownloaderSniffsJSONDespiteAudioContentType(t *testing.T) {
@@ -179,12 +172,9 @@ func TestDownloaderSniffsJSONDespiteAudioContentType(t *testing.T) {
 	d, c := newTestDownloader(t, ts.Client(), 1<<20)
 	url := ts.URL + "/song"
 	err := d.fetch(context.Background(), url, cacheKey(url))
-	if err == nil || !strings.Contains(err.Error(), inner) {
-		t.Fatalf("err = %v, want inner server error %q", err, inner)
-	}
-	if _, ok := c.peek(cacheKey(url)); ok {
-		t.Error("JSON failure response must not be cached")
-	}
+	require.ErrorContains(t, err, inner, "want inner server error")
+	_, cached := c.peek(cacheKey(url))
+	assert.False(t, cached, "JSON failure response must not be cached")
 }
 
 func TestDownloaderRejectsNonEnvelopeJSONWithoutEchoingIt(t *testing.T) {
@@ -194,15 +184,11 @@ func TestDownloaderRejectsNonEnvelopeJSONWithoutEchoingIt(t *testing.T) {
 	d, c := newTestDownloader(t, ts.Client(), 1<<20)
 	url := ts.URL + "/song"
 	err := d.fetch(context.Background(), url, cacheKey(url))
-	if err == nil || !strings.Contains(err.Error(), "JSON instead of audio") {
-		t.Fatalf("err = %v, want generic JSON-not-audio error", err)
-	}
-	if strings.Contains(err.Error(), "TOPSECRETBODY") || strings.Contains(err.Error(), "secretGatewayField") {
-		t.Errorf("arbitrary non-Subsonic body must not be echoed: %v", err)
-	}
-	if _, ok := c.peek(cacheKey(url)); ok {
-		t.Error("JSON response must not be cached")
-	}
+	require.ErrorContains(t, err, "JSON instead of audio", "want generic JSON-not-audio error")
+	assert.NotContains(t, err.Error(), "TOPSECRETBODY", "arbitrary non-Subsonic body must not be echoed")
+	assert.NotContains(t, err.Error(), "secretGatewayField", "arbitrary non-Subsonic body must not be echoed")
+	_, cached := c.peek(cacheKey(url))
+	assert.False(t, cached, "JSON response must not be cached")
 }
 
 func TestDownloaderSurfacesInnerErrorOnNon200JSON(t *testing.T) {
@@ -214,21 +200,13 @@ func TestDownloaderSurfacesInnerErrorOnNon200JSON(t *testing.T) {
 	d, c := newTestDownloader(t, ts.Client(), 1<<20)
 	url := ts.URL + "/song"
 	err := d.fetch(context.Background(), url, cacheKey(url))
-	if err == nil || !strings.Contains(err.Error(), inner) {
-		t.Fatalf("err = %v, want inner server error %q", err, inner)
-	}
-	if !strings.Contains(err.Error(), "500") {
-		t.Errorf("err = %v, want HTTP status in message", err)
-	}
-	if _, ok := errors.AsType[transientError](err); !ok {
-		t.Errorf("500 with JSON body must stay transient (retryable); got %T", err)
-	}
-	if n := hits.Load(); n != int64(d.attempts) {
-		t.Errorf("hits = %d, want %d", n, d.attempts)
-	}
-	if _, ok := c.peek(cacheKey(url)); ok {
-		t.Error("failure response must not be cached")
-	}
+	require.ErrorContains(t, err, inner, "want inner server error")
+	require.ErrorContains(t, err, "500", "want HTTP status in message")
+	_, transient := errors.AsType[transientError](err)
+	assert.True(t, transient, "500 with JSON body must stay transient (retryable); got %T", err)
+	assert.Equal(t, int64(d.attempts), hits.Load(), "hits")
+	_, cached := c.peek(cacheKey(url))
+	assert.False(t, cached, "failure response must not be cached")
 }
 
 func TestDownloaderRedactsSecretsInServerFailureMessage(t *testing.T) {
@@ -246,17 +224,12 @@ func TestDownloaderRedactsSecretsInServerFailureMessage(t *testing.T) {
 	d, _ := newTestDownloader(t, ts.Client(), 1<<20)
 	url := ts.URL + "/song"
 	err := d.fetch(context.Background(), url, cacheKey(url))
-	if err == nil {
-		t.Fatal("expected error")
-	}
+	require.Error(t, err)
 	for _, secret := range []string{"SECRETTOKEN", "SECRETALT", "https://", "music.example.com"} {
-		if strings.Contains(err.Error(), secret) {
-			t.Errorf("error leaks %q: %v", secret, err)
-		}
+		assert.NotContains(t, err.Error(), secret, "error leaks a secret")
 	}
-	if !strings.Contains(err.Error(), "[redacted]") || !strings.Contains(err.Error(), "no such file or directory") {
-		t.Errorf("error should keep the sanitized server message: %v", err)
-	}
+	assert.Contains(t, err.Error(), "[redacted]", "error should keep the sanitized server message")
+	assert.Contains(t, err.Error(), "no such file or directory", "error should keep the sanitized server message")
 }
 
 func TestDownloaderStreamsBodyLargerThanSniffBuffer(t *testing.T) {
@@ -267,13 +240,10 @@ func TestDownloaderStreamsBodyLargerThanSniffBuffer(t *testing.T) {
 
 	d, c := newTestDownloader(t, ts.Client(), 1<<20)
 	url := ts.URL + "/song"
-	if err := d.fetch(context.Background(), url, cacheKey(url)); err != nil {
-		t.Fatalf("fetch: %v", err)
-	}
+	require.NoError(t, d.fetch(context.Background(), url, cacheKey(url)), "fetch")
 	data, err := os.ReadFile(c.path(cacheKey(url)))
-	if err != nil || string(data) != audio {
-		t.Errorf("cached content mismatch (%d bytes, err %v); want %d bytes", len(data), err, len(audio))
-	}
+	require.NoError(t, err)
+	assert.Equal(t, audio, string(data), "cached content mismatch")
 }
 
 func newJSONFailureEnv(t *testing.T, handler http.HandlerFunc) (*testEnv, *httptest.Server) {
@@ -305,9 +275,7 @@ func TestStreamFailureSurfacesInnerServerError(t *testing.T) {
 		},
 	)
 
-	if err := env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/x"}}, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/x"}}, 0), "Play")
 	waitFor(t, env.p, "playback started", func(s State) bool { return s.Playing })
 
 	env.mpv.EndFile("error")
@@ -320,13 +288,14 @@ func TestStreamFailureSurfacesInnerServerError(t *testing.T) {
 		},
 	)
 	for _, secret := range []string{"SECRETTOKEN", "SECRETALT", "https://", "music.example.com"} {
-		if strings.Contains(st.Error, secret) {
-			t.Errorf("State.Error leaks %q: %q", secret, st.Error)
-		}
+		assert.NotContains(t, st.Error, secret, "State.Error leaks a secret")
 	}
-	if !strings.HasPrefix(st.Error, "playback failed: ") {
-		t.Errorf("State.Error = %q, want playback-failed prefix", st.Error)
-	}
+	assert.True(
+		t,
+		strings.HasPrefix(st.Error, "playback failed: "),
+		"State.Error = %q, want playback-failed prefix",
+		st.Error,
+	)
 }
 
 func TestFailureProbeCannotOverwriteNewerState(t *testing.T) {
@@ -374,21 +343,17 @@ func TestFailureProbeCannotOverwriteNewerState(t *testing.T) {
 		{ID: "1", URL: ts.URL + "/t1"},
 		{ID: "2", URL: ts.URL + "/t2"},
 	}
-	if err := env.p.Play(context.Background(), tracks, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, env.p.Play(context.Background(), tracks, 0), "Play")
 	waitFor(t, env.p, "playback started", func(s State) bool { return s.Playing })
 	env.mpv.EndFile("error")
 	select {
 	case <-entered:
 	case <-time.After(3 * time.Second):
-		t.Fatal("failure probe never reached the server")
+		require.FailNow(t, "failure probe never reached the server")
 	}
 
 	// A newer load (user Next) fully lands while the probe is in flight.
-	if err := env.p.Next(context.Background()); err != nil {
-		t.Fatalf("Next: %v", err)
-	}
+	require.NoError(t, env.p.Next(context.Background()), "Next")
 	waitFor(
 		t,
 		env.p,
@@ -402,17 +367,14 @@ func TestFailureProbeCannotOverwriteNewerState(t *testing.T) {
 	close(release)
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for time.Now().Before(deadline) {
-		if st := env.p.Snapshot(); st.Error != "" {
-			t.Fatalf("stale diagnosis overwrote newer state: %q", st.Error)
-		}
+		require.Empty(t, env.p.Snapshot().Error, "stale diagnosis overwrote newer state")
 		time.Sleep(10 * time.Millisecond)
 	}
-	if st := env.p.Snapshot(); st.Error != "" || !st.Playing || st.Index != 1 {
-		t.Errorf("newer state disturbed: %+v", st)
-	}
-	if n := badHits.Load(); n != 1 {
-		t.Errorf("gated /bad hits = %d, want 1 (the probe only)", n)
-	}
+	st := env.p.Snapshot()
+	assert.Empty(t, st.Error, "newer state disturbed: %+v", st)
+	assert.True(t, st.Playing, "newer state disturbed: %+v", st)
+	assert.Equal(t, 1, st.Index, "newer state disturbed: %+v", st)
+	assert.Equal(t, int64(1), badHits.Load(), "gated /bad hits (the probe only)")
 }
 
 func TestFailureProbeCannotOverwriteNewerQueueReplacement(t *testing.T) {
@@ -444,34 +406,32 @@ func TestFailureProbeCannotOverwriteNewerQueueReplacement(t *testing.T) {
 		},
 	)
 
-	if err := env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/bad"}}, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/bad"}}, 0), "Play")
 	waitFor(t, env.p, "playback started", func(s State) bool { return s.Playing })
 	env.mpv.EndFile("error")
 	select {
 	case <-entered:
 	case <-time.After(3 * time.Second):
-		t.Fatal("failure probe never reached the server")
+		require.FailNow(t, "failure probe never reached the server")
 	}
 
 	// Replacing the queue starts a new load; the in-flight probe is
 	// cancelled and its result must never be applied.
-	if err := env.p.Play(context.Background(), []Track{{ID: "f", URL: ts.URL + "/fresh.mp3"}}, 0); err != nil {
-		t.Fatalf("Play (replacement): %v", err)
-	}
+	require.NoError(
+		t,
+		env.p.Play(context.Background(), []Track{{ID: "f", URL: ts.URL + "/fresh.mp3"}}, 0),
+		"Play (replacement)",
+	)
 	waitFor(t, env.p, "replacement playing", func(s State) bool { return s.Playing && s.Index == 0 })
 	close(release)
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for time.Now().Before(deadline) {
-		if st := env.p.Snapshot(); st.Error != "" {
-			t.Fatalf("diagnosis from superseded queue leaked into new state: %q", st.Error)
-		}
+		require.Empty(t, env.p.Snapshot().Error, "diagnosis from superseded queue leaked into new state")
 		time.Sleep(10 * time.Millisecond)
 	}
-	if st := env.p.Snapshot(); !st.Playing || st.Error != "" {
-		t.Errorf("replacement state disturbed: %+v", st)
-	}
+	st := env.p.Snapshot()
+	assert.True(t, st.Playing, "replacement state disturbed: %+v", st)
+	assert.Empty(t, st.Error, "replacement state disturbed: %+v", st)
 }
 
 func TestFailureProbeCancelledByStopEvent(t *testing.T) {
@@ -498,15 +458,13 @@ func TestFailureProbeCancelledByStopEvent(t *testing.T) {
 		},
 	)
 
-	if err := env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/bad"}}, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/bad"}}, 0), "Play")
 	waitFor(t, env.p, "playback started", func(s State) bool { return s.Playing })
 	env.mpv.EndFile("error")
 	select {
 	case <-entered:
 	case <-time.After(3 * time.Second):
-		t.Fatal("failure probe never reached the server")
+		require.FailNow(t, "failure probe never reached the server")
 	}
 
 	// mpv confirms the stop (what a Stop command produces): the probe is
@@ -516,14 +474,10 @@ func TestFailureProbeCancelledByStopEvent(t *testing.T) {
 
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for time.Now().Before(deadline) {
-		if st := env.p.Snapshot(); strings.Contains(st.Error, "no such file") {
-			t.Fatalf("diagnosis survived an explicit stop: %q", st.Error)
-		}
+		require.NotContains(t, env.p.Snapshot().Error, "no such file", "diagnosis survived an explicit stop")
 		time.Sleep(10 * time.Millisecond)
 	}
-	if st := env.p.Snapshot(); strings.Contains(st.Error, "no such file") {
-		t.Errorf("diagnosis survived an explicit stop: %q", st.Error)
-	}
+	assert.NotContains(t, env.p.Snapshot().Error, "no such file", "diagnosis survived an explicit stop")
 }
 
 func TestFailureProbeCancelledByPlayerStop(t *testing.T) {
@@ -551,35 +505,27 @@ func TestFailureProbeCancelledByPlayerStop(t *testing.T) {
 		},
 	)
 
-	if err := env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/bad"}}, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/bad"}}, 0), "Play")
 	waitFor(t, env.p, "playback started", func(s State) bool { return s.Playing })
 	env.mpv.EndFile("error")
 	select {
 	case <-entered:
 	case <-time.After(3 * time.Second):
-		t.Fatal("failure probe never reached the server")
+		require.FailNow(t, "failure probe never reached the server")
 	}
 
 	// The player is idle now (mpv parks there after the failed load): no
 	// end-file "stop" will ever arrive, yet the user stops the session.
-	if err := env.p.Stop(context.Background()); err != nil {
-		t.Fatalf("Stop: %v", err)
-	}
+	require.NoError(t, env.p.Stop(context.Background()), "Stop")
 	waitFor(t, env.p, "stopped", func(s State) bool { return !s.Playing && !s.Loading })
 	close(release)
 
 	deadline := time.Now().Add(500 * time.Millisecond)
 	for time.Now().Before(deadline) {
-		if st := env.p.Snapshot(); strings.Contains(st.Error, "no such file") {
-			t.Fatalf("late diagnosis refined a stopped session: %q", st.Error)
-		}
+		require.NotContains(t, env.p.Snapshot().Error, "no such file", "late diagnosis refined a stopped session")
 		time.Sleep(10 * time.Millisecond)
 	}
-	if st := env.p.Snapshot(); strings.Contains(st.Error, "no such file") {
-		t.Errorf("late diagnosis refined a stopped session: %q", st.Error)
-	}
+	assert.NotContains(t, env.p.Snapshot().Error, "no such file", "late diagnosis refined a stopped session")
 }
 
 func TestFailureProbeNotStartedForCachedFile(t *testing.T) {
@@ -597,16 +543,12 @@ func TestFailureProbeNotStartedForCachedFile(t *testing.T) {
 	// Pre-populate the cache so the transition uses the local file.
 	cacheDir := t.TempDir()
 	c, err := newAudioCache(cacheDir, 1<<20, 1<<20)
-	if err != nil {
-		t.Fatalf("newAudioCache: %v", err)
-	}
+	require.NoError(t, err, "newAudioCache")
 	url := ts.URL + "/x"
 	key := cacheKey(url)
 	tmp := c.newTmpFile(key)
 	writeFile(t, tmp, "CACHEDAUDIO")
-	if err := c.finalize(key, tmp); err != nil {
-		t.Fatalf("finalize: %v", err)
-	}
+	require.NoError(t, c.finalize(key, tmp), "finalize")
 
 	env := newTestPlayer(
 		t,
@@ -615,21 +557,16 @@ func TestFailureProbeNotStartedForCachedFile(t *testing.T) {
 			cfg.Seams.client = ts.Client()
 		},
 	)
-	if err := env.p.Play(context.Background(), []Track{{ID: "x", URL: url}}, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: url}}, 0), "Play")
 	waitFor(t, env.p, "cached file playing", func(s State) bool { return s.Playing })
-	if loads := env.mpv.LoadFiles(); len(loads) != 1 || loads[0] != c.path(key) {
-		t.Fatalf("loadfile target = %v, want cached path", loads)
-	}
+	require.Equal(t, []string{c.path(key)}, env.mpv.LoadFiles(), "loadfile target must be the cached path")
 
 	env.mpv.EndFile("error")
 	waitFor(t, env.p, "generic playback failure", func(s State) bool { return s.Error != "" })
 	deadline := time.Now().Add(300 * time.Millisecond)
 	for time.Now().Before(deadline) {
-		if n := hits.Load(); n > 0 { // no runtime request may hit the server
-			t.Fatalf("cached-file failure must not probe the remote URL (hits=%d)", n)
-		}
+		// No runtime request may hit the server.
+		require.Zero(t, hits.Load(), "cached-file failure must not probe the remote URL")
 		time.Sleep(10 * time.Millisecond)
 	}
 }
@@ -651,16 +588,12 @@ func TestCachedJSONEntryIsPurgedAndStreamsRemotely(t *testing.T) {
 
 	cacheDir := t.TempDir()
 	c, err := newAudioCache(cacheDir, 1<<20, 1<<20)
-	if err != nil {
-		t.Fatalf("newAudioCache: %v", err)
-	}
+	require.NoError(t, err, "newAudioCache")
 	url := ts.URL + "/x"
 	key := cacheKey(url)
 	tmp := c.newTmpFile(key)
 	writeFile(t, tmp, navidromeMissingFileEnvelope)
-	if err := c.finalize(key, tmp); err != nil {
-		t.Fatalf("finalize: %v", err)
-	}
+	require.NoError(t, c.finalize(key, tmp), "finalize")
 
 	env := newTestPlayer(
 		t,
@@ -669,40 +602,27 @@ func TestCachedJSONEntryIsPurgedAndStreamsRemotely(t *testing.T) {
 			cfg.Seams.client = ts.Client()
 		},
 	)
-	if err := env.p.Play(context.Background(), []Track{{ID: "x", URL: url}}, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: url}}, 0), "Play")
 	waitFor(t, env.p, "remote stream playing", func(s State) bool { return s.Playing })
-	loads := env.mpv.LoadFiles()
-	if len(loads) != 1 || loads[0] != url {
-		t.Errorf("loadfile target = %v, want the remote URL (poisoned entry ignored)", loads)
-	}
-	if _, err := os.Stat(c.path(key)); !os.IsNotExist(err) {
-		t.Errorf("poisoned cache entry not removed: %v", err)
-	}
+	assert.Equal(t, []string{url}, env.mpv.LoadFiles(), "loadfile target must be the remote URL (poisoned entry ignored)")
+	_, err = os.Stat(c.path(key))
+	require.ErrorIs(t, err, fs.ErrNotExist, "poisoned cache entry not removed")
 }
 
 func TestIsJSONFile(t *testing.T) {
 	dir := t.TempDir()
 	jsonPath := filepath.Join(dir, "j")
-	if err := os.WriteFile(jsonPath, []byte(navidromeMissingFileEnvelope), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(jsonPath, []byte(navidromeMissingFileEnvelope), 0o600))
 	audioPath := filepath.Join(dir, "a")
-	if err := os.WriteFile(
-		audioPath,
-		append([]byte("RIFF\x24\x00\x00\x00WAVEfmt "), make([]byte, sniffLen)...),
-		0o600,
-	); err != nil {
-		t.Fatal(err)
-	}
-	if !isJSONFile(jsonPath) {
-		t.Error("JSON file not detected")
-	}
-	if isJSONFile(audioPath) {
-		t.Error("audio file misdetected as JSON")
-	}
-	if isJSONFile(filepath.Join(dir, "missing")) {
-		t.Error("missing file misdetected as JSON")
-	}
+	require.NoError(
+		t,
+		os.WriteFile(
+			audioPath,
+			append([]byte("RIFF\x24\x00\x00\x00WAVEfmt "), make([]byte, sniffLen)...),
+			0o600,
+		),
+	)
+	assert.True(t, isJSONFile(jsonPath), "JSON file not detected")
+	assert.False(t, isJSONFile(audioPath), "audio file misdetected as JSON")
+	assert.False(t, isJSONFile(filepath.Join(dir, "missing")), "missing file misdetected as JSON")
 }

@@ -87,7 +87,7 @@ func waitFor(t *testing.T, p *Player, desc string, cond func(State) bool) State 
 			return st
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s; state=%+v", desc, st)
+			require.FailNowf(t, "timed out waiting for %s; state=%+v", desc, st)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -102,7 +102,7 @@ func waitForCacheHit(t *testing.T, p *Player, url string) string {
 			return path
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for cache file %s", path)
+			require.FailNowf(t, "timed out waiting for cache file %s", path)
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -549,7 +549,7 @@ func drainOne(t *testing.T, ch <-chan struct{}) {
 	case _, ok := <-ch:
 		require.True(t, ok, "updates channel closed")
 	case <-time.After(3 * time.Second):
-		t.Fatal("no update token received")
+		require.FailNow(t, "no update token received")
 	}
 }
 
@@ -585,7 +585,7 @@ func TestCloseCleansUpAndRejectsFurtherCalls(t *testing.T) {
 	select {
 	case <-env.proc.Done():
 	default:
-		t.Error("mpv process not stopped after Close")
+		assert.Fail(t, "mpv process not stopped after Close")
 	}
 	assert.NoDirExists(t, sockDir, "fallback socket dir")
 	assert.NoFileExists(t, p.socketPath, "socket file")
@@ -601,7 +601,7 @@ func TestCloseCleansUpAndRejectsFurtherCalls(t *testing.T) {
 			}
 			continue
 		case <-time.After(3 * time.Second):
-			t.Fatal("Updates channel not closed after Close")
+			require.FailNow(t, "Updates channel not closed after Close")
 		}
 		break
 	}
@@ -721,7 +721,7 @@ func TestRealUnixSocketTransport(t *testing.T) {
 		require.True(t, ok, "fake mpv never accepted the connection")
 		mpv = f
 	case <-time.After(3 * time.Second):
-		t.Fatal("timeout waiting for fake mpv accept")
+		require.FailNow(t, "timeout waiting for fake mpv accept")
 	}
 	env.mpv = mpv
 	t.Cleanup(func() { mpv.conn.Close() })

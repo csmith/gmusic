@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io/fs"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // requireMPV returns the mpv binary for the integration tests, which run the
@@ -52,9 +56,7 @@ func newIntegrationPlayer(t *testing.T, opts Options) *Player {
 	s := defaultSeams(defaultTuning())
 	s.extraArgs = []string{"--ao=null"} // no audio device needed
 	p, err := newPlayer(context.Background(), opts, s)
-	if err != nil {
-		t.Fatalf("newPlayer (real mpv): %v", err)
-	}
+	require.NoError(t, err, "newPlayer (real mpv)")
 	t.Cleanup(func() { p.Close() })
 	return p
 }
@@ -85,9 +87,7 @@ func TestIntegrationPlayPauseVolumeNextEOFTeardown(t *testing.T) {
 	ctx := context.Background()
 
 	// Play: real mpv loads over HTTP and reports progress via IPC.
-	if err := p.Play(ctx, tracks, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, p.Play(ctx, tracks, 0), "Play")
 	waitFor(
 		t,
 		p,
@@ -102,30 +102,20 @@ func TestIntegrationPlayPauseVolumeNextEOFTeardown(t *testing.T) {
 	waitFor(t, p, "muted startup (Options.Volume 0)", func(s State) bool { return s.Volume == 0 })
 
 	// Pause freezes progress; unpause resumes.
-	if err := p.Pause(ctx); err != nil {
-		t.Fatalf("Pause: %v", err)
-	}
+	require.NoError(t, p.Pause(ctx), "Pause")
 	waitFor(t, p, "paused", func(s State) bool { return s.Paused })
 	frozen := p.Snapshot().Position
 	time.Sleep(400 * time.Millisecond)
-	if adv := p.Snapshot().Position - frozen; adv > 0.2 {
-		t.Errorf("position advanced %vs while paused", adv)
-	}
-	if err := p.Pause(ctx); err != nil {
-		t.Fatalf("Pause: %v", err)
-	}
+	assert.LessOrEqual(t, p.Snapshot().Position-frozen, 0.2, "position advanced while paused")
+	require.NoError(t, p.Pause(ctx), "Pause")
 	waitFor(t, p, "resumed", func(s State) bool { return !s.Paused })
 
 	// Volume round-trips through real IPC.
-	if err := p.SetVolume(ctx, 50); err != nil {
-		t.Fatalf("SetVolume: %v", err)
-	}
+	require.NoError(t, p.SetVolume(ctx, 50), "SetVolume")
 	waitFor(t, p, "volume 50", func(s State) bool { return s.Volume == 50 })
 
 	// Next switches to track B (a replacement, must not double-skip).
-	if err := p.Next(ctx); err != nil {
-		t.Fatalf("Next: %v", err)
-	}
+	require.NoError(t, p.Next(ctx), "Next")
 	waitFor(
 		t,
 		p,
@@ -144,22 +134,17 @@ func TestIntegrationPlayPauseVolumeNextEOFTeardown(t *testing.T) {
 			return !s.Playing && !s.Loading && s.Index == 1
 		},
 	)
-	if st := p.Snapshot(); st.Error != "" {
-		t.Errorf("unexpected Error: %q", st.Error)
-	}
+	assert.Empty(t, p.Snapshot().Error, "unexpected Error")
 
 	// Teardown: Close stops and reaps the real mpv process.
-	if err := p.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
+	require.NoError(t, p.Close(), "Close")
 	select {
 	case <-p.proc.Done():
 	default:
-		t.Fatal("mpv process still running after Close")
+		require.FailNow(t, "mpv process still running after Close")
 	}
-	if _, err := os.Stat(p.socketPath); !os.IsNotExist(err) {
-		t.Errorf("IPC socket left behind: %v", err)
-	}
+	_, err := os.Stat(p.socketPath)
+	require.ErrorIs(t, err, fs.ErrNotExist, "IPC socket left behind")
 }
 
 func TestIntegrationSubsonicJSONFailureEndToEnd(t *testing.T) {
@@ -202,9 +187,7 @@ func TestIntegrationSubsonicJSONFailureEndToEnd(t *testing.T) {
 		bad,
 		{ID: "2", URL: ts.URL + "/t2"},
 	}
-	if err := p.Play(context.Background(), tracks, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, p.Play(context.Background(), tracks, 0), "Play")
 	waitFor(
 		t,
 		p,
@@ -217,15 +200,12 @@ func TestIntegrationSubsonicJSONFailureEndToEnd(t *testing.T) {
 	// Prefetch fetched the good next track but must have refused to cache
 	// the JSON failure response for /bad.
 	_ = waitForCacheHit(t, p, tracks[2].URL)
-	if _, err := os.Stat(p.cache.path(cacheKey(bad.URL))); !os.IsNotExist(err) {
-		t.Errorf("JSON failure response cached as audio: %v", err)
-	}
+	_, err := os.Stat(p.cache.path(cacheKey(bad.URL)))
+	require.ErrorIs(t, err, fs.ErrNotExist, "JSON failure response cached as audio")
 
 	// Transition onto the broken track: mpv fails to demux the JSON, and
 	// the diagnosis probe refines the error with the server's message.
-	if err := p.Next(context.Background()); err != nil {
-		t.Fatalf("Next: %v", err)
-	}
+	require.NoError(t, p.Next(context.Background()), "Next")
 	st := waitFor(
 		t,
 		p,
@@ -234,18 +214,13 @@ func TestIntegrationSubsonicJSONFailureEndToEnd(t *testing.T) {
 			return strings.Contains(s.Error, "no such file or directory")
 		},
 	)
-	if strings.Contains(st.Error, "http") || strings.Contains(st.Error, ts.URL) {
-		t.Errorf("State.Error leaks the stream URL: %q", st.Error)
-	}
-	if st.Playing || st.Loading || st.Index != 1 {
-		t.Errorf("unexpected state after failure: %+v", st)
-	}
-	if n := badHits.Load(); n < 2 {
-		t.Errorf("/bad hits = %d, want at least prefetch + playback attempt", n)
-	}
-	if err := p.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
+	assert.NotContains(t, st.Error, "http", "State.Error leaks the stream URL")
+	assert.NotContains(t, st.Error, ts.URL, "State.Error leaks the stream URL")
+	assert.False(t, st.Playing, "unexpected state after failure: %+v", st)
+	assert.False(t, st.Loading, "unexpected state after failure: %+v", st)
+	assert.Equal(t, 1, st.Index, "unexpected state after failure: %+v", st)
+	assert.GreaterOrEqual(t, badHits.Load(), int64(2), "/bad hits, want at least prefetch + playback attempt")
+	require.NoError(t, p.Close(), "Close")
 }
 
 // pcmSamples renders the raw mono 16-bit 8kHz PCM payload.
@@ -390,9 +365,7 @@ func TestIntegrationReplayGainTrackTags(t *testing.T) {
 		{ID: "tagged", URL: ts.URL + "/tagged"},
 		{ID: "plain", URL: ts.URL + "/plain"},
 	}
-	if err := p.Play(context.Background(), tracks, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, p.Play(context.Background(), tracks, 0), "Play")
 	waitFor(
 		t,
 		p,
@@ -403,29 +376,19 @@ func TestIntegrationReplayGainTrackTags(t *testing.T) {
 	)
 
 	data, err := p.testGetProperty("track-list/0/replaygain-track-gain")
-	if err != nil {
-		t.Fatalf("tagged track must expose its replaygain track gain: %v", err)
-	}
-	gain, perr := strconv.ParseFloat(string(data), 64)
-	if perr != nil {
-		t.Fatalf("replaygain-track-gain = %q: %v", data, perr)
-	}
-	if gain != -6.0 {
-		t.Errorf("replaygain-track-gain = %v, want -6.0", gain)
-	}
+	require.NoError(t, err, "tagged track must expose its replaygain track gain")
+	gain, err := strconv.ParseFloat(string(data), 64)
+	require.NoError(t, err, "replaygain-track-gain = %q", data)
+	assert.InDelta(t, -6.0, gain, 0, "replaygain-track-gain")
 	peakData, err := p.testGetProperty("track-list/0/replaygain-track-peak")
-	if err != nil {
-		t.Fatalf("tagged track must expose its replaygain track peak: %v", err)
-	}
-	if peak, perr := strconv.ParseFloat(string(peakData), 64); perr != nil || peak != 0.5 {
-		t.Errorf("replaygain-track-peak = %q (%v), want 0.5", peakData, perr)
-	}
+	require.NoError(t, err, "tagged track must expose its replaygain track peak")
+	peak, err := strconv.ParseFloat(string(peakData), 64)
+	require.NoError(t, err, "replaygain-track-peak = %q", peakData)
+	assert.InDelta(t, 0.5, peak, 0, "replaygain-track-peak")
 
 	// Untagged track: no ReplayGain data at all (and with the pinned 0 dB
 	// fallback, no attenuation); playback continues cleanly.
-	if err := p.Next(context.Background()); err != nil {
-		t.Fatalf("Next: %v", err)
-	}
+	require.NoError(t, p.Next(context.Background()), "Next")
 	waitFor(
 		t,
 		p,
@@ -434,9 +397,8 @@ func TestIntegrationReplayGainTrackTags(t *testing.T) {
 			return s.Index == 1 && s.Playing && !s.Loading
 		},
 	)
-	if _, err := p.testGetProperty("track-list/0/replaygain-track-gain"); err == nil {
-		t.Error("untagged track unexpectedly exposes a replaygain track gain")
-	}
+	_, err = p.testGetProperty("track-list/0/replaygain-track-gain")
+	require.Error(t, err, "untagged track unexpectedly exposes a replaygain track gain")
 	waitFor(
 		t,
 		p,
@@ -445,9 +407,7 @@ func TestIntegrationReplayGainTrackTags(t *testing.T) {
 			return s.Position > 0.2
 		},
 	)
-	if st := p.Snapshot(); st.Error != "" {
-		t.Errorf("unexpected error on untagged playback: %q", st.Error)
-	}
+	assert.Empty(t, p.Snapshot().Error, "unexpected error on untagged playback")
 }
 
 func TestIntegrationPrefetchCacheHitsOverRealHTTP(t *testing.T) {
@@ -483,9 +443,7 @@ func TestIntegrationPrefetchCacheHitsOverRealHTTP(t *testing.T) {
 	}
 	ctx := context.Background()
 
-	if err := p.Play(ctx, tracks, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, p.Play(ctx, tracks, 0), "Play")
 	waitFor(
 		t,
 		p,
@@ -498,15 +456,11 @@ func TestIntegrationPrefetchCacheHitsOverRealHTTP(t *testing.T) {
 	// The next two tracks are fully downloaded to the bounded disk cache.
 	path1 := waitForCacheHit(t, p, tracks[1].URL)
 	path2 := waitForCacheHit(t, p, tracks[2].URL)
-	if n := hits.Load(); n != 2 {
-		t.Fatalf("server hits = %d, want 2 (t1+t2 prefetched exactly once)", n)
-	}
+	require.Equal(t, int64(2), hits.Load(), "server hits (t1+t2 prefetched exactly once)")
 
 	// Transition 0→1 is served from the cache: no new HTTP request, and mpv
 	// starts playing almost instantly (Loading resolves without a fetch).
-	if err := p.Next(ctx); err != nil {
-		t.Fatalf("Next: %v", err)
-	}
+	require.NoError(t, p.Next(ctx), "Next")
 	waitFor(
 		t,
 		p,
@@ -515,9 +469,7 @@ func TestIntegrationPrefetchCacheHitsOverRealHTTP(t *testing.T) {
 			return s.Index == 1 && s.Playing && !s.Loading
 		},
 	)
-	if n := hits.Load(); n != 2 {
-		t.Errorf("hits after cache-hit transition = %d, want 2", n)
-	}
+	assert.Equal(t, int64(2), hits.Load(), "hits after cache-hit transition")
 
 	// Natural EOF of t1 advances to t2, also from cache.
 	waitFor(
@@ -528,30 +480,20 @@ func TestIntegrationPrefetchCacheHitsOverRealHTTP(t *testing.T) {
 			return s.Index == 2 && s.Playing && !s.Loading
 		},
 	)
-	if n := hits.Load(); n != 2 {
-		t.Errorf("hits after EOF transition = %d, want 2", n)
-	}
-	for path, want := range map[string][]byte{path1: nil, path2: nil} {
-		if fi, err := os.Stat(path); err != nil || fi.Size() == 0 {
-			t.Errorf("cache file %s missing/empty: %v", path, err)
-		} else {
-			_ = want
-		}
+	assert.Equal(t, int64(2), hits.Load(), "hits after EOF transition")
+	for _, path := range []string{path1, path2} {
+		fi, err := os.Stat(path)
+		require.NoError(t, err, "cache file %s missing", path)
+		assert.NotZero(t, fi.Size(), "cache file %s empty", path)
 	}
 
 	// Natural EOF of t2 ends the queue cleanly.
 	waitFor(t, p, "queue finished", func(s State) bool { return !s.Playing && !s.Loading })
-	if st := p.Snapshot(); st.Error != "" {
-		t.Errorf("unexpected Error: %q", st.Error)
-	}
+	assert.Empty(t, p.Snapshot().Error, "unexpected Error")
 
 	// The cached files live under the caller's cache dir with digest names.
 	for _, path := range []string{path1, path2} {
-		if filepath.Dir(filepath.Dir(path)) != cacheDir {
-			t.Errorf("cached file %s not under %s", path, cacheDir)
-		}
-		if base := filepath.Base(path); len(base) != 64 {
-			t.Errorf("cache file name %q is not a bare digest", base)
-		}
+		assert.Equal(t, cacheDir, filepath.Dir(filepath.Dir(path)), "cached file %s not under the cache dir", path)
+		assert.Len(t, filepath.Base(path), 64, "cache file name is not a bare digest")
 	}
 }

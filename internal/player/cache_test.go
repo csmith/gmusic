@@ -1,13 +1,16 @@
 package player
 
 import (
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCacheKeyIgnoresAuthParamsButRetainsIdentity(t *testing.T) {
@@ -18,66 +21,72 @@ func TestCacheKeyIgnoresAuthParamsButRetainsIdentity(t *testing.T) {
 
 	fresh1 := cacheKey(withAuth("&maxBitRate=320&format=mp3"))
 	fresh2 := cacheKey(stream + "?u=alice&t=NEWTOKEN&s=NEWSALT&v=1.16&c=gmusic&format=mp3&maxBitRate=320")
-	if fresh1 != fresh2 {
-		t.Errorf("fresh salt/token must not change the key:\n %s\n %s", fresh1, fresh2)
-	}
+	assert.Equal(t, fresh1, fresh2, "fresh salt/token must not change the key")
 
 	// Transcoding / rendition params are retained.
-	if k := cacheKey(withAuth("&maxBitRate=128&format=mp3")); k == fresh1 {
-		t.Error("different maxBitRate must produce a different key")
-	}
-	if k := cacheKey(withAuth("&format=raw")); k == fresh1 {
-		t.Error("different format must produce a different key")
-	}
+	assert.NotEqual(
+		t,
+		fresh1,
+		cacheKey(withAuth("&maxBitRate=128&format=mp3")),
+		"different maxBitRate must produce a different key",
+	)
+	assert.NotEqual(t, fresh1, cacheKey(withAuth("&format=raw")), "different format must produce a different key")
 	// Track identity is retained (path and id).
-	if k := cacheKey("https://nav.example.com/rest/stream/def456?u=alice&t=X&s=Y"); k == fresh1 {
-		t.Error("different track must produce a different key")
-	}
+	assert.NotEqual(
+		t,
+		fresh1,
+		cacheKey("https://nav.example.com/rest/stream/def456?u=alice&t=X&s=Y"),
+		"different track must produce a different key",
+	)
 	// Server isolation.
-	if k := cacheKey("https://other.example.com/rest/stream/abc123?u=alice&t=X&s=Y"); k == fresh1 {
-		t.Error("different server must produce a different key")
-	}
+	assert.NotEqual(
+		t,
+		fresh1,
+		cacheKey("https://other.example.com/rest/stream/abc123?u=alice&t=X&s=Y"),
+		"different server must produce a different key",
+	)
 	// User isolation (query username and basic-auth user info).
-	if k := cacheKey("https://nav.example.com/rest/stream/abc123?u=bob&t=X&s=Y"); k == fresh1 {
-		t.Error("different user must produce a different key")
-	}
-	if cacheKey("https://alice:secret@nav.example.com/rest/stream/abc123") ==
-		cacheKey("https://bob:secret@nav.example.com/rest/stream/abc123") {
-		t.Error("different basic-auth users must produce different keys")
-	}
+	assert.NotEqual(
+		t,
+		fresh1,
+		cacheKey("https://nav.example.com/rest/stream/abc123?u=bob&t=X&s=Y"),
+		"different user must produce a different key",
+	)
+	assert.NotEqual(
+		t,
+		cacheKey("https://alice:secret@nav.example.com/rest/stream/abc123"),
+		cacheKey("https://bob:secret@nav.example.com/rest/stream/abc123"),
+		"different basic-auth users must produce different keys",
+	)
 	// Scheme isolation.
-	if k := cacheKey("http://nav.example.com/rest/stream/abc123?u=alice&t=X&s=Y"); k == fresh1 {
-		t.Error("different scheme must produce a different key")
-	}
+	assert.NotEqual(
+		t,
+		fresh1,
+		cacheKey("http://nav.example.com/rest/stream/abc123?u=alice&t=X&s=Y"),
+		"different scheme must produce a different key",
+	)
 
 	// The key is a bare digest: no credentials, hosts or file names leak.
-	hexRe := regexp.MustCompile(`^[0-9a-f]{64}$`)
 	for _, u := range []string{
 		withAuth("&maxBitRate=320"),
 		"https://alice:SUPERSECRET@nav.example.com/music/secret-file-name.flac",
 		"not a url at all",
 	} {
 		k := cacheKey(u)
-		if !hexRe.MatchString(k) {
-			t.Errorf("key %q for %q is not a bare hex digest", k, u)
-		}
-		if strings.Contains(k, "SECRET") || strings.Contains(k, "alice") || strings.Contains(k, ".flac") {
-			t.Errorf("key %q reveals parts of %q", k, u)
-		}
+		assert.Regexp(t, `^[0-9a-f]{64}$`, k, "key for %q is not a bare hex digest", u)
+		assert.NotContains(t, k, "SECRET", "key reveals parts of %q", u)
+		assert.NotContains(t, k, "alice", "key reveals parts of %q", u)
+		assert.NotContains(t, k, ".flac", "key reveals parts of %q", u)
 	}
 }
 
 func TestSanitizeURLQueryStripsCredentialsOnly(t *testing.T) {
 	out := sanitizeURLQuery(url.Values{"u": {"alice"}, "t": {"tok"}, "s": {"salt"}, "id": {"42"}, "format": {"mp3"}})
-	if _, ok := out["t"]; ok {
-		t.Error("t (token) should be stripped")
-	}
-	if _, ok := out["s"]; ok {
-		t.Error("s (salt) should be stripped")
-	}
-	if out.Get("u") != "alice" || out.Get("id") != "42" || out.Get("format") != "mp3" {
-		t.Errorf("non-auth params lost: %v", out)
-	}
+	assert.NotContains(t, out, "t", "t (token) should be stripped")
+	assert.NotContains(t, out, "s", "s (salt) should be stripped")
+	assert.Equal(t, "alice", out.Get("u"), "non-auth params lost: %v", out)
+	assert.Equal(t, "42", out.Get("id"), "non-auth params lost: %v", out)
+	assert.Equal(t, "mp3", out.Get("format"), "non-auth params lost: %v", out)
 }
 
 func TestSanitizerRedactsURLsAndPaths(t *testing.T) {
@@ -118,20 +127,14 @@ func TestSanitizerRedactsURLsAndPaths(t *testing.T) {
 	}
 	for _, c := range cases {
 		got := sanitize(c.in)
-		if !strings.Contains(got, c.wantSub) {
-			t.Errorf("sanitize(%q) = %q, want it to contain %q", c.in, got, c.wantSub)
-		}
-		if strings.Contains(got, c.wantAbsent) {
-			t.Errorf("sanitize(%q) = %q, leaks %q", c.in, got, c.wantAbsent)
-		}
+		assert.Contains(t, got, c.wantSub, "sanitize(%q)", c.in)
+		assert.NotContains(t, got, c.wantAbsent, "sanitize(%q) leaks", c.in)
 	}
 }
 
 func TestCacheEvictionBoundAndActiveProtection(t *testing.T) {
 	c, err := newAudioCache(t.TempDir(), 1<<20, 60)
-	if err != nil {
-		t.Fatalf("newAudioCache: %v", err)
-	}
+	require.NoError(t, err, "newAudioCache")
 	old := filepath.Join(c.filesDir, "old")
 	fresh := filepath.Join(c.filesDir, "fresh")
 	writeFile(t, old, strings.Repeat("a", 40))
@@ -142,32 +145,26 @@ func TestCacheEvictionBoundAndActiveProtection(t *testing.T) {
 	// survive; "fresh" goes.
 	c.setActive("old")
 	c.evict()
-	if _, err := os.Stat(old); err != nil {
-		t.Errorf("active cached track was evicted: %v", err)
-	}
-	if _, err := os.Stat(fresh); !os.IsNotExist(err) {
-		t.Errorf("fresh file should have been evicted: %v", err)
-	}
+	_, err = os.Stat(old)
+	require.NoError(t, err, "active cached track was evicted")
+	_, err = os.Stat(fresh)
+	require.ErrorIs(t, err, fs.ErrNotExist, "fresh file should have been evicted")
 
 	// No longer active: "old" becomes evictable.
 	after := filepath.Join(c.filesDir, "after")
 	writeFile(t, after, strings.Repeat("c", 40))
 	c.setActive("")
 	c.evict()
-	if _, err := os.Stat(old); !os.IsNotExist(err) {
-		t.Errorf("old file should have been evicted once inactive: %v", err)
-	}
-	if _, err := os.Stat(after); err != nil {
-		t.Errorf("newest file must be kept: %v", err)
-	}
+	_, err = os.Stat(old)
+	require.ErrorIs(t, err, fs.ErrNotExist, "old file should have been evicted once inactive")
+	_, err = os.Stat(after)
+	require.NoError(t, err, "newest file must be kept")
 }
 
 func TestTmpCleanupRemovesStalePartials(t *testing.T) {
 	dir := t.TempDir()
 	c, err := newAudioCache(dir, 1<<20, 1<<30)
-	if err != nil {
-		t.Fatalf("newAudioCache: %v", err)
-	}
+	require.NoError(t, err, "newAudioCache")
 	stale := filepath.Join(c.tmpDir, "stale.part")
 	recent := filepath.Join(c.tmpDir, "recent.part")
 	writeFile(t, stale, "x")
@@ -176,51 +173,35 @@ func TestTmpCleanupRemovesStalePartials(t *testing.T) {
 
 	// A fresh instance cleans stale partials but leaves recent ones.
 	c2, err := newAudioCache(dir, 1<<20, 1<<30)
-	if err != nil {
-		t.Fatalf("newAudioCache: %v", err)
-	}
-	if _, err := os.Stat(stale); !os.IsNotExist(err) {
-		t.Errorf("stale tmp file should be removed: %v", err)
-	}
-	if _, err := os.Stat(recent); err != nil {
-		t.Errorf("recent tmp file should be kept: %v", err)
-	}
+	require.NoError(t, err, "newAudioCache")
+	_, err = os.Stat(stale)
+	require.ErrorIs(t, err, fs.ErrNotExist, "stale tmp file should be removed")
+	_, err = os.Stat(recent)
+	require.NoError(t, err, "recent tmp file should be kept")
 	_ = c2
 }
 
 func TestFinalizeIsAtomicRenameIntoFiles(t *testing.T) {
 	c, err := newAudioCache(t.TempDir(), 1<<20, 1<<30)
-	if err != nil {
-		t.Fatalf("newAudioCache: %v", err)
-	}
+	require.NoError(t, err, "newAudioCache")
 	tmp := c.newTmpFile("key1")
 	writeFile(t, tmp, "audio-bytes")
-	if err := c.finalize("key1", tmp); err != nil {
-		t.Fatalf("finalize: %v", err)
-	}
+	require.NoError(t, c.finalize("key1", tmp), "finalize")
 	got, ok := c.peek("key1")
-	if !ok {
-		t.Fatal("finalized file not visible in cache")
-	}
+	require.True(t, ok, "finalized file not visible in cache")
 	data, err := os.ReadFile(got)
-	if err != nil || string(data) != "audio-bytes" {
-		t.Fatalf("cached content = %q, %v", data, err)
-	}
-	if _, err := os.Stat(tmp); !os.IsNotExist(err) {
-		t.Errorf("tmp file should be gone after rename: %v", err)
-	}
+	require.NoError(t, err)
+	require.Equal(t, "audio-bytes", string(data), "cached content")
+	_, err = os.Stat(tmp)
+	require.ErrorIs(t, err, fs.ErrNotExist, "tmp file should be gone after rename")
 }
 
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
-		t.Fatalf("write %s: %v", path, err)
-	}
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600), "write %s", path)
 }
 
 func stampMtime(t *testing.T, path string, mod time.Time) {
 	t.Helper()
-	if err := os.Chtimes(path, mod, mod); err != nil {
-		t.Fatalf("chtimes %s: %v", path, err)
-	}
+	require.NoError(t, os.Chtimes(path, mod, mod), "chtimes %s", path)
 }

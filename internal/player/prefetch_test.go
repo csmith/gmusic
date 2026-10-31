@@ -188,7 +188,7 @@ func TestPrefetchDownloadsOneTrackAtATime(t *testing.T) {
 	select {
 	case <-firstEntered:
 	case <-time.After(3 * time.Second):
-		t.Fatal("first prefetch never started")
+		require.FailNow(t, "first prefetch never started")
 	}
 	time.Sleep(100 * time.Millisecond)
 	assert.Zero(t, secondHits.Load(), "the second track must wait for the first")
@@ -241,7 +241,7 @@ func TestPrefetchCancelledOnQueueReplacement(t *testing.T) {
 	select {
 	case <-slowEntered:
 	case <-time.After(3 * time.Second):
-		t.Fatal("slow download never started")
+		require.FailNow(t, "slow download never started")
 	}
 
 	// Replacing the queue must cancel the in-flight prefetch generation and
@@ -303,7 +303,7 @@ func TestCloseJoinsPrefetchAndLeavesNoTmpFiles(t *testing.T) {
 			break // a prefetch .part file is open
 		}
 		if time.Now().After(deadline) {
-			t.Fatal("prefetch never created a .part file")
+			require.FailNow(t, "prefetch never created a .part file")
 		}
 		time.Sleep(2 * time.Millisecond)
 	}

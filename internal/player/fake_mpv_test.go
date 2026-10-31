@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 )
 
 // fakeProcess stands in for the mpv executable in unit tests.
@@ -200,7 +202,7 @@ func (f *fakeMPV) closeAndWait(t *testing.T) {
 	select {
 	case <-f.stopped:
 	case <-time.After(3 * time.Second):
-		t.Error("fake mpv serve loop did not exit")
+		assert.Fail(t, "fake mpv serve loop did not exit")
 	}
 }
 
