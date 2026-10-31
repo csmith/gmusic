@@ -69,7 +69,7 @@ func TestMPRISRoundTrip(t *testing.T) {
 	case got := <-ctrl.calls:
 		assert.Equal(t, "next", got)
 	case <-time.After(5 * time.Second):
-		t.Fatal("controller never received the Next command")
+		require.FailNow(t, "controller never received the Next command")
 	}
 
 	// A state change publishes only the changed properties.
@@ -88,7 +88,7 @@ func TestMPRISRoundTrip(t *testing.T) {
 	select {
 	case sig = <-signals:
 	case <-time.After(5 * time.Second):
-		t.Fatal("no PropertiesChanged signal arrived")
+		require.FailNow(t, "no PropertiesChanged signal arrived")
 	}
 	require.Equal(t, ifaceProps+".PropertiesChanged", sig.Name)
 	iface, changed := sig.Body[0].(string), sig.Body[1].(map[string]dbus.Variant)
@@ -111,7 +111,7 @@ func TestMPRISRoundTrip(t *testing.T) {
 	srv.Update()
 	select {
 	case sig := <-signals:
-		t.Fatalf("unexpected extra signal: %v %v", sig.Name, sig.Body)
+		require.FailNowf(t, "unexpected extra signal", "%v %v", sig.Name, sig.Body)
 	case <-time.After(300 * time.Millisecond):
 	}
 
@@ -147,5 +147,5 @@ func waitFor(t *testing.T, what string, fn func() bool) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for %s", what)
+	require.FailNowf(t, "timed out", "waiting for %s", what)
 }

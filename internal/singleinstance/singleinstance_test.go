@@ -100,7 +100,7 @@ func TestNotifyRaisesOwner(t *testing.T) {
 	select {
 	case <-inst.Activations():
 	case <-time.After(soon):
-		t.Fatal("acknowledged raise request never reached the owner")
+		require.FailNow(t, "acknowledged raise request never reached the owner")
 	}
 }
 
@@ -121,7 +121,7 @@ func TestNotifyWaitsForOwnerSocket(t *testing.T) {
 				// A notification must remain pending while the owner starts.
 				select {
 				case err := <-result:
-					t.Fatalf("notification returned before socket publication: %v", err)
+					require.FailNowf(t, "notification returned before socket publication", "err: %v", err)
 				case <-time.After(50 * time.Millisecond):
 				}
 				inst, err := acquireAt(dir)
@@ -131,12 +131,12 @@ func TestNotifyWaitsForOwnerSocket(t *testing.T) {
 				case err := <-result:
 					require.NoError(t, err)
 				case <-time.After(soon):
-					t.Fatal("notification did not finish")
+					require.FailNow(t, "notification did not finish")
 				}
 				select {
 				case <-inst.Activations():
 				default:
-					t.Fatal("activation was not queued")
+					require.FailNow(t, "activation was not queued")
 				}
 			},
 		)
@@ -232,7 +232,7 @@ func TestUnknownCommandRejectedWithoutActivation(t *testing.T) {
 
 	select {
 	case <-inst.Activations():
-		t.Fatal("a rejected command must not raise the window")
+		require.FailNow(t, "a rejected command must not raise the window")
 	case <-time.After(100 * time.Millisecond):
 	}
 }

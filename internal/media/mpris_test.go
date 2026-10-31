@@ -10,6 +10,8 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 // fakeController records transport commands and serves a programmable state.
@@ -60,9 +62,7 @@ func TestTrackObjectPathSanitizesID(t *testing.T) {
 		"token?t=sole!": mprisObjectPath + "/track/token_t_sole_",
 	}
 	for in, want := range cases {
-		if got := string(trackObjectPath(in)); got != want {
-			t.Errorf("trackObjectPath(%q) = %q, want %q", in, got, want)
-		}
+		assert.Equal(t, want, string(trackObjectPath(in)), "trackObjectPath(%q)", in)
 	}
 }
 
@@ -80,29 +80,15 @@ func TestMetadataHasNoURLsOrTokens(t *testing.T) {
 			Duration: 2 * time.Minute,
 		},
 	)
-	if _, ok := m["mpris:url"]; ok {
-		t.Error("metadata contains mpris:url; stream URLs embed auth tokens")
-	}
-	if _, ok := m["mpris:artUrl"]; ok {
-		t.Error("metadata contains mpris:artUrl; the app has no vetted art source")
-	}
+	assert.NotContains(t, m, "mpris:url", "stream URLs embed auth tokens")
+	assert.NotContains(t, m, "mpris:artUrl", "the app has no vetted art source")
 	id, ok := m["mpris:trackid"].Value().(dbus.ObjectPath)
-	if !ok {
-		t.Fatalf("mpris:trackid = %v, want an object path", m["mpris:trackid"].Value())
-	}
-	if containsSecretShape(string(id)) {
-		t.Errorf("mpris:trackid = %q looks like a URL or token", id)
-	}
-	if got := m["mpris:length"].Value(); got != int64(2*time.Minute/time.Microsecond) {
-		t.Errorf("mpris:length = %v, want track duration in microseconds", got)
-	}
-	if got, ok := m["xesam:artist"].Value().([]string); !ok || len(got) != 1 || got[0] != "artist" {
-		t.Errorf("xesam:artist = %v, want [artist]", m["xesam:artist"].Value())
-	}
+	require.True(t, ok, "mpris:trackid = %v, want an object path", m["mpris:trackid"].Value())
+	assert.False(t, containsSecretShape(string(id)), "mpris:trackid = %q looks like a URL or token", id)
+	assert.Equal(t, int64(2*time.Minute/time.Microsecond), m["mpris:length"].Value(), "mpris:length in microseconds")
+	assert.Equal(t, []string{"artist"}, m["xesam:artist"].Value())
 
-	if empty := metadataFor(Track{}); len(empty) != 0 {
-		t.Errorf("metadata for no track = %v, want empty", empty)
-	}
+	assert.Empty(t, metadataFor(Track{}))
 }
 
 // containsSecretShape reports whether s is URL-shaped or carries the t= /
@@ -129,64 +115,34 @@ func TestStatusPropsMapping(t *testing.T) {
 			Position:    2500 * time.Millisecond,
 		},
 	)
-	if got := p["PlaybackStatus"].Value(); got != "Playing" {
-		t.Errorf("PlaybackStatus = %v, want Playing", got)
-	}
-	if got := p["Volume"].Value(); got != 1.0 {
-		t.Errorf("Volume = %v, want 1.0 (clamped)", got)
-	}
-	if got := p["Position"].Value(); got != int64(2500000) {
-		t.Errorf("Position = %v, want 2500000 microseconds", got)
-	}
-	if got := p["CanSeek"].Value(); got != false {
-		t.Errorf("CanSeek = %v, want false (no seek support)", got)
-	}
-	if got := p["CanControl"].Value(); got != true {
-		t.Errorf("CanControl = %v, want true", got)
-	}
+	assert.Equal(t, "Playing", p["PlaybackStatus"].Value())
+	assert.InDelta(t, 1.0, p["Volume"].Value(), 1e-9, "volume is clamped")
+	assert.Equal(t, int64(2500000), p["Position"].Value(), "position in microseconds")
+	assert.Equal(t, false, p["CanSeek"].Value(), "no seek support")
+	assert.Equal(t, true, p["CanControl"].Value())
 
 	zero := statusProps(Status{})
-	if got := zero["PlaybackStatus"].Value(); got != "Stopped" {
-		t.Errorf("PlaybackStatus = %v, want Stopped", got)
-	}
-	if got := zero["Volume"].Value(); got != 0.0 {
-		t.Errorf("Volume = %v, want 0.0", got)
-	}
-	if got := statusProps(Status{State: Paused})["PlaybackStatus"].Value(); got != "Paused" {
-		t.Errorf("PlaybackStatus = %v, want Paused", got)
-	}
+	assert.Equal(t, "Stopped", zero["PlaybackStatus"].Value())
+	assert.InDelta(t, 0.0, zero["Volume"].Value(), 1e-9)
+	assert.Equal(t, "Paused", statusProps(Status{State: Paused})["PlaybackStatus"].Value())
 
 	root := rootProps("gmusic")
-	if got := root["Identity"].Value(); got != "gmusic" {
-		t.Errorf("Identity = %v, want gmusic", got)
-	}
-	if got := root["CanQuit"].Value(); got != false {
-		t.Errorf("CanQuit = %v, want false", got)
-	}
+	assert.Equal(t, "gmusic", root["Identity"].Value())
+	assert.Equal(t, false, root["CanQuit"].Value())
 }
 
 func TestChangedPropsSkipsPositionAndUnchanged(t *testing.T) {
 	before := statusProps(Status{State: Playing, Volume: 30, Position: time.Second})
 	after := statusProps(Status{State: Playing, Volume: 30, Position: 2 * time.Second})
-	if got := changedProps(before, after); len(got) != 0 {
-		t.Errorf("position-only change emitted %v, want nothing", got)
-	}
+	assert.Empty(t, changedProps(before, after), "position-only change must emit nothing")
 
 	after["Volume"] = dbus.MakeVariant(0.4)
 	after["Metadata"] = dbus.MakeVariant(metadataFor(Track{ID: "x"}))
 	got := changedProps(before, after)
-	if len(got) != 2 {
-		t.Fatalf("changed = %v, want exactly Volume and Metadata", got)
-	}
-	if _, ok := got["Volume"]; !ok {
-		t.Error("changed is missing Volume")
-	}
-	if _, ok := got["Metadata"]; !ok {
-		t.Error("changed is missing Metadata")
-	}
-	if _, ok := got["Position"]; ok {
-		t.Error("changed contains Position, which must never be signalled")
-	}
+	require.Len(t, got, 2, "want exactly Volume and Metadata")
+	assert.Contains(t, got, "Volume")
+	assert.Contains(t, got, "Metadata")
+	assert.NotContains(t, got, "Position", "Position must never be signalled")
 }
 
 func TestServerWithoutStartIsInert(t *testing.T) {
@@ -194,13 +150,9 @@ func TestServerWithoutStartIsInert(t *testing.T) {
 	// no-ops (this is the path every ui test exercises).
 	srv := New("gmusic", newFakeController(), testLogger())
 	srv.Update()
-	if srv.Active() {
-		t.Error("server active before Start")
-	}
+	assert.False(t, srv.Active(), "server active before Start")
 	srv.Close()
-	if srv.Active() {
-		t.Error("server active after Close")
-	}
+	assert.False(t, srv.Active(), "server active after Close")
 }
 
 func TestServerCloseIsIdempotent(t *testing.T) {
