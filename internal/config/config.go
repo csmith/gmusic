@@ -44,8 +44,8 @@ func Default() Config {
 	return Config{Volume: DefaultVolume}
 }
 
-// DefaultPath returns the platform-specific location of the config file,
-// e.g. $XDG_CONFIG_HOME/gmusic/config.json on Linux.
+// DefaultPath returns the location of the config file:
+// $XDG_CONFIG_HOME/gmusic/config.json, or ~/.config/gmusic/config.json.
 func DefaultPath() (string, error) {
 	base, err := os.UserConfigDir()
 	if err != nil {

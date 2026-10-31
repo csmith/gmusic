@@ -46,7 +46,7 @@ browse your playlists and play them through local mpv playback in a single
   asynchronously from the server, decoded off the UI thread, and cached; a
   quiet placeholder shows while it loads, when the art is unknown, or when
   the server cannot serve it
-- Global media keys on Linux via MPRIS: play / pause / stop / next /
+- Global media keys via MPRIS: play / pause / stop / next /
   previous work system-wide (desktop shells and `playerctl`), which also
   see the current track's title, artist and album
 - Resume: the playback position is remembered per server account — the
@@ -156,8 +156,3 @@ CI (Forgejo) runs `go build` and `go test` on every push.
   media-key Play then restarts it at the stopped track. Published
   metadata contains only title/artist/album/duration — never stream URLs
   or their auth tokens.
-- gmusic builds its UI with Gio, which is portable, but the shipped
-  configuration targets Linux desktops; on other platforms the MPRIS
-  server is compiled out and everything else behaves the same. Single-
-  instance enforcement is Linux-only too: elsewhere every launch opens
-  its own window.

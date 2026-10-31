@@ -281,7 +281,7 @@ type App struct {
 	settingsOpen bool // the connection form is open over an online session
 	lastSelected int  // detects selection changes to reset table scroll
 
-	// MPRIS media keys (Linux); inert without a session bus and in tests
+	// MPRIS media keys; inert without a session bus and in tests
 	// because only Run starts it.
 	media *media.Server
 }

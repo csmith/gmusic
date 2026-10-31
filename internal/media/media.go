@@ -2,7 +2,6 @@ package media
 
 import (
 	"context"
-	"log/slog"
 	"time"
 )
 
@@ -83,51 +82,4 @@ type Controller interface {
 	Next(ctx context.Context) error
 	// Previous skips back or restarts the current track.
 	Previous(ctx context.Context) error
-}
-
-// Server publishes the app over MPRIS so global media keys, playerctl and
-// desktop shells can control playback. It is best effort: without a session
-// bus, or off Linux, it stays inert. Published metadata never includes
-// stream URLs or auth tokens. All methods are safe for concurrent use and
-// no-ops once the server is closed or inert.
-type Server struct {
-	svc *dbusService
-}
-
-// New creates a server that will claim org.mpris.MediaPlayer2.<identity>.
-// It performs no I/O until Start.
-func New(identity string, ctrl Controller, log *slog.Logger) *Server {
-	if log == nil {
-		log = slog.Default()
-	}
-	return &Server{svc: newService(identity, ctrl, log)}
-}
-
-// Start connects to the session bus and claims the name. Failures are
-// logged and leave the server inert. Idempotent.
-func (s *Server) Start() {
-	if s.svc != nil {
-		s.svc.start()
-	}
-}
-
-// Update re-reads the Controller's Status and emits one PropertiesChanged
-// signal with only the properties that changed since the last call.
-func (s *Server) Update() {
-	if s.svc != nil {
-		s.svc.update()
-	}
-}
-
-// Active reports whether the server owns an MPRIS name on a live bus.
-func (s *Server) Active() bool {
-	return s.svc != nil && s.svc.active()
-}
-
-// Close releases the name, drops the bus connection and cancels any commands
-// still in flight. Idempotent.
-func (s *Server) Close() {
-	if s.svc != nil {
-		s.svc.close()
-	}
 }

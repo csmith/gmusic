@@ -1,5 +1,3 @@
-//go:build linux
-
 package singleinstance
 
 import (

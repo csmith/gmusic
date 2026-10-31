@@ -1,5 +1,3 @@
-//go:build linux
-
 package media
 
 import (
@@ -31,8 +29,12 @@ const (
 	commandTimeout = 10 * time.Second
 )
 
-// dbusService is the Linux implementation behind Server.
-type dbusService struct {
+// Server publishes the app over MPRIS so global media keys, playerctl and
+// desktop shells can control playback. It is best effort: without a session
+// bus it stays inert. Published metadata never includes stream URLs or auth
+// tokens. All methods are safe for concurrent use and no-ops once the server
+// is closed or inert.
+type Server struct {
 	identity string
 	name     string // well-known name: org.mpris.MediaPlayer2.<identity>
 	ctrl     Controller
@@ -48,10 +50,14 @@ type dbusService struct {
 	published map[string]dbus.Variant // last emitted player properties
 }
 
-// newService builds the (inert) service; start does the I/O.
-func newService(identity string, ctrl Controller, log *slog.Logger) *dbusService {
+// New creates a server that will claim org.mpris.MediaPlayer2.<identity>.
+// It performs no I/O until Start.
+func New(identity string, ctrl Controller, log *slog.Logger) *Server {
+	if log == nil {
+		log = slog.Default()
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	return &dbusService{
+	return &Server{
 		identity: identity,
 		name:     mprisNamePrefix + identity,
 		ctrl:     ctrl,
@@ -61,16 +67,17 @@ func newService(identity string, ctrl Controller, log *slog.Logger) *dbusService
 	}
 }
 
-func (s *dbusService) active() bool {
+// Active reports whether the server owns an MPRIS name on a live bus.
+func (s *Server) Active() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.conn != nil
 }
 
-// start connects to the session bus, exports the MPRIS objects and claims
-// the well-known name. Every failure is logged and leaves the service inert;
-// media keys are a convenience, never a requirement.
-func (s *dbusService) start() {
+// Start connects to the session bus, exports the MPRIS objects and claims
+// the well-known name. Every failure is logged and leaves the server inert;
+// media keys are a convenience, never a requirement. Idempotent.
+func (s *Server) Start() {
 	s.startOnce.Do(
 		func() {
 			conn, err := dbus.ConnectSessionBus()
@@ -120,10 +127,11 @@ func (s *dbusService) start() {
 	)
 }
 
-// update diffs the current status against the last published properties and
-// emits one batched PropertiesChanged signal for whatever moved. Inert and
-// race-free without a connection (a failed start never publishes anything).
-func (s *dbusService) update() {
+// Update re-reads the Controller's Status and emits one batched
+// PropertiesChanged signal with only the properties that changed since the
+// last call. Inert and race-free without a connection (a failed Start never
+// publishes anything).
+func (s *Server) Update() {
 	s.mu.Lock()
 	conn := s.conn
 	if conn == nil {
@@ -167,7 +175,9 @@ func changedProps(published, cur map[string]dbus.Variant) map[string]dbus.Varian
 	return changed
 }
 
-func (s *dbusService) close() {
+// Close releases the name, drops the bus connection and cancels any commands
+// still in flight. Idempotent.
+func (s *Server) Close() {
 	s.closeOnce.Do(
 		func() {
 			s.cancel() // release in-flight command goroutines
@@ -185,7 +195,7 @@ func (s *dbusService) close() {
 
 // dispatch hands a transport command to the controller on its own goroutine
 // so the D-Bus reply is never delayed by the app's async machinery.
-func (s *dbusService) dispatch(name string, fn func(context.Context) error) {
+func (s *Server) dispatch(name string, fn func(context.Context) error) {
 	go func() {
 		ctx, cancel := context.WithTimeout(s.baseCtx, commandTimeout)
 		defer cancel()
@@ -207,7 +217,7 @@ func (rootIface) Quit() *dbus.Error  { return nil }
 // Each replies immediately and dispatches the command, so a media key press
 // never waits on a wedged mpv.
 type playerIface struct {
-	svc *dbusService
+	svc *Server
 }
 
 func (p *playerIface) Play() *dbus.Error {
@@ -243,7 +253,7 @@ func (p *playerIface) Previous() *dbus.Error {
 // propsIface implements org.freedesktop.DBus.Properties for both MPRIS
 // interfaces. All properties are read-only.
 type propsIface struct {
-	svc *dbusService
+	svc *Server
 }
 
 func (p *propsIface) Get(iface, name string) (dbus.Variant, *dbus.Error) {
