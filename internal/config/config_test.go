@@ -6,21 +6,17 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestLoadMissingFileReturnsDefaults(t *testing.T) {
 	// Parent directory does not exist either.
 	cfg, err := Load(filepath.Join(t.TempDir(), "gmusic", "config.json"))
-	if err != nil {
-		t.Fatalf("Load missing file: got error %v, want nil", err)
-	}
-	want := Config{Volume: DefaultVolume}
-	if cfg != want {
-		t.Errorf("Load missing file: got %+v, want %+v", cfg, want)
-	}
-	if cfg.Volume != 70 {
-		t.Errorf("Volume = %v, want 70", cfg.Volume)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, Config{Volume: DefaultVolume}, cfg)
+	assert.InDelta(t, 70.0, cfg.Volume, 1e-9)
 }
 
 func TestSaveLoadRoundTrip(t *testing.T) {
@@ -31,43 +27,26 @@ func TestSaveLoadRoundTrip(t *testing.T) {
 		Password:  "hunter2",
 		Volume:    42.5,
 	}
-	if err := Save(path, want); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
+	require.NoError(t, Save(path, want), "Save")
 	got, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if got != want {
-		t.Errorf("round trip: got %+v, want %+v", got, want)
-	}
+	require.NoError(t, err, "Load")
+	assert.Equal(t, want, got)
 }
 
 func TestLoadDefaultsPreservedForAbsentFields(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"server_url":"https://x.example"}`), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, []byte(`{"server_url":"https://x.example"}`), 0o600))
 	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.ServerURL != "https://x.example" {
-		t.Errorf("ServerURL = %q, want %q", cfg.ServerURL, "https://x.example")
-	}
-	if cfg.Volume != DefaultVolume {
-		t.Errorf("Volume = %v, want default %v", cfg.Volume, DefaultVolume)
-	}
+	require.NoError(t, err, "Load")
+	assert.Equal(t, "https://x.example", cfg.ServerURL)
+	assert.InDelta(t, float64(DefaultVolume), cfg.Volume, 1e-9)
 }
 
 func TestLoadInvalidJSON(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := Load(path); err == nil {
-		t.Error("Load invalid JSON: got nil error, want error")
-	}
+	require.NoError(t, os.WriteFile(path, []byte("{not json"), 0o600))
+	_, err := Load(path)
+	require.Error(t, err)
 }
 
 func TestSaveLoadRoundTripWithResume(t *testing.T) {
@@ -86,94 +65,57 @@ func TestSaveLoadRoundTripWithResume(t *testing.T) {
 			PositionSecs: 87.5,
 		},
 	}
-	if err := Save(path, want); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
+	require.NoError(t, Save(path, want), "Save")
 	got, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if got.Resume == nil {
-		t.Fatal("Load: resume record lost")
-	}
-	if *got.Resume != *want.Resume {
-		t.Errorf("resume round trip: got %+v, want %+v", *got.Resume, *want.Resume)
-	}
+	require.NoError(t, err, "Load")
+	require.NotNil(t, got.Resume, "resume record lost")
+	assert.Equal(t, *want.Resume, *got.Resume)
 	got.Resume = nil
 	want.Resume = nil
-	if got != want {
-		t.Errorf("rest of config round trip: got %+v, want %+v", got, want)
-	}
+	assert.Equal(t, want, got, "rest of config round trip")
 }
 
 func TestLoadOldConfigHasNoResume(t *testing.T) {
 	// An empty record (rather than nil) would restore playlist "".
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(
-		path,
-		[]byte(`{"server_url":"https://x.example","username":"a","volume":20}`),
-		0o600,
-	); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(
+		t,
+		os.WriteFile(
+			path,
+			[]byte(`{"server_url":"https://x.example","username":"a","volume":20}`),
+			0o600,
+		),
+	)
 	cfg, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if cfg.Resume != nil {
-		t.Errorf("Resume = %+v, want nil for a pre-resume config", cfg.Resume)
-	}
+	require.NoError(t, err, "Load")
+	assert.Nil(t, cfg.Resume)
 }
 
 func TestSaveCreatesPrivateDirectoryAndFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "gmusic", "config.json")
-	if err := Save(path, Config{Username: "a"}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
+	require.NoError(t, Save(path, Config{Username: "a"}), "Save")
 
 	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := fi.Mode().Perm(); got != 0o600 {
-		t.Errorf("file mode = %o, want 600", got)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm(), "file mode")
 	di, err := os.Stat(filepath.Dir(path))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := di.Mode().Perm(); got != 0o700 {
-		t.Errorf("dir mode = %o, want 700", got)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o700), di.Mode().Perm(), "dir mode")
 }
 
 func TestSaveTightensLooseExistingPermissions(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "gmusic")
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.MkdirAll(dir, 0o755))
 	path := filepath.Join(dir, "config.json")
-	if err := os.WriteFile(path, []byte(`{}`), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(path, []byte(`{}`), 0o644))
 
-	if err := Save(path, Config{Username: "a"}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
+	require.NoError(t, Save(path, Config{Username: "a"}), "Save")
 	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := fi.Mode().Perm(); got != 0o600 {
-		t.Errorf("file mode = %o, want 600", got)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm(), "file mode")
 	di, err := os.Stat(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := di.Mode().Perm(); got != 0o700 {
-		t.Errorf("dir mode = %o, want 700", got)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o700), di.Mode().Perm(), "dir mode")
 }
 
 func TestSaveAtomicOverwrite(t *testing.T) {
@@ -181,68 +123,40 @@ func TestSaveAtomicOverwrite(t *testing.T) {
 	path := filepath.Join(dir, "config.json")
 
 	first := Config{ServerURL: "https://old.example", Username: "old", Password: "old-pass", Volume: 10}
-	if err := Save(path, first); err != nil {
-		t.Fatalf("first Save: %v", err)
-	}
+	require.NoError(t, Save(path, first), "first Save")
 	second := Config{ServerURL: "https://new.example", Username: "new", Password: "new-pass", Volume: 80}
-	if err := Save(path, second); err != nil {
-		t.Fatalf("second Save: %v", err)
-	}
+	require.NoError(t, Save(path, second), "second Save")
 
 	got, err := Load(path)
-	if err != nil {
-		t.Fatalf("Load: %v", err)
-	}
-	if got != second {
-		t.Errorf("after overwrite: got %+v, want %+v", got, second)
-	}
-	if got == first {
-		t.Error("old config survived overwrite")
-	}
+	require.NoError(t, err, "Load")
+	assert.Equal(t, second, got, "after overwrite")
+	assert.NotEqual(t, first, got, "old config survived overwrite")
 
 	// Atomic save must not leave temporary files behind.
 	entries, err := os.ReadDir(dir)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}
-	if len(names) != 1 || names[0] != "config.json" {
-		t.Errorf("dir entries after overwrite = %v, want [config.json]", names)
-	}
+	assert.Equal(t, []string{"config.json"}, names, "dir entries after overwrite")
 
 	fi, err := os.Stat(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := fi.Mode().Perm(); got != 0o600 {
-		t.Errorf("file mode after overwrite = %o, want 600", got)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm(), "file mode after overwrite")
 }
 
 func TestSaveProducesValidJSONOnDisk(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := Save(path, Config{ServerURL: "https://x", Volume: 55}); err != nil {
-		t.Fatalf("Save: %v", err)
-	}
+	require.NoError(t, Save(path, Config{ServerURL: "https://x", Volume: 55}), "Save")
 	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	var raw map[string]any
-	if err := json.Unmarshal(data, &raw); err != nil {
-		t.Fatalf("on-disk JSON is not valid: %v", err)
-	}
+	require.NoError(t, json.Unmarshal(data, &raw), "on-disk JSON is not valid")
 	for _, key := range []string{"server_url", "username", "password", "volume"} {
-		if _, ok := raw[key]; !ok {
-			t.Errorf("on-disk JSON missing key %q", key)
-		}
+		assert.Contains(t, raw, key, "on-disk JSON missing key")
 	}
-	if !strings.HasSuffix(string(data), "\n") {
-		t.Error("on-disk JSON does not end with a newline")
-	}
+	assert.True(t, strings.HasSuffix(string(data), "\n"), "on-disk JSON does not end with a newline")
 }
 
 func TestDefaultPath(t *testing.T) {
@@ -250,7 +164,11 @@ func TestDefaultPath(t *testing.T) {
 	if err != nil {
 		t.Skipf("no user config dir in this environment: %v", err)
 	}
-	if !strings.HasSuffix(path, filepath.Join("gmusic", "config.json")) {
-		t.Errorf("DefaultPath = %q, want suffix %q", path, filepath.Join("gmusic", "config.json"))
-	}
+	assert.True(
+		t,
+		strings.HasSuffix(path, filepath.Join("gmusic", "config.json")),
+		"DefaultPath = %q, want suffix %q",
+		path,
+		filepath.Join("gmusic", "config.json"),
+	)
 }
