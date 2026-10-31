@@ -2,9 +2,9 @@
 
 Audio playback for the gmusic MVP: drives an **mpv subprocess** over its JSON
 IPC unix socket, with a **hybrid disk prefetch cache** — the current track
-streams straight from its URL while the next two queue tracks download to a
-size-bounded local cache in the background; track transitions prefer the
-cached file. Stdlib only, Linux only. No audio device required for tests
+streams straight from its URL. Once mpv reports that stream buffered, the
+next two queue tracks download one at a time to a size-bounded local cache.
+Track transitions prefer the cached file. Stdlib only, Linux only. No audio device required for tests
 (`--ao=null` is injectable via the unexported `seams`).
 
 ## Public API (fixed contract for the GUI)
@@ -63,7 +63,8 @@ exactly like `SetVolume` — 0 means muted and survives restarts.
   blocks the advance or clears the in-flight marker. stop/redirect/error
   reasons never skip tracks. Track switches zero `Position`/`Duration`
   together with `Index`.
-- **Prefetch**: next 2 tracks, ≤96MiB each, 10min/attempt, 4 attempts with
+- **Prefetch**: next 2 tracks, sequentially, held until the playing remote
+  stream is buffered (`demuxer-cache-idle`), ≤96MiB each, 10min/attempt, 4 attempts with
   exponential backoff (0.75s→10s) for transient failures (network, HTTP
   408/429/5xx); 4xx and size violations are permanent. Atomic via
   `tmp/…part` → `rename` into `files/<key>`. New generation cancels the old

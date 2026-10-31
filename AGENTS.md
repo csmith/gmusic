@@ -66,7 +66,7 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 
 ## Key details
 
-- Gio UI (`gioui.org` v0.10.1) is the GUI toolkit — requires CGO and
+- Gio UI (`gioui.org` v0.10.3) is the GUI toolkit — requires CGO and
   platform graphics libraries to build
 - Single instance per OS user (`internal/singleinstance/`): the first
   launch owns an exclusive flock on `gmusic.lock` under
