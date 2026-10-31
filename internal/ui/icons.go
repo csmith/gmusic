@@ -12,10 +12,9 @@ import (
 	"gioui.org/unit"
 )
 
-// Transport icons are drawn as simple vectors (a triangle here, a bar there)
-// instead of pulling in an icon asset: five shapes, no font-coverage risk,
-// no extra dependency. Coordinates live in a 24-unit space scaled to dp.
-
+// iconKind selects a hand-drawn vector icon. Icons are simple vector shapes
+// instead of an icon asset: no font-coverage risk, no extra dependency.
+// Coordinates live in a 24-unit space scaled to dp.
 type iconKind int
 
 const (
@@ -29,7 +28,9 @@ const (
 	iconStar
 	iconPlus
 	iconDisc
+)
 
+const (
 	iconButtonSizeDp = 36
 	iconSizeDp       = 20
 
@@ -151,7 +152,7 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 		const rIn, rOut, halfW = 5.0, 9.4, 1.35
 		var p clip.Path
 		p.Begin(gtx.Ops)
-		for i := 0; i < 8; i++ {
+		for i := range 8 {
 			ang := float32(i) * (2 * math.Pi / 8)
 			dir := f32.Pt(float32(math.Cos(float64(ang))), float32(math.Sin(float64(ang))))
 			perp := f32.Pt(-dir.Y, dir.X)
@@ -177,7 +178,8 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 			p.CubeTo(
 				f32.Pt(c[0].X*px, c[0].Y*px),
 				f32.Pt(c[1].X*px, c[1].Y*px),
-				f32.Pt(c[2].X*px, c[2].Y*px))
+				f32.Pt(c[2].X*px, c[2].Y*px),
+			)
 		}
 		p.Close()
 		fill(p.End())
