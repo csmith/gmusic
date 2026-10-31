@@ -1,14 +1,14 @@
 //go:build !linux
 
-// Package singleinstance keeps one gmusic window alive per OS user. See
-// the Linux implementation for the full mechanism.
 package singleinstance
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
-// Acquire is only implemented on Linux (kernel flock + unix sockets).
-// Elsewhere gmusic behaves as before: every launch opens its own window.
-// The returned Instance is inert.
+// Acquire returns an inert Instance off Linux, so every launch opens its
+// own window.
 func Acquire() (*Instance, error) {
 	return &Instance{}, nil
 }
