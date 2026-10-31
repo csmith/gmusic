@@ -9,9 +9,13 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// pngBytes encodes a w×h solid image for serving from the fake server.
+// pngBytes encodes a w×h solid image for serving from the fake server. It
+// may stop the test, so call it before the server starts, never from a handler.
 func pngBytes(t *testing.T, w, h int, c color.NRGBA) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
@@ -21,64 +25,45 @@ func pngBytes(t *testing.T, w, h int, c color.NRGBA) []byte {
 		}
 	}
 	var buf strings.Builder
-	if err := png.Encode(&buf, img); err != nil {
-		t.Fatalf("encode png: %v", err)
-	}
+	require.NoError(t, png.Encode(&buf, img), "encode png")
 	return []byte(buf.String())
 }
 
 func TestCoverArtFetchAndDecode(t *testing.T) {
 	var lastQuery = map[string][]string{}
+	body := pngBytes(t, 3, 2, color.NRGBA{R: 1, G: 2, B: 3, A: 0xff})
 	srv := httptest.NewServer(
 		http.HandlerFunc(
 			func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/rest/getCoverArt" {
-					t.Errorf("path = %q, want /rest/getCoverArt", r.URL.Path)
-				}
-				requireAuth(t, r.URL.Query())
+				assert.Equal(t, "/rest/getCoverArt", r.URL.Path)
+				assertAuth(t, r.URL.Query())
 				lastQuery = r.URL.Query()
 				w.Header().Set("Content-Type", "image/png")
-				w.Write(pngBytes(t, 3, 2, color.NRGBA{R: 1, G: 2, B: 3, A: 0xff}))
+				w.Write(body)
 			},
 		),
 	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	img, err := c.CoverArt(context.Background(), "cv-1", 600)
-	if err != nil {
-		t.Fatalf("CoverArt: %v", err)
-	}
-	if got := img.Bounds().Size(); got != image.Pt(3, 2) {
-		t.Errorf("decoded size = %v, want 3x2", got)
-	}
-	if got := lastQuery["id"]; len(got) != 1 || got[0] != "cv-1" {
-		t.Errorf("id query = %v, want [cv-1]", got)
-	}
-	if got := lastQuery["size"]; len(got) != 1 || got[0] != "600" {
-		t.Errorf("size query = %v, want [600]", got)
-	}
+	require.NoError(t, err, "CoverArt")
+	assert.Equal(t, image.Pt(3, 2), img.Bounds().Size(), "decoded size")
+	assert.Equal(t, []string{"cv-1"}, lastQuery["id"], "id query")
+	assert.Equal(t, []string{"600"}, lastQuery["size"], "size query")
 
 	// size 0 omits the parameter entirely.
-	if _, err := c.CoverArt(context.Background(), "cv-1", 0); err != nil {
-		t.Fatalf("CoverArt with size 0: %v", err)
-	}
-	if _, ok := lastQuery["size"]; ok {
-		t.Errorf("size query = %v, want it omitted", lastQuery["size"])
-	}
+	_, err = c.CoverArt(context.Background(), "cv-1", 0)
+	require.NoError(t, err, "CoverArt with size 0")
+	assert.NotContains(t, lastQuery, "size", "size query should be omitted")
 }
 
 func TestCoverArtRequiresID(t *testing.T) {
 	c, err := New("https://music.example.com", testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if _, err := c.CoverArt(context.Background(), "", 300); err == nil {
-		t.Error("CoverArt with empty id: got nil error, want error")
-	}
+	require.NoError(t, err, "New")
+	_, err = c.CoverArt(context.Background(), "", 300)
+	require.Error(t, err)
 }
 
 func TestCoverArtFailures(t *testing.T) {
@@ -95,9 +80,7 @@ func TestCoverArtFailures(t *testing.T) {
 			defer srv.Close()
 			c, _ := New(srv.URL, testUser, testPassword)
 			_, err := c.CoverArt(context.Background(), "cv", 300)
-			if err == nil || !strings.Contains(err.Error(), "500") {
-				t.Errorf("error = %v, want sanitized HTTP status mention", err)
-			}
+			require.ErrorContains(t, err, "500", "want sanitized HTTP status mention")
 		},
 	)
 
@@ -114,28 +97,25 @@ func TestCoverArtFailures(t *testing.T) {
 			defer srv.Close()
 			c, _ := New(srv.URL, testUser, testPassword)
 			_, err := c.CoverArt(context.Background(), "cv", 300)
-			if err == nil || !strings.Contains(err.Error(), "undecodable") {
-				t.Errorf("error = %v, want undecodable-image failure", err)
-			}
+			require.ErrorContains(t, err, "undecodable")
 		},
 	)
 
 	t.Run(
 		"oversized dimensions",
 		func(t *testing.T) {
+			body := pngBytes(t, maxCoverPixels+1, 1, color.NRGBA{A: 0xff})
 			srv := httptest.NewServer(
 				http.HandlerFunc(
 					func(w http.ResponseWriter, r *http.Request) {
-						w.Write(pngBytes(t, maxCoverPixels+1, 1, color.NRGBA{A: 0xff}))
+						w.Write(body)
 					},
 				),
 			)
 			defer srv.Close()
 			c, _ := New(srv.URL, testUser, testPassword)
 			_, err := c.CoverArt(context.Background(), "cv", 0)
-			if err == nil || !strings.Contains(err.Error(), "out of bounds") {
-				t.Errorf("error = %v, want dimension-bounds failure", err)
-			}
+			require.ErrorContains(t, err, "out of bounds", "want dimension-bounds failure")
 		},
 	)
 
@@ -143,31 +123,25 @@ func TestCoverArtFailures(t *testing.T) {
 		"transport error hides the authenticated URL",
 		func(t *testing.T) {
 			var salt, token string
+			body := pngBytes(t, 2, 2, color.NRGBA{A: 0xff})
 			srv := httptest.NewServer(
 				http.HandlerFunc(
 					func(w http.ResponseWriter, r *http.Request) {
 						q := r.URL.Query()
 						salt, token = q.Get("s"), q.Get("t")
-						w.Write(pngBytes(t, 2, 2, color.NRGBA{A: 0xff}))
+						w.Write(body)
 					},
 				),
 			)
 			c, _ := New(srv.URL, testUser, testPassword)
-			if _, err := c.CoverArt(context.Background(), "cv", 300); err != nil {
-				t.Fatalf("initial CoverArt: %v", err)
-			}
-			if salt == "" {
-				t.Fatal("server never saw a request")
-			}
-			srv.Close() // subsequent requests fail at the transport layer
 			_, err := c.CoverArt(context.Background(), "cv", 300)
-			if err == nil {
-				t.Fatal("CoverArt against closed server: got nil error, want error")
-			}
+			require.NoError(t, err, "initial CoverArt")
+			require.NotEmpty(t, salt, "server never saw a request")
+			srv.Close() // subsequent requests fail at the transport layer
+			_, err = c.CoverArt(context.Background(), "cv", 300)
+			require.Error(t, err)
 			for _, secret := range []string{salt, token, testUser, testPassword, srv.URL} {
-				if strings.Contains(err.Error(), secret) {
-					t.Errorf("transport error %q leaks %q", err.Error(), secret)
-				}
+				assert.NotContains(t, err.Error(), secret, "transport error leaks a secret")
 			}
 		},
 	)

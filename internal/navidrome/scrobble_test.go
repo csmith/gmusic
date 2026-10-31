@@ -6,7 +6,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
-	"strings"
 	"testing"
 	"time"
 
@@ -30,7 +29,7 @@ func TestScrobbleSubmissions(t *testing.T) {
 							if !assert.NoError(t, r.ParseForm()) {
 								return
 							}
-							requireAuth(t, r.PostForm)
+							assertAuth(t, r.PostForm)
 							form = r.PostForm
 							respond(t, w, okPayload())
 						},
@@ -53,12 +52,8 @@ func TestScrobbleSubmissions(t *testing.T) {
 
 func TestScrobbleRequiresID(t *testing.T) {
 	c, err := New("https://music.example.com", testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if err := c.Scrobble(context.Background(), "", true); err == nil {
-		t.Error("Scrobble with empty id: got nil error, want error")
-	}
+	require.NoError(t, err, "New")
+	require.Error(t, c.Scrobble(context.Background(), "", true))
 }
 
 func TestScrobbleFailuresAreSanitized(t *testing.T) {
@@ -79,18 +74,11 @@ func TestScrobbleFailuresAreSanitized(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	err = c.Scrobble(context.Background(), "tr-x", true)
-	if err == nil {
-		t.Fatal("Scrobble against API error: got nil error, want error")
-	}
+	require.Error(t, err)
 	msg := err.Error()
-	if !strings.Contains(msg, "70") || !strings.Contains(msg, "not found") {
-		t.Errorf("error %q does not carry the safe code description", msg)
-	}
-	if strings.Contains(msg, testPassword) {
-		t.Errorf("error %q reflects the server message", msg)
-	}
+	assert.Contains(t, msg, "70", "error does not carry the safe code description")
+	assert.Contains(t, msg, "not found", "error does not carry the safe code description")
+	assert.NotContains(t, msg, testPassword, "error reflects the server message")
 }

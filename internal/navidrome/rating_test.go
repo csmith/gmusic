@@ -5,28 +5,27 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
-// requirePostForm asserts the POST form contract the write endpoints use:
+// assertPostForm asserts the POST form contract the write endpoints use:
 // an HTTP POST whose URL query stays empty and whose mandatory auth
-// parameters ride form-encoded in the body.
-func requirePostForm(t *testing.T, r *http.Request) url.Values {
+// parameters ride form-encoded in the body. It never stops the test, so it
+// is safe to call from fake-server handlers; an unparseable body yields an
+// empty form.
+func assertPostForm(t *testing.T, r *http.Request) url.Values {
 	t.Helper()
-	if r.Method != http.MethodPost {
-		t.Errorf("method = %q, want POST", r.Method)
-	}
-	if ct := r.Header.Get("Content-Type"); ct != "application/x-www-form-urlencoded" {
-		t.Errorf("Content-Type = %q, want application/x-www-form-urlencoded", ct)
-	}
-	if n := len(r.URL.Query()); n != 0 {
-		t.Errorf("URL query holds %d parameters, want 0 (secrets stay out of URLs)", n)
-	}
+	assert.Equal(t, http.MethodPost, r.Method)
+	assert.Equal(t, "application/x-www-form-urlencoded", r.Header.Get("Content-Type"))
+	assert.Empty(t, r.URL.Query(), "secrets stay out of URLs")
 	if err := r.ParseForm(); err != nil {
-		t.Fatalf("parse form body: %v", err)
+		assert.Failf(t, "parse form body", "%v", err)
+		return url.Values{}
 	}
-	requireAuth(t, r.PostForm)
+	assertAuth(t, r.PostForm)
 	return r.PostForm
 }
 
@@ -39,10 +38,8 @@ func TestSetRatingSendsFormPOST(t *testing.T) {
 				srv := httptest.NewServer(
 					http.HandlerFunc(
 						func(w http.ResponseWriter, r *http.Request) {
-							if r.URL.Path != "/rest/setRating" {
-								t.Errorf("path = %q, want /rest/setRating", r.URL.Path)
-							}
-							form := requirePostForm(t, r)
+							assert.Equal(t, "/rest/setRating", r.URL.Path)
+							form := assertPostForm(t, r)
 							gotID, gotRating = form.Get("id"), form.Get("rating")
 							respond(t, w, okPayload())
 						},
@@ -51,18 +48,10 @@ func TestSetRatingSendsFormPOST(t *testing.T) {
 				defer srv.Close()
 
 				c, err := New(srv.URL, testUser, testPassword)
-				if err != nil {
-					t.Fatalf("New: %v", err)
-				}
-				if err := c.SetRating(context.Background(), "tr-7", rating); err != nil {
-					t.Fatalf("SetRating: %v", err)
-				}
-				if gotID != "tr-7" {
-					t.Errorf("id = %q, want tr-7", gotID)
-				}
-				if want := string(rune('0' + rating)); gotRating != want {
-					t.Errorf("rating = %q, want %q", gotRating, want)
-				}
+				require.NoError(t, err, "New")
+				require.NoError(t, c.SetRating(context.Background(), "tr-7", rating), "SetRating")
+				assert.Equal(t, "tr-7", gotID)
+				assert.Equal(t, string(rune('0'+rating)), gotRating)
 			},
 		)
 	}
@@ -84,10 +73,8 @@ func TestSetStarredSendsFormPOST(t *testing.T) {
 				srv := httptest.NewServer(
 					http.HandlerFunc(
 						func(w http.ResponseWriter, r *http.Request) {
-							if r.URL.Path != tc.endpoint {
-								t.Errorf("path = %q, want %s", r.URL.Path, tc.endpoint)
-							}
-							gotID = requirePostForm(t, r).Get("id")
+							assert.Equal(t, tc.endpoint, r.URL.Path)
+							gotID = assertPostForm(t, r).Get("id")
 							respond(t, w, okPayload())
 						},
 					),
@@ -95,15 +82,9 @@ func TestSetStarredSendsFormPOST(t *testing.T) {
 				defer srv.Close()
 
 				c, err := New(srv.URL, testUser, testPassword)
-				if err != nil {
-					t.Fatalf("New: %v", err)
-				}
-				if err := c.SetStarred(context.Background(), "tr-7", tc.starred); err != nil {
-					t.Fatalf("SetStarred: %v", err)
-				}
-				if gotID != "tr-7" {
-					t.Errorf("id = %q, want tr-7", gotID)
-				}
+				require.NoError(t, err, "New")
+				require.NoError(t, c.SetStarred(context.Background(), "tr-7", tc.starred), "SetStarred")
+				assert.Equal(t, "tr-7", gotID)
 			},
 		)
 	}
@@ -111,31 +92,19 @@ func TestSetStarredSendsFormPOST(t *testing.T) {
 
 func TestSetRatingValidation(t *testing.T) {
 	c, err := New("https://music.example.com", testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	ctx := context.Background()
-	if err := c.SetRating(ctx, "", 3); err == nil {
-		t.Error("SetRating with empty id: got nil error, want error")
-	}
+	require.Error(t, c.SetRating(ctx, "", 3), "SetRating with empty id")
 	for _, rating := range []int{-1, 6, 100} {
-		if err := c.SetRating(ctx, "tr-1", rating); err == nil {
-			t.Errorf("SetRating with rating %d: got nil error, want error", rating)
-		}
+		require.Error(t, c.SetRating(ctx, "tr-1", rating), "SetRating with rating %d", rating)
 	}
 }
 
 func TestSetStarredValidation(t *testing.T) {
 	c, err := New("https://music.example.com", testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if err := c.SetStarred(context.Background(), "", true); err == nil {
-		t.Error("SetStarred with empty id: got nil error, want error")
-	}
-	if err := c.SetStarred(context.Background(), "", false); err == nil {
-		t.Error("unstar with empty id: got nil error, want error")
-	}
+	require.NoError(t, err, "New")
+	require.Error(t, c.SetStarred(context.Background(), "", true), "SetStarred with empty id")
+	require.Error(t, c.SetStarred(context.Background(), "", false), "unstar with empty id")
 }
 
 func TestRatingEditFailuresAreSanitized(t *testing.T) {
@@ -159,9 +128,7 @@ func TestRatingEditFailuresAreSanitized(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 
 	for name, call := range map[string]func() error{
 		"setRating": func() error { return c.SetRating(context.Background(), "tr-1", 3) },
@@ -172,20 +139,15 @@ func TestRatingEditFailuresAreSanitized(t *testing.T) {
 			name,
 			func(t *testing.T) {
 				err := call()
-				if err == nil {
-					t.Fatal("got nil error, want error")
-				}
+				require.Error(t, err)
 				msg := err.Error()
-				if !strings.Contains(msg, "50") || !strings.Contains(msg, "not authorized") {
-					t.Errorf("error %q does not carry the safe code description", msg)
-				}
+				assert.Contains(t, msg, "50", "error does not carry the safe code description")
+				assert.Contains(t, msg, "not authorized", "error does not carry the safe code description")
 				for _, secret := range []string{testPassword, salt, tok, srv.URL} {
 					if secret == "" {
 						continue
 					}
-					if strings.Contains(msg, secret) {
-						t.Errorf("error %q leaks %q", msg, secret)
-					}
+					assert.NotContains(t, msg, secret, "error leaks a secret")
 				}
 			},
 		)

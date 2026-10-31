@@ -5,7 +5,6 @@ import (
 	"crypto/md5"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -14,6 +13,9 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 const (
@@ -30,9 +32,7 @@ func md5hex(s string) string {
 func respond(t *testing.T, w http.ResponseWriter, inner map[string]any) {
 	t.Helper()
 	w.Header().Set("Content-Type", "application/json")
-	if err := json.NewEncoder(w).Encode(map[string]any{"subsonic-response": inner}); err != nil {
-		t.Errorf("encode response: %v", err)
-	}
+	assert.NoError(t, json.NewEncoder(w).Encode(map[string]any{"subsonic-response": inner}), "encode response")
 }
 
 // okPayload is a minimal successful envelope.
@@ -40,41 +40,28 @@ func okPayload() map[string]any {
 	return map[string]any{"status": "ok", "version": apiVersion}
 }
 
-// requireAuth asserts the mandatory Subsonic auth parameters.
-func requireAuth(t *testing.T, q url.Values) {
+// assertAuth asserts the mandatory Subsonic auth parameters. It never stops
+// the test, so it is safe to call from fake-server handlers.
+func assertAuth(t *testing.T, q url.Values) {
 	t.Helper()
 	salt := q.Get("s")
-	if salt == "" {
-		t.Fatal("missing salt parameter s")
+	if !assert.NotEmpty(t, salt, "missing salt parameter s") {
+		return
 	}
-	if got, want := q.Get("u"), testUser; got != want {
-		t.Errorf("u = %q, want %q", got, want)
-	}
-	if got, want := q.Get("t"), md5hex(testPassword+salt); got != want {
-		t.Errorf("t = %q, want md5(password+salt) = %q", got, want)
-	}
-	if got, want := q.Get("v"), apiVersion; got != want {
-		t.Errorf("v = %q, want %q", got, want)
-	}
-	if got, want := q.Get("c"), clientName; got != want {
-		t.Errorf("c = %q, want %q", got, want)
-	}
-	if got, want := q.Get("f"), "json"; got != want {
-		t.Errorf("f = %q, want %q", got, want)
-	}
+	assert.Equal(t, testUser, q.Get("u"), "u")
+	assert.Equal(t, md5hex(testPassword+salt), q.Get("t"), "t = md5(password+salt)")
+	assert.Equal(t, apiVersion, q.Get("v"), "v")
+	assert.Equal(t, clientName, q.Get("c"), "c")
+	assert.Equal(t, "json", q.Get("f"), "f")
 }
 
 func TestPingOK(t *testing.T) {
 	srv := httptest.NewServer(
 		http.HandlerFunc(
 			func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/rest/ping" {
-					t.Errorf("path = %q, want /rest/ping", r.URL.Path)
-				}
-				if r.Method != http.MethodGet {
-					t.Errorf("method = %q, want GET", r.Method)
-				}
-				requireAuth(t, r.URL.Query())
+				assert.Equal(t, "/rest/ping", r.URL.Path)
+				assert.Equal(t, http.MethodGet, r.Method)
+				assertAuth(t, r.URL.Query())
 				respond(t, w, okPayload())
 			},
 		),
@@ -82,12 +69,8 @@ func TestPingOK(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if err := c.Ping(context.Background()); err != nil {
-		t.Fatalf("Ping: %v", err)
-	}
+	require.NoError(t, err, "New")
+	require.NoError(t, c.Ping(context.Background()), "Ping")
 }
 
 func TestFreshSaltPerRequest(t *testing.T) {
@@ -103,31 +86,19 @@ func TestFreshSaltPerRequest(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	ctx := context.Background()
-	if err := c.Ping(ctx); err != nil {
-		t.Fatalf("first Ping: %v", err)
-	}
-	if err := c.Ping(ctx); err != nil {
-		t.Fatalf("second Ping: %v", err)
-	}
-	if len(salts) != 2 {
-		t.Fatalf("got %d requests, want 2", len(salts))
-	}
-	if salts[0] == salts[1] {
-		t.Errorf("salt reused across requests: %q", salts[0])
-	}
+	require.NoError(t, c.Ping(ctx), "first Ping")
+	require.NoError(t, c.Ping(ctx), "second Ping")
+	require.Len(t, salts, 2)
+	assert.NotEqual(t, salts[0], salts[1], "salt reused across requests")
 }
 
 func TestBasePathSupported(t *testing.T) {
 	srv := httptest.NewServer(
 		http.HandlerFunc(
 			func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/navidrome/rest/ping" {
-					t.Errorf("path = %q, want /navidrome/rest/ping", r.URL.Path)
-				}
+				assert.Equal(t, "/navidrome/rest/ping", r.URL.Path)
 				respond(t, w, okPayload())
 			},
 		),
@@ -135,22 +106,16 @@ func TestBasePathSupported(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(srv.URL+"/navidrome", testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if err := c.Ping(context.Background()); err != nil {
-		t.Fatalf("Ping with base path: %v", err)
-	}
+	require.NoError(t, err, "New")
+	require.NoError(t, c.Ping(context.Background()), "Ping with base path")
 }
 
 func TestPlaylistsSingleton(t *testing.T) {
 	srv := httptest.NewServer(
 		http.HandlerFunc(
 			func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/rest/getPlaylists" {
-					t.Errorf("path = %q, want /rest/getPlaylists", r.URL.Path)
-				}
-				requireAuth(t, r.URL.Query())
+				assert.Equal(t, "/rest/getPlaylists", r.URL.Path)
+				assertAuth(t, r.URL.Query())
 				respond(
 					t,
 					w,
@@ -170,17 +135,11 @@ func TestPlaylistsSingleton(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	got, err := c.Playlists(context.Background())
-	if err != nil {
-		t.Fatalf("Playlists: %v", err)
-	}
+	require.NoError(t, err, "Playlists")
 	want := []Playlist{{ID: "pl-1", Name: "Favourites", SongCount: 12, Duration: 3600}}
-	if len(got) != 1 || got[0] != want[0] {
-		t.Errorf("Playlists = %+v, want %+v", got, want)
-	}
+	assert.Equal(t, want, got)
 }
 
 func TestPlaylistsEmpty(t *testing.T) {
@@ -195,16 +154,10 @@ func TestPlaylistsEmpty(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	got, err := c.Playlists(context.Background())
-	if err != nil {
-		t.Fatalf("Playlists: %v", err)
-	}
-	if len(got) != 0 {
-		t.Errorf("Playlists = %+v, want empty slice", got)
-	}
+	require.NoError(t, err, "Playlists")
+	assert.Empty(t, got)
 }
 
 func TestPlaylistTracksSingletonAndEmpty(t *testing.T) {
@@ -227,14 +180,10 @@ func TestPlaylistTracksSingletonAndEmpty(t *testing.T) {
 				srv := httptest.NewServer(
 					http.HandlerFunc(
 						func(w http.ResponseWriter, r *http.Request) {
-							if r.URL.Path != "/rest/getPlaylist" {
-								t.Errorf("path = %q, want /rest/getPlaylist", r.URL.Path)
-							}
+							assert.Equal(t, "/rest/getPlaylist", r.URL.Path)
 							q := r.URL.Query()
-							requireAuth(t, q)
-							if got, want := q.Get("id"), "pl-1"; got != want {
-								t.Errorf("id = %q, want %q", got, want)
-							}
+							assertAuth(t, q)
+							assert.Equal(t, "pl-1", q.Get("id"))
 							respond(t, w, payload)
 						},
 					),
@@ -242,20 +191,14 @@ func TestPlaylistTracksSingletonAndEmpty(t *testing.T) {
 				defer srv.Close()
 
 				c, err := New(srv.URL, testUser, testPassword)
-				if err != nil {
-					t.Fatalf("New: %v", err)
-				}
+				require.NoError(t, err, "New")
 				got, err := c.Playlist(context.Background(), "pl-1")
-				if err != nil {
-					t.Fatalf("Playlist: %v", err)
-				}
+				require.NoError(t, err, "Playlist")
 				if name == "singleton" {
 					want := Track{ID: "tr-1", Title: "Song B", Artist: "Artist A", Album: "Album X", Duration: 201}
-					if len(got) != 1 || got[0] != want {
-						t.Errorf("Playlist = %+v, want [%+v]", got, want)
-					}
-				} else if len(got) != 0 {
-					t.Errorf("Playlist = %+v, want empty slice", got)
+					assert.Equal(t, []Track{want}, got)
+				} else {
+					assert.Empty(t, got)
 				}
 			},
 		)
@@ -264,60 +207,36 @@ func TestPlaylistTracksSingletonAndEmpty(t *testing.T) {
 
 func TestPlaylistRequiresID(t *testing.T) {
 	c, err := New("https://music.example.com", testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if _, err := c.Playlist(context.Background(), ""); err == nil {
-		t.Error("Playlist with empty id: got nil error, want error")
-	}
+	require.NoError(t, err, "New")
+	_, err = c.Playlist(context.Background(), "")
+	require.Error(t, err)
 }
 
 func TestStreamURL(t *testing.T) {
 	c, err := New("https://music.example.com/nav", testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	raw, err := c.StreamURL("tr-42")
-	if err != nil {
-		t.Fatalf("StreamURL: %v", err)
-	}
+	require.NoError(t, err, "StreamURL")
 	u, err := url.Parse(raw)
-	if err != nil {
-		t.Fatalf("StreamURL result is not a URL: %v", err)
-	}
-	if u.Path != "/nav/rest/stream" {
-		t.Errorf("path = %q, want /nav/rest/stream", u.Path)
-	}
-	if got, want := u.Scheme+"://"+u.Host, "https://music.example.com"; got != want {
-		t.Errorf("base = %q, want %q", got, want)
-	}
-	requireAuth(t, u.Query())
-	if got, want := u.Query().Get("id"), "tr-42"; got != want {
-		t.Errorf("id = %q, want %q", got, want)
-	}
-	if strings.Contains(raw, testPassword) {
-		t.Error("StreamURL contains raw password; token auth expected")
-	}
+	require.NoError(t, err, "StreamURL result is not a URL")
+	assert.Equal(t, "/nav/rest/stream", u.Path)
+	assert.Equal(t, "https://music.example.com", u.Scheme+"://"+u.Host, "base")
+	assertAuth(t, u.Query())
+	assert.Equal(t, "tr-42", u.Query().Get("id"))
+	assert.NotContains(t, raw, testPassword, "token auth expected")
 
 	// A second call must produce a different salt.
 	raw2, err := c.StreamURL("tr-42")
-	if err != nil {
-		t.Fatalf("second StreamURL: %v", err)
-	}
+	require.NoError(t, err, "second StreamURL")
 	u2, _ := url.Parse(raw2)
-	if u.Query().Get("s") == u2.Query().Get("s") {
-		t.Errorf("salt reused across StreamURL calls: %q", u.Query().Get("s"))
-	}
+	assert.NotEqual(t, u.Query().Get("s"), u2.Query().Get("s"), "salt reused across StreamURL calls")
 }
 
 func TestStreamURLRequiresID(t *testing.T) {
 	c, err := New("https://music.example.com", testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if _, err := c.StreamURL(""); err == nil {
-		t.Error("StreamURL with empty id: got nil error, want error")
-	}
+	require.NoError(t, err, "New")
+	_, err = c.StreamURL("")
+	require.Error(t, err)
 }
 
 func TestNewRejectsBadURLs(t *testing.T) {
@@ -337,19 +256,11 @@ func TestNewRejectsBadURLs(t *testing.T) {
 			tc.name,
 			func(t *testing.T) {
 				c, err := New(tc.serverURL, testUser, testPassword)
-				if err == nil {
-					t.Fatalf("New(%q): got nil error, want error", tc.serverURL)
-				}
-				if c != nil {
-					t.Error("New returned non-nil client alongside error")
-				}
-				if !strings.Contains(err.Error(), tc.wantErr) {
-					t.Errorf("error %q does not mention %q", err.Error(), tc.wantErr)
-				}
+				require.Error(t, err)
+				assert.Nil(t, c, "New returned non-nil client alongside error")
+				require.ErrorContains(t, err, tc.wantErr)
 				// Secrets must never leak through construction errors.
-				if strings.Contains(err.Error(), testPassword) {
-					t.Errorf("error %q contains password", err.Error())
-				}
+				assert.NotContains(t, err.Error(), testPassword)
 			},
 		)
 	}
@@ -357,16 +268,11 @@ func TestNewRejectsBadURLs(t *testing.T) {
 
 func TestNewStripsEmbeddedCredentials(t *testing.T) {
 	c, err := New("https://bob:secret@music.example.com", testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	raw, err := c.StreamURL("tr-1")
-	if err != nil {
-		t.Fatalf("StreamURL: %v", err)
-	}
-	if strings.Contains(raw, "bob:") || strings.Contains(raw, "secret@") {
-		t.Errorf("StreamURL %q retains URL userinfo", raw)
-	}
+	require.NoError(t, err, "StreamURL")
+	assert.NotContains(t, raw, "bob:", "StreamURL retains URL userinfo")
+	assert.NotContains(t, raw, "secret@", "StreamURL retains URL userinfo")
 }
 
 func TestServerFailures(t *testing.T) {
@@ -383,16 +289,10 @@ func TestServerFailures(t *testing.T) {
 			defer srv.Close()
 
 			c, err := New(srv.URL, testUser, testPassword)
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
+			require.NoError(t, err, "New")
 			err = c.Ping(context.Background())
-			if err == nil {
-				t.Fatal("Ping against HTTP 500: got nil error, want error")
-			}
-			if !strings.Contains(err.Error(), "500") {
-				t.Errorf("error %q does not mention status 500", err.Error())
-			}
+			require.Error(t, err)
+			require.ErrorContains(t, err, "500")
 		},
 	)
 
@@ -416,22 +316,13 @@ func TestServerFailures(t *testing.T) {
 			defer srv.Close()
 
 			c, err := New(srv.URL, testUser, testPassword)
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
+			require.NoError(t, err, "New")
 			_, err = c.Playlists(context.Background())
-			if err == nil {
-				t.Fatal("Playlists against API error: got nil error, want error")
-			}
-			if !strings.Contains(err.Error(), "40") || !strings.Contains(err.Error(), "wrong username or password") {
-				t.Errorf("error %q does not mention code 40 with its safe description", err.Error())
-			}
-			if strings.Contains(err.Error(), "Wrong credentials") {
-				t.Errorf("error %q reflects server-supplied message", err.Error())
-			}
-			if strings.Contains(err.Error(), testPassword) {
-				t.Errorf("error %q contains password", err.Error())
-			}
+			require.Error(t, err)
+			require.ErrorContains(t, err, "40")
+			require.ErrorContains(t, err, "wrong username or password")
+			assert.NotContains(t, err.Error(), "Wrong credentials", "error reflects server-supplied message")
+			assert.NotContains(t, err.Error(), testPassword)
 		},
 	)
 
@@ -448,12 +339,9 @@ func TestServerFailures(t *testing.T) {
 			defer srv.Close()
 
 			c, err := New(srv.URL, testUser, testPassword)
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
-			if _, err := c.Playlist(context.Background(), "pl-1"); err == nil {
-				t.Fatal("Playlist against malformed JSON: got nil error, want error")
-			}
+			require.NoError(t, err, "New")
+			_, err = c.Playlist(context.Background(), "pl-1")
+			require.Error(t, err)
 		},
 	)
 
@@ -470,12 +358,9 @@ func TestServerFailures(t *testing.T) {
 			defer srv.Close()
 
 			c, err := New(srv.URL, testUser, testPassword)
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
-			if _, err := c.Playlists(context.Background()); err == nil {
-				t.Fatal("Playlists with unexpected status: got nil error, want error")
-			}
+			require.NoError(t, err, "New")
+			_, err = c.Playlists(context.Background())
+			require.Error(t, err)
 		},
 	)
 }
@@ -491,24 +376,16 @@ func TestContextCancellation(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	ctx, cancel := context.WithCancel(context.Background())
 	go func() {
 		time.Sleep(50 * time.Millisecond)
 		cancel()
 	}()
 	err = c.Ping(ctx)
-	if err == nil {
-		t.Fatal("Ping with cancelled context: got nil error, want error")
-	}
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("error %v does not wrap context.Canceled", err)
-	}
-	if strings.Contains(err.Error(), srv.URL) {
-		t.Errorf("cancellation error %q leaks the authenticated request URL", err.Error())
-	}
+	require.Error(t, err)
+	require.ErrorIs(t, err, context.Canceled)
+	assert.NotContains(t, err.Error(), srv.URL, "cancellation error leaks the authenticated request URL")
 }
 
 func TestNetworkErrorHidesURLSecrets(t *testing.T) {
@@ -525,26 +402,17 @@ func TestNetworkErrorHidesURLSecrets(t *testing.T) {
 	)
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	if err := c.Ping(context.Background()); err != nil {
-		t.Fatalf("initial Ping: %v", err)
-	}
-	if salt == "" || tok == "" {
-		t.Fatal("server never captured salt and token")
-	}
+	require.NoError(t, err, "New")
+	require.NoError(t, c.Ping(context.Background()), "initial Ping")
+	require.NotEmpty(t, salt, "server never captured salt")
+	require.NotEmpty(t, tok, "server never captured token")
 	srv.Close() // subsequent requests fail at the transport layer
 
 	err = c.Ping(context.Background())
-	if err == nil {
-		t.Fatal("Ping against closed server: got nil error, want error")
-	}
+	require.Error(t, err)
 	msg := err.Error()
 	for _, secret := range []string{salt, tok, testUser, testPassword, srv.URL} {
-		if strings.Contains(msg, secret) {
-			t.Errorf("transport error %q leaks %q", msg, secret)
-		}
+		assert.NotContains(t, msg, secret, "transport error leaks a secret")
 	}
 }
 
@@ -559,21 +427,13 @@ func TestContextTimeoutPreservesDeadlineExceeded(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	err = c.Ping(ctx)
-	if err == nil {
-		t.Fatal("Ping with expired deadline: got nil error, want error")
-	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("error %v does not wrap context.DeadlineExceeded", err)
-	}
-	if strings.Contains(err.Error(), srv.URL) {
-		t.Errorf("timeout error %q leaks the authenticated request URL", err.Error())
-	}
+	require.Error(t, err)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.NotContains(t, err.Error(), srv.URL, "timeout error leaks the authenticated request URL")
 }
 
 func TestClientTimeoutPreservesDeadlineExceeded(t *testing.T) {
@@ -588,20 +448,12 @@ func TestClientTimeoutPreservesDeadlineExceeded(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	c.http = &http.Client{Timeout: 50 * time.Millisecond}
 	err = c.Ping(context.Background())
-	if err == nil {
-		t.Fatal("Ping against timing-out client: got nil error, want error")
-	}
-	if !errors.Is(err, context.DeadlineExceeded) {
-		t.Errorf("error %v does not wrap context.DeadlineExceeded", err)
-	}
-	if strings.Contains(err.Error(), srv.URL) {
-		t.Errorf("timeout error %q leaks the authenticated request URL", err.Error())
-	}
+	require.Error(t, err)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	assert.NotContains(t, err.Error(), srv.URL, "timeout error leaks the authenticated request URL")
 }
 
 func TestHTTPStatusReasonPhraseDropped(t *testing.T) {
@@ -610,12 +462,12 @@ func TestHTTPStatusReasonPhraseDropped(t *testing.T) {
 		http.HandlerFunc(
 			func(w http.ResponseWriter, r *http.Request) {
 				hj, ok := w.(http.Hijacker)
-				if !ok {
-					t.Fatal("response does not support hijacking")
+				if !assert.True(t, ok, "response does not support hijacking") {
+					return
 				}
 				conn, _, err := hj.Hijack()
-				if err != nil {
-					t.Fatalf("hijack: %v", err)
+				if !assert.NoError(t, err, "hijack") {
+					return
 				}
 				defer conn.Close()
 				// Raw status line with a hostile reason phrase.
@@ -626,19 +478,11 @@ func TestHTTPStatusReasonPhraseDropped(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	err = c.Ping(context.Background())
-	if err == nil {
-		t.Fatal("Ping against hostile HTTP 500: got nil error, want error")
-	}
-	if !strings.Contains(err.Error(), "500") {
-		t.Errorf("error %q does not mention status 500", err.Error())
-	}
-	if strings.Contains(err.Error(), testPassword) {
-		t.Errorf("error %q reflects the server reason phrase", err.Error())
-	}
+	require.Error(t, err)
+	require.ErrorContains(t, err, "500")
+	assert.NotContains(t, err.Error(), testPassword, "error reflects the server reason phrase")
 }
 
 func TestServerErrorDoesNotReflectServerText(t *testing.T) {
@@ -664,29 +508,18 @@ func TestServerErrorDoesNotReflectServerText(t *testing.T) {
 				defer srv.Close()
 
 				c, err := New(srv.URL, testUser, testPassword)
-				if err != nil {
-					t.Fatalf("New: %v", err)
-				}
+				require.NoError(t, err, "New")
 				_, err = c.Playlists(context.Background())
-				if err == nil {
-					t.Fatal("Playlists against hostile API error: got nil error, want error")
-				}
+				require.Error(t, err)
 				msg := err.Error()
-				if strings.Contains(msg, testPassword) || strings.Contains(msg, "script") {
-					t.Errorf("error %q reflects server-supplied message", msg)
-				}
-				if !strings.Contains(msg, strconv.Itoa(code)) {
-					t.Errorf("error %q does not mention numeric code %d", msg, code)
-				}
+				assert.NotContains(t, msg, testPassword, "error reflects server-supplied message")
+				assert.NotContains(t, msg, "script", "error reflects server-supplied message")
+				assert.Contains(t, msg, strconv.Itoa(code), "error does not mention the numeric code")
 				switch name {
 				case "mapped":
-					if !strings.Contains(msg, "wrong username or password") {
-						t.Errorf("error %q missing safe mapping for code 40", msg)
-					}
+					assert.Contains(t, msg, "wrong username or password", "missing safe mapping for code 40")
 				case "unmapped":
-					if !strings.Contains(msg, "unknown error") {
-						t.Errorf("error %q missing generic description for unmapped code", msg)
-					}
+					assert.Contains(t, msg, "unknown error", "missing generic description for unmapped code")
 				}
 			},
 		)
@@ -707,9 +540,7 @@ func TestSubsonicErrorNameMapping(t *testing.T) {
 		71: "unknown error", // unmapped code
 	}
 	for code, want := range cases {
-		if got := subsonicErrorName(code); got != want {
-			t.Errorf("subsonicErrorName(%d) = %q, want %q", code, got, want)
-		}
+		assert.Equal(t, want, subsonicErrorName(code), "subsonicErrorName(%d)", code)
 	}
 }
 
@@ -724,27 +555,17 @@ func TestFailureStatusNotEchoed(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	_, err = c.Playlists(context.Background())
-	if err == nil {
-		t.Fatal("Playlists with hostile failure status: got nil error, want error")
-	}
-	if strings.Contains(err.Error(), testPassword) {
-		t.Errorf("error %q reflects the server status string", err.Error())
-	}
+	require.Error(t, err)
+	assert.NotContains(t, err.Error(), testPassword, "error reflects the server status string")
 }
 
 func TestNewUnsupportedSchemeNotEchoed(t *testing.T) {
 	for _, in := range []string{"ftp://music.example.com", "gopher://h", "x-custom://h"} {
 		_, err := New(in, testUser, testPassword)
-		if err == nil {
-			t.Fatalf("New(%q): got nil error, want error", in)
-		}
+		require.Error(t, err, "New(%q)", in)
 		scheme := in[:strings.IndexByte(in, ':')]
-		if strings.Contains(err.Error(), scheme) {
-			t.Errorf("New(%q) error %q echoes the untrusted scheme", in, err.Error())
-		}
+		assert.NotContains(t, err.Error(), scheme, "New(%q) error echoes the untrusted scheme", in)
 	}
 }

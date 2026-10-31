@@ -5,6 +5,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestPlaylistTrackMetadata(t *testing.T) {
@@ -57,52 +60,28 @@ func TestPlaylistTrackMetadata(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
+	require.NoError(t, err, "New")
 	got, err := c.Playlist(context.Background(), "pl-1")
-	if err != nil {
-		t.Fatalf("Playlist: %v", err)
-	}
+	require.NoError(t, err, "Playlist")
 
-	if len(got) != 4 {
-		t.Fatalf("Playlist returned %d tracks, want 4", len(got))
-	}
+	require.Len(t, got, 4)
 	first := got[0]
-	if first.TrackNum != 3 {
-		t.Errorf("TrackNum = %d, want 3", first.TrackNum)
-	}
-	if first.PlayCount != 12 {
-		t.Errorf("PlayCount = %d, want 12", first.PlayCount)
-	}
-	if first.Rating != 4 {
-		t.Errorf("Rating = %d, want 4 (from userRating, not averageRating)", first.Rating)
-	}
-	if !first.IsStarred() {
-		t.Errorf("IsStarred = false, want true (starred %q)", first.Starred)
-	}
+	assert.Equal(t, 3, first.TrackNum)
+	assert.Equal(t, int64(12), first.PlayCount)
+	assert.Equal(t, 4, first.Rating, "Rating comes from userRating, not averageRating")
+	assert.True(t, first.IsStarred(), "IsStarred (starred %q)", first.Starred)
 
 	second := got[1]
-	if second.Rating != 0 {
-		t.Errorf("Rating = %d for a user-unrated track with averageRating 3.75, want 0", second.Rating)
-	}
-	if second.PlayCount != 2 {
-		t.Errorf("PlayCount = %d, want 2", second.PlayCount)
-	}
-	if second.IsStarred() {
-		t.Error("IsStarred = true for a track with no starred timestamp")
-	}
+	assert.Equal(t, 0, second.Rating, "Rating for a user-unrated track with averageRating 3.75")
+	assert.Equal(t, int64(2), second.PlayCount)
+	assert.False(t, second.IsStarred(), "IsStarred for a track with no starred timestamp")
 
 	third := got[2]
-	if third.TrackNum != 0 || third.PlayCount != 0 || third.Rating != 0 {
-		t.Errorf("absent metadata not zero: %+v", third)
-	}
+	assert.Equal(t, 0, third.TrackNum, "absent metadata not zero: %+v", third)
+	assert.Equal(t, int64(0), third.PlayCount, "absent metadata not zero: %+v", third)
+	assert.Equal(t, 0, third.Rating, "absent metadata not zero: %+v", third)
 
 	fourth := got[3]
-	if fourth.Rating != 5 {
-		t.Errorf("Rating = %d, want 5", fourth.Rating)
-	}
-	if fourth.TrackNum != 9 {
-		t.Errorf("TrackNum = %d, want 9", fourth.TrackNum)
-	}
+	assert.Equal(t, 5, fourth.Rating)
+	assert.Equal(t, 9, fourth.TrackNum)
 }
