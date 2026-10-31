@@ -5,6 +5,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/navidrome"
 	"chameth.com/gmusic/internal/player"
@@ -128,12 +131,15 @@ func TestScrobbleRequestsUsePostedForm(t *testing.T) {
 	listenUntil(clk, a, 1, 0, 1, 150)
 	waitFor(t, "submission posted", func() bool { return s.subRequests.Load() == 1 })
 
-	if bad := s.badScrobbleReqs.Load(); bad != 0 {
-		t.Errorf("malformed scrobble requests = %d, want 0 (POST, form-encoded auth+params, empty query)", bad)
-	}
+	assert.Zero(
+		t,
+		s.badScrobbleReqs.Load(),
+		"malformed scrobble requests (want POST, form-encoded auth+params, empty query)",
+	)
 	log := s.scrobbleLog()
-	if len(log) != 2 || log[0].id != "t1" || !log[1].submission {
-		t.Errorf("scrobble log = %+v, want [now-playing t1, submission t1] read from the posted form", log)
+	if assert.Len(t, log, 2, "want [now-playing t1, submission t1] read from the posted form") {
+		assert.Equal(t, "t1", log[0].id)
+		assert.True(t, log[1].submission)
 	}
 }
 
@@ -147,9 +153,7 @@ func TestScrobbleThresholdTable(t *testing.T) {
 		600: 240, // min(300, 240) = 240
 	}
 	for dur, want := range cases {
-		if got := scrobbleThresholdSeconds(dur); got != want {
-			t.Errorf("scrobbleThresholdSeconds(%v) = %v, want %v", dur, got, want)
-		}
+		assert.InDelta(t, want, scrobbleThresholdSeconds(dur), 1e-9, "scrobbleThresholdSeconds(%v)", dur)
 	}
 }
 
@@ -162,9 +166,7 @@ func TestScrobbleNowPlayingOnStartThenSubmissionOnce(t *testing.T) {
 	clk.Advance(5 * time.Second)
 	a.scrobbleTick(player.State{Queue: scrobbleQueue(), Index: 0, Loading: true, PlaySeq: 1})
 	time.Sleep(20 * time.Millisecond)
-	if s.npRequests.Load() != 0 {
-		t.Fatalf("now-playing sent for a merely loading track")
-	}
+	require.Zero(t, s.npRequests.Load(), "now-playing sent for a merely loading track")
 
 	// Playing starts: the first playing snapshot announces once.
 	listen(clk, a, 1, 0, 1)
@@ -191,20 +193,11 @@ func TestScrobbleNowPlayingOnStartThenSubmissionOnce(t *testing.T) {
 		listen(clk, a, 1, 0, pos)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if s.subRequests.Load() != 1 || s.npRequests.Load() != 1 {
-		t.Errorf(
-			"requests after continued listening: np=%d sub=%d, want 1/1",
-			s.npRequests.Load(),
-			s.subRequests.Load(),
-		)
-	}
+	assert.EqualValues(t, 1, s.subRequests.Load(), "submissions after continued listening")
+	assert.EqualValues(t, 1, s.npRequests.Load(), "now-playing after continued listening")
 
 	log := s.scrobbleLog()
-	if len(log) != 2 ||
-		log[0] != (scrobbleRec{id: "t1"}) ||
-		log[1] != (scrobbleRec{id: "t1", submission: true}) {
-		t.Errorf("scrobble log = %+v, want [now-playing t1, submission t1]", log)
-	}
+	assert.Equal(t, []scrobbleRec{{id: "t1"}, {id: "t1", submission: true}}, log)
 }
 
 func TestScrobblePauseResumeIsOnePlay(t *testing.T) {
@@ -225,16 +218,9 @@ func TestScrobblePauseResumeIsOnePlay(t *testing.T) {
 			},
 		)
 	}
-	if got := listenedOf(a); got != 60 {
-		t.Errorf("listened after paused snapshots = %v, want 60", got)
-	}
-	if s.npRequests.Load() != 1 || s.subRequests.Load() != 0 {
-		t.Errorf(
-			"requests across pause: np=%d sub=%d, want 1/0",
-			s.npRequests.Load(),
-			s.subRequests.Load(),
-		)
-	}
+	assert.InDelta(t, 60.0, listenedOf(a), 1e-9, "listened after paused snapshots")
+	assert.EqualValues(t, 1, s.npRequests.Load(), "now-playing across pause")
+	assert.Zero(t, s.subRequests.Load(), "submissions across pause")
 
 	// Resume: listening continues; no second now-playing, and the single
 	// submission arrives at the threshold.
@@ -247,9 +233,7 @@ func TestScrobblePauseResumeIsOnePlay(t *testing.T) {
 		},
 	)
 	time.Sleep(20 * time.Millisecond)
-	if s.npRequests.Load() != 1 {
-		t.Errorf("now-playing after resume = %d, want 1 (resume is not a new play)", s.npRequests.Load())
-	}
+	assert.EqualValues(t, 1, s.npRequests.Load(), "now-playing after resume (resume is not a new play)")
 }
 
 func TestScrobbleNoAnnounceWhilePausedOnNewTrack(t *testing.T) {
@@ -274,9 +258,7 @@ func TestScrobbleNoAnnounceWhilePausedOnNewTrack(t *testing.T) {
 		)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if got := s.npRequests.Load(); got != 1 {
-		t.Fatalf("now-playing while paused on track 2 = %d, want 1 (still only track 1's)", got)
-	}
+	require.EqualValues(t, 1, s.npRequests.Load(), "now-playing while paused on track 2 (still only track 1's)")
 
 	// Resume: track 2 actually starts playing now — announced exactly once.
 	listen(clk, a, 2, 1, 1)
@@ -288,12 +270,8 @@ func TestScrobbleNoAnnounceWhilePausedOnNewTrack(t *testing.T) {
 		},
 	)
 	time.Sleep(20 * time.Millisecond)
-	if got := s.npRequests.Load(); got != 2 {
-		t.Errorf("now-playing after resume = %d, want 2 (no duplicate)", got)
-	}
-	if last := s.scrobbleLog()[len(s.scrobbleLog())-1]; last != (scrobbleRec{id: "t2"}) {
-		t.Errorf("last scrobble = %+v, want now-playing of t2", last)
-	}
+	assert.EqualValues(t, 2, s.npRequests.Load(), "now-playing after resume (no duplicate)")
+	assert.Equal(t, scrobbleRec{id: "t2"}, s.scrobbleLog()[len(s.scrobbleLog())-1], "last scrobble")
 }
 
 func TestScrobbleAutoAdvanceWithCoalescedLoading(t *testing.T) {
@@ -322,19 +300,13 @@ func TestScrobbleAutoAdvanceWithCoalescedLoading(t *testing.T) {
 			return s.npRequests.Load() == 2
 		},
 	)
-	if got := listenedOf(a); got != 0 {
-		t.Errorf("listened after auto-advance = %v, want 0 (credit reset to the new track)", got)
-	}
+	assert.Zero(t, listenedOf(a), "listened after auto-advance (credit reset to the new track)")
 
 	// Track 2 submits once its own threshold is reached.
 	pos := listenUntil(clk, a, 2, 1, 3, 150)
-	if pos < 150 {
-		t.Fatalf("stopped listening early at %v", pos)
-	}
+	require.GreaterOrEqual(t, pos, 150.0, "stopped listening early")
 	waitFor(t, "submission for track 2", func() bool { return s.subRequests.Load() == 1 })
-	if last := s.scrobbleLog()[len(s.scrobbleLog())-1]; last != (scrobbleRec{id: "t2", submission: true}) {
-		t.Errorf("last scrobble = %+v, want submission of t2", last)
-	}
+	assert.Equal(t, scrobbleRec{id: "t2", submission: true}, s.scrobbleLog()[len(s.scrobbleLog())-1], "last scrobble")
 }
 
 func TestScrobbleReplaySameTrackIsNewPlay(t *testing.T) {
@@ -350,9 +322,7 @@ func TestScrobbleReplaySameTrackIsNewPlay(t *testing.T) {
 	// track. Now-playing fires again and the credit budget restarts.
 	listen(clk, a, 2, 0, 0.5)
 	waitFor(t, "now-playing for the replay", func() bool { return s.npRequests.Load() == 2 })
-	if got := listenedOf(a); got != 0 {
-		t.Errorf("listened after replay = %v, want 0 (previous credit discarded)", got)
-	}
+	assert.Zero(t, listenedOf(a), "listened after replay (previous credit discarded)")
 
 	// A submitted first play does not block the replay's own submission.
 	listenUntil(clk, a, 2, 0, 0.5, 150)
@@ -375,18 +345,14 @@ func TestScrobbleSeeksEarnNoCredit(t *testing.T) {
 			Position: 290, Duration: 300, PlaySeq: 1,
 		},
 	)
-	if got := listenedOf(a); got != 100 {
-		t.Errorf("listened after forward seek = %v, want 100", got)
-	}
+	assert.InDelta(t, 100.0, listenedOf(a), 1e-9, "listened after forward seek")
 	// Playing on from 290 s: positions exceed the threshold, but the
 	// accumulated listening (100 + 10) never reaches 150 s.
 	for pos := 291.0; pos <= 300; pos++ {
 		listen(clk, a, 1, 0, pos)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if s.subRequests.Load() != 0 {
-		t.Fatal("submission fired on seek-past-threshold")
-	}
+	require.Zero(t, s.subRequests.Load(), "submission fired on seek-past-threshold")
 
 	// Backward seek: no credit, no identity change.
 	clk.Advance(time.Second)
@@ -396,12 +362,8 @@ func TestScrobbleSeeksEarnNoCredit(t *testing.T) {
 			Position: 50, Duration: 300, PlaySeq: 1,
 		},
 	)
-	if got := listenedOf(a); got != 110 {
-		t.Errorf("listened after backward seek = %v, want 110", got)
-	}
-	if s.npRequests.Load() != 1 {
-		t.Errorf("now-playing after seeks = %d, want 1 (a seek is not a new play)", s.npRequests.Load())
-	}
+	assert.InDelta(t, 110.0, listenedOf(a), 1e-9, "listened after backward seek")
+	assert.EqualValues(t, 1, s.npRequests.Load(), "now-playing after seeks (a seek is not a new play)")
 
 	// Listening from 50 s: 40 more seconds of real playback reaches 150 s
 	// and submits exactly once.
@@ -422,9 +384,7 @@ func TestScrobbleDelayedObservationsCreditPlayback(t *testing.T) {
 	a.scrobbleTick(player.State{Queue: scrobbleQueue(), Index: 0, Loading: true, PlaySeq: 1})
 	listen(clk, a, 1, 0, 0)
 	clk.Advance(30 * time.Second)
-	if got := listen(clk, a, 1, 0, 30); got != 30 {
-		t.Errorf("listened after delayed observation = %v, want 30", got)
-	}
+	assert.InDelta(t, 30.0, listen(clk, a, 1, 0, 30), 1e-9, "listened after delayed observation")
 
 	// One second later the position has jumped to 75 s: a seek (45 s of
 	// advance over ~1 s of wall time) earns nothing.
@@ -435,9 +395,7 @@ func TestScrobbleDelayedObservationsCreditPlayback(t *testing.T) {
 			Position: 75, Duration: 300, PlaySeq: 1,
 		},
 	)
-	if got := listenedOf(a); got != 30 {
-		t.Errorf("listened after seek-like jump = %v, want 30", got)
-	}
+	assert.InDelta(t, 30.0, listenedOf(a), 1e-9, "listened after seek-like jump")
 
 	// A 60 s gap with no snapshots and no position movement (suspended or
 	// paused) is not credited either.
@@ -448,9 +406,7 @@ func TestScrobbleDelayedObservationsCreditPlayback(t *testing.T) {
 			Position: 75, Duration: 300, PlaySeq: 1,
 		},
 	)
-	if got := listenedOf(a); got != 30 {
-		t.Errorf("listened after silent gap = %v, want 30", got)
-	}
+	assert.InDelta(t, 30.0, listenedOf(a), 1e-9, "listened after silent gap")
 
 	// Real playback continues at 1 s per snapshot and reaches the threshold.
 	listenUntil(clk, a, 1, 0, 75, 150)
@@ -476,9 +432,7 @@ func TestScrobbleEligibilityRules(t *testing.T) {
 		listenDur(clk, a, 1, thirty, pos, 30)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if s.subRequests.Load() != 0 {
-		t.Error("30-second track was submitted")
-	}
+	assert.Zero(t, s.subRequests.Load(), "30-second track was submitted")
 
 	// A 31 s track: threshold 15.5 s of listening.
 	short := []player.Track{{ID: "t31", Title: "Edge", Duration: 31}}
@@ -488,9 +442,7 @@ func TestScrobbleEligibilityRules(t *testing.T) {
 		listenDur(clk, a, 2, short, pos, 31)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if s.subRequests.Load() != 0 {
-		t.Error("31-second track submitted before 15.5 s of listening")
-	}
+	assert.Zero(t, s.subRequests.Load(), "31-second track submitted before 15.5 s of listening")
 	listenDur(clk, a, 2, short, 17, 31)
 	waitFor(
 		t,
@@ -516,9 +468,7 @@ func TestScrobbleEligibilityRules(t *testing.T) {
 		listenDur(clk, a, 3, mystery, pos, 0)
 	}
 	time.Sleep(20 * time.Millisecond)
-	if s.subRequests.Load() != 1 {
-		t.Errorf("submission count with unknown durations = %d, want 1 (only the 31 s track)", s.subRequests.Load())
-	}
+	assert.EqualValues(t, 1, s.subRequests.Load(), "submission count with unknown durations (only the 31 s track)")
 }
 
 func TestScrobbleSubmissionRetriesAfterFailure(t *testing.T) {
@@ -563,9 +513,7 @@ func TestScrobbleSubmissionRetriesAfterFailure(t *testing.T) {
 	listen(clk, a, 1, 0, 152)
 	listen(clk, a, 1, 0, 153)
 	time.Sleep(20 * time.Millisecond)
-	if s.subRequests.Load() != 2 {
-		t.Errorf("submission requests = %d, want 2 (one rejection, one retry)", s.subRequests.Load())
-	}
+	assert.EqualValues(t, 2, s.subRequests.Load(), "submission requests (one rejection, one retry)")
 }
 
 func TestScrobbleNowPlayingFailureDoesNotRetry(t *testing.T) {
@@ -580,9 +528,7 @@ func TestScrobbleNowPlayingFailureDoesNotRetry(t *testing.T) {
 	s.setFailNowPlaying(false)
 	listenUntil(clk, a, 1, 0, 1, 20)
 	time.Sleep(20 * time.Millisecond)
-	if s.npRequests.Load() != 1 {
-		t.Errorf("now-playing requests = %d, want 1 (no retries)", s.npRequests.Load())
-	}
+	assert.EqualValues(t, 1, s.npRequests.Load(), "now-playing requests (no retries)")
 
 	// The play itself still submits at the threshold.
 	listenUntil(clk, a, 1, 0, 20, 150)
@@ -614,9 +560,8 @@ func TestScrobbleStaleResultsDropped(t *testing.T) {
 	a.mu.Lock()
 	submitted, retryAt := a.scr.submitted, a.scr.retryAt
 	a.mu.Unlock()
-	if submitted || !retryAt.IsZero() {
-		t.Fatalf("stale result mutated play 2's state: submitted=%v retryAt=%v", submitted, retryAt)
-	}
+	require.False(t, submitted, "stale result mutated play 2's submitted state")
+	require.True(t, retryAt.IsZero(), "stale result mutated play 2's retryAt: %v", retryAt)
 
 	// Play 2 submits normally on its own threshold.
 	listenUntil(clk, a, 2, 0, 0.5, 150)
@@ -634,13 +579,8 @@ func TestScrobbleSilentForStaleSession(t *testing.T) {
 	listen(clk, a, 1, 0, 1)
 	listenUntil(clk, a, 1, 0, 1, 200)
 	time.Sleep(30 * time.Millisecond)
-	if s.npRequests.Load() != 0 || s.subRequests.Load() != 0 {
-		t.Fatalf(
-			"stale session produced scrobble requests: np=%d sub=%d",
-			s.npRequests.Load(),
-			s.subRequests.Load(),
-		)
-	}
+	require.Zero(t, s.npRequests.Load(), "stale session produced now-playing requests")
+	require.Zero(t, s.subRequests.Load(), "stale session produced submission requests")
 
 	// A play handed over by the new session scrobbles normally again.
 	a.mu.Lock()
@@ -668,12 +608,9 @@ func TestScrobbleSilentForStaleSession(t *testing.T) {
 	a.mu.Lock()
 	submitted, retryAt := a.scr.submitted, a.scr.retryAt
 	a.mu.Unlock()
-	if !submitted || !retryAt.IsZero() {
-		t.Errorf("post-reconnect result changed state: submitted=%v retryAt=%v", submitted, retryAt)
-	}
-	if s.subRequests.Load() != 1 {
-		t.Errorf("submission requests = %d, want 1 (no retry after reconnect)", s.subRequests.Load())
-	}
+	assert.True(t, submitted, "post-reconnect result changed submitted state")
+	assert.True(t, retryAt.IsZero(), "post-reconnect result changed retryAt: %v", retryAt)
+	assert.EqualValues(t, 1, s.subRequests.Load(), "submission requests (no retry after reconnect)")
 }
 
 func TestScrobbleSubmissionThrottledAfterFailure(t *testing.T) {
@@ -698,9 +635,7 @@ func TestScrobbleSubmissionThrottledAfterFailure(t *testing.T) {
 	// Ticks while throttled relaunch nothing.
 	listenUntil(clk, a, 1, 0, 150, 160)
 	time.Sleep(20 * time.Millisecond)
-	if s.subRequests.Load() != 1 {
-		t.Errorf("submission requests = %d, want 1 (throttle must hold)", s.subRequests.Load())
-	}
+	assert.EqualValues(t, 1, s.subRequests.Load(), "submission requests (throttle must hold)")
 
 	// Stopping the player freezes the play: no credit, no requests, and
 	// the earned retry stays armed for when playback resumes.
@@ -708,16 +643,9 @@ func TestScrobbleSubmissionThrottledAfterFailure(t *testing.T) {
 		clk.Advance(time.Second)
 		a.scrobbleTick(player.State{Queue: scrobbleQueue(), Index: 0, PlaySeq: 1})
 	}
-	if got := listenedOf(a); got != 160 {
-		t.Errorf("listened after stopped snapshots = %v, want 160", got)
-	}
-	if s.subRequests.Load() != 1 || s.npRequests.Load() != 1 {
-		t.Errorf(
-			"requests after stop: np=%d sub=%d, want 1/1",
-			s.npRequests.Load(),
-			s.subRequests.Load(),
-		)
-	}
+	assert.InDelta(t, 160.0, listenedOf(a), 1e-9, "listened after stopped snapshots")
+	assert.EqualValues(t, 1, s.subRequests.Load(), "submissions after stop")
+	assert.EqualValues(t, 1, s.npRequests.Load(), "now-playing after stop")
 }
 
 func TestScrobbleCoversPlayNextTempTracks(t *testing.T) {
@@ -742,21 +670,17 @@ func TestScrobbleCoversPlayNextTempTracks(t *testing.T) {
 	a.scrobbleTick(ps(1))
 	waitFor(t, "now-playing for the temp track", func() bool { return s.npRequests.Load() == 1 })
 	log := s.scrobbleLog()
-	if len(log) != 1 || log[0].id != "x1" || log[0].submission {
-		t.Fatalf("scrobble log = %+v, want [now-playing x1]", log)
-	}
+	require.Equal(t, []scrobbleRec{{id: "x1"}}, log, "want [now-playing x1]")
 
 	// Listening credit accumulates across the temp track's snapshots.
 	for i := 2; listenedOf(a) < 150; i++ {
 		clk.Advance(time.Second)
 		a.scrobbleTick(ps(float64(i)))
-		if i > 400 {
-			t.Fatal("listening credit never reached the threshold")
-		}
+		require.LessOrEqual(t, i, 400, "listening credit never reached the threshold")
 	}
 	waitFor(t, "submission for the temp track", func() bool { return s.subRequests.Load() == 1 })
 	log = s.scrobbleLog()
-	if len(log) != 2 || log[1].id != "x1" || !log[1].submission {
-		t.Errorf("scrobble log = %+v, want [now-playing x1, submission x1]", log)
+	if assert.Len(t, log, 2, "want [now-playing x1, submission x1]") {
+		assert.Equal(t, scrobbleRec{id: "x1", submission: true}, log[1])
 	}
 }

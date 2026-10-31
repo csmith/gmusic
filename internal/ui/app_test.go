@@ -11,6 +11,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/navidrome"
 	"chameth.com/gmusic/internal/player"
@@ -52,34 +55,21 @@ func TestNewPrefillsFormAndPalette(t *testing.T) {
 	}
 	a := New(cfg, filepath.Join(t.TempDir(), "config.json"), testLogger())
 
-	if got := a.w.urlEd.Text(); got != cfg.ServerURL {
-		t.Errorf("server editor = %q, want prefilled %q", got, cfg.ServerURL)
-	}
-	if got := a.w.userEd.Text(); got != cfg.Username {
-		t.Errorf("username editor = %q, want prefilled %q", got, cfg.Username)
-	}
-	if got := a.w.passEd.Text(); got != cfg.Password {
-		t.Errorf("password editor = %q, want prefilled %q", got, cfg.Password)
-	}
-	if got := a.w.volume.Value; got != 0.42 {
-		t.Errorf("volume slider = %v, want 0.42", got)
-	}
-	if a.st.conn != connForm || a.st.selected != -1 {
-		t.Errorf("initial state = conn %v selected %d, want form/-1", a.st.conn, a.st.selected)
-	}
+	assert.Equal(t, cfg.ServerURL, a.w.urlEd.Text(), "server editor")
+	assert.Equal(t, cfg.Username, a.w.userEd.Text(), "username editor")
+	assert.Equal(t, cfg.Password, a.w.passEd.Text(), "password editor")
+	assert.InDelta(t, 0.42, a.w.volume.Value, 1e-6, "volume slider")
+	assert.Equal(t, connForm, a.st.conn, "initial conn")
+	assert.Equal(t, -1, a.st.selected, "initial selection")
 
 	// Regression: New must actually install the palette. A zero-valued
 	// colors struct paints everything with the transparent black zero
 	// color; the translucent hover/selection tints are intentional.
 	v := reflect.ValueOf(a.cols)
 	for i := range v.NumField() {
-		if v.Field(i).IsZero() {
-			t.Errorf("palette color %s is the zero color", v.Type().Field(i).Name)
-		}
+		assert.False(t, v.Field(i).IsZero(), "palette color %s is the zero color", v.Type().Field(i).Name)
 	}
-	if a.theme == nil {
-		t.Fatal("theme not set")
-	}
+	require.NotNil(t, a.theme, "theme not set")
 }
 
 func TestSaveSequencingPersistsLatestSnapshot(t *testing.T) {
@@ -107,12 +97,8 @@ func TestSaveSequencingPersistsLatestSnapshot(t *testing.T) {
 	<-done
 
 	cfg, err := config.Load(a.cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Volume != 60 {
-		t.Errorf("persisted volume = %v, want 60 (the latest value)", cfg.Volume)
-	}
+	require.NoError(t, err)
+	assert.InDelta(t, 60, cfg.Volume, 1e-9, "persisted volume must be the latest value")
 }
 
 func TestConcurrentSavesPersistFinalState(t *testing.T) {
@@ -144,21 +130,15 @@ func TestConcurrentSavesPersistFinalState(t *testing.T) {
 	a.saveNow()
 
 	cfg, err := config.Load(a.cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Volume != 77 {
-		t.Errorf("persisted volume = %v, want 77", cfg.Volume)
-	}
+	require.NoError(t, err)
+	assert.InDelta(t, 77, cfg.Volume, 1e-9, "persisted volume")
 }
 
 func TestSaveFailureSurfacesInUI(t *testing.T) {
 	// Put the config below a regular file: config.Save cannot create its
 	// directory and must fail.
 	blocker := filepath.Join(t.TempDir(), "blocker")
-	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
 
 	s := startFakeServer(t)
 	s.setLibrary(
@@ -192,5 +172,5 @@ func waitFor(t *testing.T, what string, fn func() bool) {
 		}
 		time.Sleep(time.Millisecond)
 	}
-	t.Fatalf("timed out waiting for %s", what)
+	require.FailNowf(t, "timed out", "waiting for %s", what)
 }

@@ -3,9 +3,11 @@ package ui
 import (
 	"context"
 	"reflect"
-	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/media"
@@ -32,32 +34,26 @@ func queue() []player.Track {
 
 func TestMediaStatusMapsIdleApp(t *testing.T) {
 	a := newTestApp(t, config.Config{})
-	if a.media.Active() {
-		t.Fatal("media server must stay inert unless Run started it")
-	}
+	require.False(t, a.media.Active(), "media server must stay inert unless Run started it")
 
 	// No player at all: nothing is playable and there is no state.
 	setPS(a, false, player.State{})
 	st := (&mediaAdapter{app: a}).Status()
-	if st.State != media.Stopped || st.CanPlay || st.CanPause || st.CanNext || st.CanPrevious {
-		t.Errorf("status without player = %+v, want stopped with no capabilities", st)
-	}
-	if st.Track.ID != "" {
-		t.Errorf("status without player published track %q", st.Track.ID)
-	}
+	assert.Equal(t, media.Stopped, st.State, "status without player")
+	assert.False(t, st.CanPlay, "status without player must offer no capabilities")
+	assert.False(t, st.CanPause, "status without player must offer no capabilities")
+	assert.False(t, st.CanNext, "status without player must offer no capabilities")
+	assert.False(t, st.CanPrevious, "status without player must offer no capabilities")
+	assert.Empty(t, st.Track.ID, "status without player published a track")
 
 	// Player ready but idle.
 	setPS(a, true, player.State{})
 	st = (&mediaAdapter{app: a}).Status()
-	if st.State != media.Stopped {
-		t.Errorf("idle state = %v, want Stopped", st.State)
-	}
-	if !st.CanPlay || !st.CanPause {
-		t.Error("idle player must still offer play/pause (they no-op)")
-	}
-	if st.CanNext || st.CanPrevious {
-		t.Error("idle player must not offer next/previous")
-	}
+	assert.Equal(t, media.Stopped, st.State, "idle state")
+	assert.True(t, st.CanPlay, "idle player must still offer play (it no-ops)")
+	assert.True(t, st.CanPause, "idle player must still offer pause (it no-ops)")
+	assert.False(t, st.CanNext, "idle player must not offer next")
+	assert.False(t, st.CanPrevious, "idle player must not offer previous")
 }
 
 func TestMediaStatusMapsPlaybackStates(t *testing.T) {
@@ -74,16 +70,12 @@ func TestMediaStatusMapsPlaybackStates(t *testing.T) {
 		},
 	)
 	st := adapt.Status()
-	if st.State != media.Paused {
-		t.Errorf("paused map = %v, want Paused", st.State)
-	}
+	assert.Equal(t, media.Paused, st.State, "paused map")
 
 	// Loading without playing is buffering: reported as playing, since a
 	// track is on its way out.
 	setPS(a, true, player.State{Queue: queue(), Index: 1, Loading: true})
-	if st := adapt.Status(); st.State != media.Playing {
-		t.Errorf("buffering map = %v, want Playing", st.State)
-	}
+	assert.Equal(t, media.Playing, adapt.Status().State, "buffering map")
 
 	setPS(
 		a,
@@ -95,18 +87,15 @@ func TestMediaStatusMapsPlaybackStates(t *testing.T) {
 		},
 	)
 	st = adapt.Status()
-	if st.State != media.Playing {
-		t.Errorf("playing map = %v, want Playing", st.State)
-	}
-	if !st.CanNext || !st.CanPrevious {
-		t.Error("middle of the queue must allow both skips")
-	}
+	assert.Equal(t, media.Playing, st.State, "playing map")
+	assert.True(t, st.CanNext, "middle of the queue must allow next")
+	assert.True(t, st.CanPrevious, "middle of the queue must allow previous")
 
 	// End of the queue: no next, still previous.
 	setPS(a, true, player.State{Queue: queue(), Index: 2, Playing: true})
-	if st := adapt.Status(); st.CanNext || !st.CanPrevious {
-		t.Errorf("end-of-queue caps = next:%v prev:%v, want false/true", st.CanNext, st.CanPrevious)
-	}
+	st = adapt.Status()
+	assert.False(t, st.CanNext, "end-of-queue next")
+	assert.True(t, st.CanPrevious, "end-of-queue previous")
 
 	// Track metadata comes from the queue entry the player sits on, with
 	// mpv's real duration preferred over the table metadata — and never
@@ -120,18 +109,13 @@ func TestMediaStatusMapsPlaybackStates(t *testing.T) {
 		},
 	)
 	st = adapt.Status()
-	if st.Track.ID != "tr-1" || st.Track.Title != "One" || st.Track.Artist != "Artist" || st.Track.Album != "Album" {
-		t.Errorf("track = %+v, want the queue entry at index 1", st.Track)
-	}
-	if st.Track.Duration.Seconds() != 200.75 {
-		t.Errorf("duration = %v, want mpv's 200.75s", st.Track.Duration)
-	}
-	if st.Position.Seconds() != 5 {
-		t.Errorf("position = %v, want 5s", st.Position)
-	}
-	if st.Volume != 40 {
-		t.Errorf("volume = %v, want 40", st.Volume)
-	}
+	assert.Equal(t, "tr-1", st.Track.ID, "track must be the queue entry at index 1")
+	assert.Equal(t, "One", st.Track.Title, "track must be the queue entry at index 1")
+	assert.Equal(t, "Artist", st.Track.Artist, "track must be the queue entry at index 1")
+	assert.Equal(t, "Album", st.Track.Album, "track must be the queue entry at index 1")
+	assert.Equal(t, 200750*time.Millisecond, st.Track.Duration, "duration must be mpv's")
+	assert.Equal(t, 5*time.Second, st.Position, "position")
+	assert.InDelta(t, 40, st.Volume, 1e-9, "volume")
 }
 
 func TestMediaPlayWithoutPlayerSurfacesError(t *testing.T) {
@@ -140,25 +124,17 @@ func TestMediaPlayWithoutPlayerSurfacesError(t *testing.T) {
 
 	// Media keys must not panic or hang without a player; the reason shows
 	// in the transport bar like a failed button press would.
-	if err := (&mediaAdapter{app: a}).Play(t.Context()); err != nil {
-		t.Fatalf("Play without player = %v, want nil (error surfaces in UI)", err)
-	}
+	require.NoError(t, (&mediaAdapter{app: a}).Play(t.Context()), "Play without player (error surfaces in UI)")
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if !strings.Contains(a.st.opErr, "player is not available") {
-		t.Errorf("opErr = %q, want the unavailable-player message", a.st.opErr)
-	}
+	assert.Contains(t, a.st.opErr, "player is not available", "opErr must carry the unavailable-player message")
 }
 
 func TestMediaStopWhenIdleIsNoOp(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	setPS(a, true, player.State{})
-	if err := (&mediaAdapter{app: a}).Stop(t.Context()); err != nil {
-		t.Fatalf("Stop while stopped = %v, want nil", err)
-	}
-	if stateOf(a, func(s *state) bool { return s.opErr != "" }) {
-		t.Error("stop while idle must not surface an error")
-	}
+	require.NoError(t, (&mediaAdapter{app: a}).Stop(t.Context()), "Stop while stopped")
+	assert.False(t, stateOf(a, func(s *state) bool { return s.opErr != "" }), "stop while idle must not surface an error")
 }
 
 func TestMediaPlayKeysDoNotRestartTheQueue(t *testing.T) {
@@ -171,26 +147,18 @@ func TestMediaPlayKeysDoNotRestartTheQueue(t *testing.T) {
 
 	// Playing: the play key must be a no-op, never a restart from the top.
 	setPS(a, true, player.State{Queue: queue(), Index: 0, Playing: true})
-	if err := adapt.Play(t.Context()); err != nil {
-		t.Fatalf("Play while playing = %v, want nil", err)
-	}
-	if stateOf(a, func(s *state) bool { return s.resolving }) {
-		t.Error("play key while playing restarted the queue")
-	}
+	require.NoError(t, adapt.Play(t.Context()), "Play while playing")
+	assert.False(t, stateOf(a, func(s *state) bool { return s.resolving }), "play key while playing restarted the queue")
 
 	// Stopped without any player queue (nothing ever played): the play key
 	// behaves like the transport Play button, which bumps the play
 	// sequence synchronously in playFrom.
 	setPS(a, true, player.State{})
-	if err := adapt.Play(t.Context()); err != nil {
-		t.Fatalf("Play while stopped = %v, want nil", err)
-	}
+	require.NoError(t, adapt.Play(t.Context()), "Play while stopped")
 	a.mu.Lock()
 	started := a.playSeq != before
 	a.mu.Unlock()
-	if !started {
-		t.Error("play key while stopped did not start playback like the play button")
-	}
+	assert.True(t, started, "play key while stopped did not start playback like the play button")
 }
 
 func TestMediaPlayActionMatrix(t *testing.T) {
@@ -212,9 +180,7 @@ func TestMediaPlayActionMatrix(t *testing.T) {
 		{"paused without queue", player.State{Playing: true, Paused: true}, mediaPlayNoop},
 	}
 	for _, tc := range cases {
-		if got := mediaPlayActionFor(tc.ps); got != tc.want {
-			t.Errorf("%s: action = %v, want %v", tc.name, got, tc.want)
-		}
+		assert.Equal(t, tc.want, mediaPlayActionFor(tc.ps), "%s: action", tc.name)
 	}
 }
 
@@ -271,15 +237,9 @@ func TestMediaPauseAndResumeUseSetPaused(t *testing.T) {
 	commands := sinkCommands(adapt)
 	setPS(a, true, player.State{Queue: queue(), Index: 0, Playing: true, Paused: true})
 
-	if err := adapt.Pause(t.Context()); err != nil {
-		t.Fatalf("Pause: %v", err)
-	}
-	if err := adapt.Play(t.Context()); err != nil {
-		t.Fatalf("Play while paused: %v", err)
-	}
-	if err := adapt.PlayPause(t.Context()); err != nil {
-		t.Fatalf("PlayPause while paused: %v", err)
-	}
+	require.NoError(t, adapt.Pause(t.Context()), "Pause")
+	require.NoError(t, adapt.Play(t.Context()), "Play while paused")
+	require.NoError(t, adapt.PlayPause(t.Context()), "PlayPause while paused")
 
 	// While paused, PlayPause resumes — it delegates to Play, so the pause
 	// side of the key must never reach an already-paused player either.
@@ -292,31 +252,31 @@ func TestMediaPauseAndResumeUseSetPaused(t *testing.T) {
 		{"play", mediaResumeOp},
 	}
 	cmds := commands()
-	if len(cmds) != len(want) {
-		t.Fatalf("commands = %v, want %v", cmdNames(cmds), cmdNames2(want))
-	}
+	require.Len(t, cmds, len(want), "commands = %v, want %v", cmdNames(cmds), cmdNames2(want))
 	for i := range want {
-		if cmds[i].name != want[i].name {
-			t.Errorf("command #%d = %q, want %q", i, cmds[i].name, want[i].name)
-		}
-		if reflect.ValueOf(cmds[i].op).Pointer() != reflect.ValueOf(want[i].op).Pointer() {
-			t.Errorf("command #%d (%s) did not use the definite SetPaused op", i, cmds[i].name)
-		}
+		assert.Equal(t, want[i].name, cmds[i].name, "command #%d", i)
+		assert.Equal(
+			t,
+			reflect.ValueOf(want[i].op).Pointer(),
+			reflect.ValueOf(cmds[i].op).Pointer(),
+			"command #%d (%s) did not use the definite SetPaused op",
+			i,
+			cmds[i].name,
+		)
 	}
 
 	// While audible, PlayPause pauses through the same definite op.
 	setPS(a, true, player.State{Queue: queue(), Index: 0, Playing: true})
-	if err := adapt.PlayPause(t.Context()); err != nil {
-		t.Fatalf("PlayPause while playing: %v", err)
-	}
+	require.NoError(t, adapt.PlayPause(t.Context()), "PlayPause while playing")
 	cmds = commands()
 	last := cmds[len(cmds)-1]
-	if last.name != "playpause" {
-		t.Errorf("PlayPause while playing issued %q, want \"playpause\"", last.name)
-	}
-	if reflect.ValueOf(last.op).Pointer() != reflect.ValueOf(mediaPauseOp).Pointer() {
-		t.Error("playpause while playing did not use the definite SetPaused(true) op")
-	}
+	assert.Equal(t, "playpause", last.name, "PlayPause while playing")
+	assert.Equal(
+		t,
+		reflect.ValueOf(mediaPauseOp).Pointer(),
+		reflect.ValueOf(last.op).Pointer(),
+		"playpause while playing did not use the definite SetPaused(true) op",
+	)
 }
 
 func cmdNames(cmds []recordedCmd) []string {
@@ -345,16 +305,13 @@ func TestMediaPlayPauseStartsStoppedQueue(t *testing.T) {
 	retained := queue()
 	setPS(a, true, player.State{Queue: retained, Index: 1})
 
-	if err := adapt.PlayPause(t.Context()); err != nil {
-		t.Fatalf("PlayPause while stopped: %v", err)
-	}
+	require.NoError(t, adapt.PlayPause(t.Context()), "PlayPause while stopped")
 	select {
 	case h := <-handed:
-		if h.index != 1 || !equalQueues(h.queue, retained) {
-			t.Errorf("handover = index %d queue %v, want the retained queue at index 1", h.index, h.queue)
-		}
+		assert.Equal(t, 1, h.index, "handover index")
+		assert.True(t, equalQueues(h.queue, retained), "handover queue = %v, want the retained queue", h.queue)
 	case <-time.After(3 * time.Second):
-		t.Fatal("PlayPause on a stopped queue never started playback")
+		require.FailNow(t, "PlayPause on a stopped queue never started playback")
 	}
 }
 
@@ -371,25 +328,18 @@ func TestMediaPlayRestartsRetainedQueueAtCurrentTrack(t *testing.T) {
 	before := a.playSeq
 	a.mu.Unlock()
 
-	if err := adapt.Play(t.Context()); err != nil {
-		t.Fatalf("Play while stopped: %v", err)
-	}
+	require.NoError(t, adapt.Play(t.Context()), "Play while stopped")
 	select {
 	case h := <-handed:
-		if h.index != 2 || !equalQueues(h.queue, retained) {
-			t.Errorf("handover = index %d queue %v, want the retained queue at index 2", h.index, h.queue)
-		}
+		assert.Equal(t, 2, h.index, "handover index")
+		assert.True(t, equalQueues(h.queue, retained), "handover queue = %v, want the retained queue", h.queue)
 	case <-time.After(3 * time.Second):
-		t.Fatal("restart never handed the retained queue to the player")
+		require.FailNow(t, "restart never handed the retained queue to the player")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.playSeq != before+1 {
-		t.Errorf("playSeq = %d, want %d (restart must be sequenced like playFrom)", a.playSeq, before+1)
-	}
-	if a.st.resolving {
-		t.Error("restart left resolving set: the superseded resolution would still hand over")
-	}
+	assert.Equal(t, before+1, a.playSeq, "restart must be sequenced like playFrom")
+	assert.False(t, a.st.resolving, "restart left resolving set: the superseded resolution would still hand over")
 }
 
 func TestMediaRestartDropsSupersededHandover(t *testing.T) {
@@ -413,7 +363,7 @@ func TestMediaRestartDropsSupersededHandover(t *testing.T) {
 
 	select {
 	case h := <-handed:
-		t.Fatalf("superseded restart handed over anyway: index %d", h.index)
+		require.FailNowf(t, "superseded restart handed over anyway", "index %d", h.index)
 	case <-time.After(150 * time.Millisecond):
 	}
 }
@@ -430,24 +380,19 @@ func TestMediaStopInvalidatesInFlightPlay(t *testing.T) {
 	before := a.playSeq
 	a.mu.Unlock()
 
-	if err := adapt.Stop(t.Context()); err != nil {
-		t.Fatalf("Stop during resolution: %v", err)
-	}
+	require.NoError(t, adapt.Stop(t.Context()), "Stop during resolution")
 	cmds := commands()
-	if len(cmds) != 1 || cmds[0].name != "stop" {
-		t.Fatalf("commands = %v, want [stop]", cmdNames(cmds))
-	}
-	if reflect.ValueOf(cmds[0].op).Pointer() != reflect.ValueOf((*player.Player).Stop).Pointer() {
-		t.Error("stop command did not use Player.Stop")
-	}
+	require.Equal(t, []string{"stop"}, cmdNames(cmds), "commands")
+	assert.Equal(
+		t,
+		reflect.ValueOf((*player.Player).Stop).Pointer(),
+		reflect.ValueOf(cmds[0].op).Pointer(),
+		"stop command did not use Player.Stop",
+	)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.playSeq != before+1 {
-		t.Errorf("playSeq = %d, want %d (stop must invalidate the resolution)", a.playSeq, before+1)
-	}
-	if a.st.resolving {
-		t.Error("stop left resolving set")
-	}
+	assert.Equal(t, before+1, a.playSeq, "stop must invalidate the resolution")
+	assert.False(t, a.st.resolving, "stop left resolving set")
 }
 
 func TestMediaStopWhilePlayingBumpsPlaySeq(t *testing.T) {
@@ -457,15 +402,9 @@ func TestMediaStopWhilePlayingBumpsPlaySeq(t *testing.T) {
 	setPS(a, true, player.State{Queue: queue(), Index: 0, Playing: true})
 	before := playSeqOf(a)
 
-	if err := adapt.Stop(t.Context()); err != nil {
-		t.Fatalf("Stop while playing: %v", err)
-	}
-	if cmds := commands(); len(cmds) != 1 || cmds[0].name != "stop" {
-		t.Fatalf("commands = %v, want [stop]", cmdNames(cmds))
-	}
-	if got := playSeqOf(a); got != before+1 {
-		t.Errorf("playSeq = %d, want %d", got, before+1)
-	}
+	require.NoError(t, adapt.Stop(t.Context()), "Stop while playing")
+	require.Equal(t, []string{"stop"}, cmdNames(commands()), "commands")
+	assert.Equal(t, before+1, playSeqOf(a), "playSeq")
 }
 
 func TestMediaStopWhenIdleDoesNothing(t *testing.T) {
@@ -475,15 +414,9 @@ func TestMediaStopWhenIdleDoesNothing(t *testing.T) {
 	setPS(a, true, player.State{Queue: queue(), Index: 0})
 	before := playSeqOf(a)
 
-	if err := adapt.Stop(t.Context()); err != nil {
-		t.Fatalf("Stop while idle: %v", err)
-	}
-	if cmds := commands(); len(cmds) != 0 {
-		t.Errorf("commands = %v, want none", cmdNames(cmds))
-	}
-	if got := playSeqOf(a); got != before {
-		t.Errorf("playSeq = %d, want untouched %d", got, before)
-	}
+	require.NoError(t, adapt.Stop(t.Context()), "Stop while idle")
+	assert.Empty(t, cmdNames(commands()), "commands")
+	assert.Equal(t, before, playSeqOf(a), "playSeq must stay untouched")
 }
 
 // equalQueues compares two queues by ID and URL, the fields that identify a
@@ -512,12 +445,9 @@ func TestMediaStatusMapsPlayNextRun(t *testing.T) {
 	// so no metadata is published.
 	setPS(a, true, player.State{PlayNext: run})
 	st := adapt.Status()
-	if !st.CanNext || !st.CanPrevious {
-		t.Errorf("armed run caps = next:%v prev:%v, want true/true", st.CanNext, st.CanPrevious)
-	}
-	if st.Track.ID != "" {
-		t.Errorf("armed run published track %q before anything loaded", st.Track.ID)
-	}
+	assert.True(t, st.CanNext, "armed run next")
+	assert.True(t, st.CanPrevious, "armed run previous")
+	assert.Empty(t, st.Track.ID, "armed run published a track before anything loaded")
 
 	// Temp track current with source remaining behind the cursor: Next
 	// moves within the run.
@@ -536,15 +466,11 @@ func TestMediaStatusMapsPlayNextRun(t *testing.T) {
 		},
 	)
 	st = adapt.Status()
-	if !st.CanNext {
-		t.Error("run current with pending temp track: CanNext = false")
-	}
-	if !st.CanPrevious {
-		t.Error("run current: Previous must stay available")
-	}
-	if st.Track.ID != "x1" || st.Track.Title != "Temp One" || st.Track.Artist != "Guest" {
-		t.Errorf("status track = %+v, want the current temporary track", st.Track)
-	}
+	assert.True(t, st.CanNext, "run current with pending temp track: CanNext = false")
+	assert.True(t, st.CanPrevious, "run current: Previous must stay available")
+	assert.Equal(t, "x1", st.Track.ID, "status track must be the current temporary track")
+	assert.Equal(t, "Temp One", st.Track.Title, "status track must be the current temporary track")
+	assert.Equal(t, "Guest", st.Track.Artist, "status track must be the current temporary track")
 
 	// Last temp track current, source cursor past the end (run entered
 	// from the last source track): nothing after the run.
@@ -560,9 +486,7 @@ func TestMediaStatusMapsPlayNextRun(t *testing.T) {
 			Playing:        true,
 		},
 	)
-	if st := adapt.Status(); st.CanNext {
-		t.Error("last temp track of an exhausted programme: CanNext = true")
-	}
+	assert.False(t, adapt.Status().CanNext, "last temp track of an exhausted programme: CanNext = true")
 }
 
 func TestMediaStatusStoppedMidRunKeepsTempTrack(t *testing.T) {
@@ -582,7 +506,5 @@ func TestMediaStatusStoppedMidRunKeepsTempTrack(t *testing.T) {
 		},
 	)
 	st := (&mediaAdapter{app: a}).Status()
-	if st.Track.ID != "x1" {
-		t.Errorf("stopped mid-run published track %q, want the interrupted temp track", st.Track.ID)
-	}
+	assert.Equal(t, "x1", st.Track.ID, "stopped mid-run must publish the interrupted temp track")
 }

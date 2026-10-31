@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/navidrome"
 	"chameth.com/gmusic/internal/player"
@@ -84,23 +87,20 @@ func TestResumeCuesSavedTrackAtSavedPosition(t *testing.T) {
 			) && len(sink.recorded()) == 1
 		},
 	)
-	rec := sink.recorded()[0]
-	if !equalStrings(rec.ids, []string{"t1", "t2", "t3"}) || rec.index != 1 || rec.pos != 42 {
-		t.Errorf("cue = %+v, want index 1 pos 42 of [t1 t2 t3]", rec)
-	}
-	if !stateOf(
-		a,
-		func(s *state) bool {
-			return s.playGen == s.gen && a.resumePending == nil
-		},
-	) {
-		t.Error("cued queue must belong to the live session and consume the pending record")
-	}
+	assert.Equal(t, cueRec{ids: []string{"t1", "t2", "t3"}, index: 1, pos: 42}, sink.recorded()[0], "cue")
+	assert.True(
+		t,
+		stateOf(
+			a,
+			func(s *state) bool {
+				return s.playGen == s.gen && a.resumePending == nil
+			},
+		),
+		"cued queue must belong to the live session and consume the pending record",
+	)
 	// Nothing may have been asked to start playing: the cue path never
 	// touches playQueue.
-	if stateOf(a, func(s *state) bool { return s.resolving }) {
-		t.Error("cued restore must not show the play spinner")
-	}
+	assert.False(t, stateOf(a, func(s *state) bool { return s.resolving }), "cued restore must not show the play spinner")
 }
 
 func TestResumeMismatchedTrackResetsToPlaylistStart(t *testing.T) {
@@ -133,9 +133,8 @@ func TestResumeMismatchedTrackResetsToPlaylistStart(t *testing.T) {
 		},
 	)
 	rec := sink.recorded()[0]
-	if rec.index != 0 || rec.pos != 0 {
-		t.Errorf("cue = index %d pos %v, want reset to index 0 pos 0", rec.index, rec.pos)
-	}
+	assert.Zero(t, rec.index, "cue index must reset to the playlist start")
+	assert.Zero(t, rec.pos, "cue position must reset to the playlist start")
 }
 
 func TestResumeVanishedPlaylistRestoresNothing(t *testing.T) {
@@ -157,12 +156,8 @@ func TestResumeVanishedPlaylistRestoresNothing(t *testing.T) {
 			return stateOf(a, func(s *state) bool { return s.selectedID == "a" && !s.tracksLoading })
 		},
 	)
-	if cues := sink.recorded(); len(cues) != 0 {
-		t.Errorf("cue recorded for vanished playlist: %+v", cues)
-	}
-	if a.resumePending != nil {
-		t.Error("stale record for vanished playlist was not consumed")
-	}
+	assert.Empty(t, sink.recorded(), "cue recorded for vanished playlist")
+	assert.Nil(t, a.resumePending, "stale record for vanished playlist was not consumed")
 }
 
 func TestResumeScopedToAccount(t *testing.T) {
@@ -185,12 +180,8 @@ func TestResumeScopedToAccount(t *testing.T) {
 			return stateOf(a, func(s *state) bool { return s.selectedID == "a" && !s.tracksLoading })
 		},
 	)
-	if cues := sink.recorded(); len(cues) != 0 {
-		t.Fatalf("bob's record restored inside alice's session: %+v", cues)
-	}
-	if a.resumePending == nil {
-		t.Fatal("mismatched record was dropped instead of kept for bob")
-	}
+	require.Empty(t, sink.recorded(), "bob's record restored inside alice's session")
+	require.NotNil(t, a.resumePending, "mismatched record was dropped instead of kept for bob")
 
 	// Reconnect as bob: a fresh session whose record matches — but the
 	// player still has no queue, so the restore proceeds.
@@ -211,9 +202,8 @@ func TestResumeScopedToAccount(t *testing.T) {
 		},
 	)
 	rec := sink.recorded()[0]
-	if rec.index != 1 || rec.pos != 33 {
-		t.Errorf("cue after reconnect = index %d pos %v, want 1/33", rec.index, rec.pos)
-	}
+	assert.Equal(t, 1, rec.index, "cue index after reconnect")
+	assert.InDelta(t, 33, rec.pos, 1e-9, "cue position after reconnect")
 }
 
 func TestResumeSkippedWhenPlayerAlreadyHasQueue(t *testing.T) {
@@ -241,9 +231,7 @@ func TestResumeSkippedWhenPlayerAlreadyHasQueue(t *testing.T) {
 			return stateOf(a, func(s *state) bool { return s.selectedID == "a" && !s.tracksLoading })
 		},
 	)
-	if cues := sink.recorded(); len(cues) != 0 {
-		t.Errorf("re-cue over an existing queue: %+v", cues)
-	}
+	assert.Empty(t, sink.recorded(), "re-cue over an existing queue")
 }
 
 func TestExplicitPlayConsumesPendingResume(t *testing.T) {
@@ -278,9 +266,7 @@ func TestExplicitPlayConsumesPendingResume(t *testing.T) {
 			)
 		},
 	)
-	if cues := sink.recorded(); len(cues) != 0 {
-		t.Fatalf("cued without a ready player: %+v", cues)
-	}
+	require.Empty(t, sink.recorded(), "cued without a ready player")
 
 	// The user acts while the player is still missing; then it appears and
 	// ensurePlayer's success path re-checks the restore.
@@ -294,9 +280,7 @@ func TestExplicitPlayConsumesPendingResume(t *testing.T) {
 	)
 	a.cueResumeTry()
 	time.Sleep(30 * time.Millisecond)
-	if cues := sink.recorded(); len(cues) != 0 {
-		t.Errorf("stale cue fired after the user's play: %+v", cues)
-	}
+	assert.Empty(t, sink.recorded(), "stale cue fired after the user's play")
 }
 
 func TestResumeTickRecordsAndPersists(t *testing.T) {
@@ -326,24 +310,29 @@ func TestResumeTickRecordsAndPersists(t *testing.T) {
 	a.mu.Lock()
 	r := a.st.creds.Resume
 	a.mu.Unlock()
-	if r == nil || r.PlaylistID != "a" || r.TrackIndex != 1 || r.TrackID != "t2" || r.PositionSecs != 30 ||
-		r.ServerURL != "https://music.example.com" || r.Username != "alice" {
-		t.Fatalf("resume record = %+v, want playlist a / track 1 t2 / 30s for alice", r)
-	}
+	require.Equal(
+		t,
+		&config.Resume{
+			ServerURL:    "https://music.example.com",
+			Username:     "alice",
+			PlaylistID:   "a",
+			TrackIndex:   1,
+			TrackID:      "t2",
+			PositionSecs: 30,
+		},
+		r,
+		"resume record",
+	)
 	cfg, err := config.Load(dir + "/config.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Resume == nil || cfg.Resume.TrackID != "t2" {
-		t.Errorf("persisted resume = %+v, want track t2", cfg.Resume)
+	require.NoError(t, err)
+	if assert.NotNil(t, cfg.Resume, "persisted resume") {
+		assert.Equal(t, "t2", cfg.Resume.TrackID, "persisted resume track")
 	}
 
 	// A moving position is throttled, not immediate — but lands.
 	ps.Position = 45
 	a.resumeTick(ps)
-	if a.st.creds.Resume.PositionSecs != 45 {
-		t.Errorf("in-memory record position = %v, want 45", a.st.creds.Resume.PositionSecs)
-	}
+	assert.InDelta(t, 45, a.st.creds.Resume.PositionSecs, 1e-9, "in-memory record position")
 	waitFor(
 		t,
 		"throttled position save",
@@ -358,9 +347,7 @@ func TestResumeTickRecordsAndPersists(t *testing.T) {
 	a.mu.Lock()
 	pending := a.resumeSavePending
 	a.mu.Unlock()
-	if pending {
-		t.Error("unchanged snapshot rescheduled the save timer")
-	}
+	assert.False(t, pending, "unchanged snapshot rescheduled the save timer")
 
 	// Reaching the queue's end (idle at the last track, position 0) is a
 	// legitimate restore point too.
@@ -388,18 +375,14 @@ func TestResumeTickRequiresOwnedQueueWithPlaylist(t *testing.T) {
 
 	// No playlist identity.
 	a.resumeTick(ps)
-	if a.st.creds.Resume != nil {
-		t.Error("recorded without a known playlist")
-	}
+	assert.Nil(t, a.st.creds.Resume, "recorded without a known playlist")
 
 	// Stale session generation (queue resolved by an older client).
 	a.mu.Lock()
 	a.st.playPlaylist = "a"
 	a.mu.Unlock()
 	a.resumeTick(ps)
-	if a.st.creds.Resume != nil {
-		t.Error("recorded for a queue the live session did not resolve")
-	}
+	assert.Nil(t, a.st.creds.Resume, "recorded for a queue the live session did not resolve")
 
 	// Live session: now it records.
 	a.mu.Lock()
@@ -407,15 +390,12 @@ func TestResumeTickRequiresOwnedQueueWithPlaylist(t *testing.T) {
 	a.st.client = &navidrome.Client{}
 	a.mu.Unlock()
 	a.resumeTick(ps)
-	if a.st.creds.Resume == nil || a.st.creds.Resume.TrackID != "t1" {
-		t.Error("live-session queue was not recorded")
-	}
+	require.NotNil(t, a.st.creds.Resume, "live-session queue was not recorded")
+	assert.Equal(t, "t1", a.st.creds.Resume.TrackID, "live-session queue was not recorded")
 
 	// Out-of-range index (no track under the cursor) changes nothing.
 	a.resumeTick(player.State{Queue: ps.Queue, Index: 5})
-	if a.st.creds.Resume.TrackIndex != 0 {
-		t.Error("recorded an out-of-range index")
-	}
+	assert.Zero(t, a.st.creds.Resume.TrackIndex, "recorded an out-of-range index")
 }
 
 func TestFoldFinalResumeGuarded(t *testing.T) {
@@ -431,9 +411,7 @@ func TestFoldFinalResumeGuarded(t *testing.T) {
 	a.foldFinalResumeLocked(&player.Player{})
 	a.mu.Unlock()
 
-	if a.st.creds.Resume != nil {
-		t.Error("fold recorded from an empty snapshot")
-	}
+	assert.Nil(t, a.st.creds.Resume, "fold recorded from an empty snapshot")
 }
 
 func TestPlayFromCommitsPlaylistIdentity(t *testing.T) {
@@ -500,8 +478,8 @@ func TestPlayFromCommitsPlaylistIdentity(t *testing.T) {
 	a.mu.Lock()
 	r := a.st.creds.Resume
 	a.mu.Unlock()
-	if r == nil || r.PlaylistID != "a" {
-		t.Errorf("resume record = %+v, want playlist a (the queue's origin)", r)
+	if assert.NotNil(t, r, "resume record") {
+		assert.Equal(t, "a", r.PlaylistID, "resume record must keep the queue's origin")
 	}
 }
 
@@ -533,17 +511,20 @@ func TestResumeTickSkipsWhilePlayNextActive(t *testing.T) {
 	}
 	ps.PlayNextActive = true
 	a.resumeTick(ps)
-	if a.st.creds.Resume != nil {
-		t.Fatalf("recorded %+v while a temporary track was current; the source cursor was never played", a.st.creds.Resume)
-	}
+	require.Nil(
+		t,
+		a.st.creds.Resume,
+		"recorded while a temporary track was current; the source cursor was never played",
+	)
 
 	// The run drains; the source resumes at its cursor and now records.
 	ps.PlayNextActive = false
 	ps.Position = 3
 	a.resumeTick(ps)
-	if r := a.st.creds.Resume; r == nil || r.TrackID != "t2" || r.TrackIndex != 1 {
-		t.Fatalf("record after drain = %+v, want source track t2 at index 1", r)
-	}
+	r := a.st.creds.Resume
+	require.NotNil(t, r, "record after drain")
+	require.Equal(t, "t2", r.TrackID, "record after drain must be the source track")
+	require.Equal(t, 1, r.TrackIndex, "record after drain must be at the source cursor")
 }
 
 func TestResumeTickSkipsStoppedMidRun(t *testing.T) {
@@ -562,9 +543,7 @@ func TestResumeTickSkipsStoppedMidRun(t *testing.T) {
 	}
 	ps.PlayNextActive = true
 	a.resumeTick(ps)
-	if a.st.creds.Resume != nil {
-		t.Fatalf("recorded %+v for a stop mid-run; the parked source track was never played", a.st.creds.Resume)
-	}
+	require.Nil(t, a.st.creds.Resume, "recorded for a stop mid-run; the parked source track was never played")
 }
 
 func TestResumeRestoreSkipsPlayNextRun(t *testing.T) {
@@ -597,19 +576,13 @@ func TestResumeRestoreSkipsPlayNextRun(t *testing.T) {
 	a.mu.Lock()
 	_, ok := a.resumeSelectionLocked(a.st.playlists)
 	a.mu.Unlock()
-	if ok {
-		t.Error("resume selection offered a restore over an armed play-next run")
-	}
+	assert.False(t, ok, "resume selection offered a restore over an armed play-next run")
 
 	a.cueResumeTry()
 	time.Sleep(20 * time.Millisecond)
-	if cues := sink.recorded(); len(cues) != 0 {
-		t.Errorf("cued %d time(s); a pending restore must never clobber a play-next run", len(cues))
-	}
+	assert.Empty(t, sink.recorded(), "a pending restore must never clobber a play-next run")
 	a.mu.Lock()
 	consumed := a.resumePending == nil
 	a.mu.Unlock()
-	if !consumed {
-		t.Error("the overruled pending record was not dropped")
-	}
+	assert.True(t, consumed, "the overruled pending record was not dropped")
 }

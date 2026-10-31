@@ -2,7 +2,6 @@ package ui
 
 import (
 	"fmt"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -10,6 +9,8 @@ import (
 
 	"gioui.org/io/key"
 	"gioui.org/op"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/navidrome"
@@ -23,9 +24,7 @@ func newSearchApp(t *testing.T) (*App, *fakeServer) {
 	s := startFakeServer(t)
 	a := newTestApp(t, config.Config{})
 	cl, err := navidrome.New(s.URL(), "alice", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	a.mu.Lock()
 	a.st.client = cl
 	a.st.gen = 1
@@ -59,19 +58,12 @@ func TestSearchDebounceSendsOneQuery(t *testing.T) {
 		},
 	)
 	time.Sleep(40 * time.Millisecond)
-	if got := s.searchRequests.Load(); got != 1 {
-		t.Errorf("search requests = %d, want 1 (typing must coalesce)", got)
-	}
-	log := s.searchLogCopy()
-	if len(log) != 1 || log[0] != "neon lights" {
-		t.Errorf("search log = %q, want only the settled query", log)
-	}
+	assert.EqualValues(t, 1, s.searchRequests.Load(), "search requests (typing must coalesce)")
+	assert.Equal(t, []string{"neon lights"}, s.searchLogCopy(), "search log must hold only the settled query")
 	a.mu.Lock()
 	loading := a.st.searchLoading
 	a.mu.Unlock()
-	if loading {
-		t.Error("search still marked loading after results landed")
-	}
+	assert.False(t, loading, "search still marked loading after results landed")
 }
 
 func TestSearchSubmitSkipsDebounce(t *testing.T) {
@@ -85,10 +77,7 @@ func TestSearchSubmitSkipsDebounce(t *testing.T) {
 			return s.searchRequests.Load() == 1
 		},
 	)
-	log := s.searchLogCopy()
-	if len(log) != 1 || log[0] != "immediate" {
-		t.Errorf("search log = %q, want [immediate]", log)
-	}
+	assert.Equal(t, []string{"immediate"}, s.searchLogCopy(), "search log")
 }
 
 func TestSearchEnterSubmitsThroughRouter(t *testing.T) {
@@ -102,9 +91,7 @@ func TestSearchEnterSubmitsThroughRouter(t *testing.T) {
 		key.Event{Name: "K", Modifiers: key.ModCtrl, State: key.Release},
 	)
 	et.frame()
-	if !a.searchOpen {
-		t.Fatal("Ctrl+K did not open the search overlay")
-	}
+	require.True(t, a.searchOpen, "Ctrl+K did not open the search overlay")
 
 	a.w.searchEd.SetText("immediate")
 	et.r.Queue(
@@ -123,13 +110,8 @@ func TestSearchEnterSubmitsThroughRouter(t *testing.T) {
 			return s.searchRequests.Load() == 1
 		},
 	)
-	log := s.searchLogCopy()
-	if len(log) != 1 || log[0] != "immediate" {
-		t.Errorf("search log = %q, want [immediate]", log)
-	}
-	if text := a.w.searchEd.Text(); strings.Contains(text, "\n") {
-		t.Errorf("editor text = %q, want no inserted newline", text)
-	}
+	assert.Equal(t, []string{"immediate"}, s.searchLogCopy(), "search log")
+	assert.NotContains(t, a.w.searchEd.Text(), "\n", "editor text must have no inserted newline")
 }
 
 func TestSearchStaleResultsDropped(t *testing.T) {
@@ -161,16 +143,12 @@ func TestSearchStaleResultsDropped(t *testing.T) {
 	time.Sleep(40 * time.Millisecond)
 	res := searchResultsStored(a)
 	for _, tr := range res {
-		if tr.ID == "old" {
-			t.Error("stale query's results overwrote the newer state")
-		}
+		assert.NotEqual(t, "old", tr.ID, "stale query's results overwrote the newer state")
 	}
 	a.mu.Lock()
 	loading := a.st.searchLoading
 	a.mu.Unlock()
-	if loading {
-		t.Error("search stuck in loading after the stale answer landed")
-	}
+	assert.False(t, loading, "search stuck in loading after the stale answer landed")
 }
 
 func TestSearchReconnectDropsResults(t *testing.T) {
@@ -204,9 +182,7 @@ func TestSearchReconnectDropsResults(t *testing.T) {
 	)
 	// The stale answer itself is dropped; resetSessionLocked would have
 	// cleared any results, so none may appear either way.
-	if res := searchResultsStored(a); len(res) > 0 {
-		t.Errorf("results = %v, want none (old session's answer dropped)", res)
-	}
+	assert.Empty(t, searchResultsStored(a), "old session's answer must be dropped")
 }
 
 func TestSearchEmptyQueryClearsResultsWithoutRequest(t *testing.T) {
@@ -216,13 +192,9 @@ func TestSearchEmptyQueryClearsResultsWithoutRequest(t *testing.T) {
 	a.mu.Unlock()
 
 	a.runSearch("   ")
-	if res := searchResultsStored(a); res != nil {
-		t.Errorf("results = %v, want cleared by a whitespace-only query", res)
-	}
+	assert.Nil(t, searchResultsStored(a), "results must be cleared by a whitespace-only query")
 	time.Sleep(20 * time.Millisecond)
-	if got := s.searchRequests.Load(); got != 0 {
-		t.Errorf("search requests = %d, want 0 (empty query never sent)", got)
-	}
+	assert.Zero(t, s.searchRequests.Load(), "search requests (empty query never sent)")
 }
 
 func TestSearchEditInvalidatesOldResultsImmediately(t *testing.T) {
@@ -237,18 +209,12 @@ func TestSearchEditInvalidatesOldResultsImmediately(t *testing.T) {
 	a.w.searchEd.SetText("neon")
 	a.scheduleSearch()
 
-	if res := searchResultsStored(a); res != nil {
-		t.Error("editing the query left the previous results on display")
-	}
+	assert.Nil(t, searchResultsStored(a), "editing the query left the previous results on display")
 	a.mu.Lock()
 	err, loading := a.st.searchErr, a.st.searchLoading
 	a.mu.Unlock()
-	if err != "" {
-		t.Error("editing the query left the previous error behind")
-	}
-	if !loading {
-		t.Error("pending query not marked loading while debouncing")
-	}
+	assert.Empty(t, err, "editing the query left the previous error behind")
+	assert.True(t, loading, "pending query not marked loading while debouncing")
 
 	// The settled query then goes out, exactly once.
 	waitFor(
@@ -259,12 +225,8 @@ func TestSearchEditInvalidatesOldResultsImmediately(t *testing.T) {
 		},
 	)
 	time.Sleep(30 * time.Millisecond)
-	if got := s.searchRequests.Load(); got != 1 {
-		t.Errorf("search requests = %d, want 1", got)
-	}
-	if log := s.searchLogCopy(); len(log) != 1 || log[0] != "neon" {
-		t.Errorf("search log = %q, want [neon]", log)
-	}
+	assert.EqualValues(t, 1, s.searchRequests.Load(), "search requests")
+	assert.Equal(t, []string{"neon"}, s.searchLogCopy(), "search log")
 }
 
 func TestSearchStaleResultKeepsNewerLoading(t *testing.T) {
@@ -289,12 +251,8 @@ func TestSearchStaleResultKeepsNewerLoading(t *testing.T) {
 	a.mu.Lock()
 	loading, res := a.st.searchLoading, a.st.searchResults
 	a.mu.Unlock()
-	if !loading {
-		t.Fatal("newer query lost its loading flag before dispatching")
-	}
-	if res != nil {
-		t.Error("stale query's results survived the edit")
-	}
+	require.True(t, loading, "newer query lost its loading flag before dispatching")
+	assert.Nil(t, res, "stale query's results survived the edit")
 
 	// The stale handler's release must not resurrect anything either.
 	gate1 <- []navidrome.Track{{ID: "old"}}
@@ -302,12 +260,8 @@ func TestSearchStaleResultKeepsNewerLoading(t *testing.T) {
 	a.mu.Lock()
 	loading, res = a.st.searchLoading, a.st.searchResults
 	a.mu.Unlock()
-	if !loading {
-		t.Error("stale response cleared the newer request's loading flag")
-	}
-	if len(res) > 0 {
-		t.Error("stale response's results were stored")
-	}
+	assert.True(t, loading, "stale response cleared the newer request's loading flag")
+	assert.Empty(t, res, "stale response's results were stored")
 
 	// The debounced query dispatches, parks, and its own release lands.
 	waitFor(
@@ -325,8 +279,9 @@ func TestSearchStaleResultKeepsNewerLoading(t *testing.T) {
 			return stateOf(a, func(st *state) bool { return !st.searchLoading })
 		},
 	)
-	if res := searchResultsStored(a); len(res) != 1 || res[0].ID != "new" {
-		t.Errorf("results = %v, want the newer query's", res)
+	res = searchResultsStored(a)
+	if assert.Len(t, res, 1, "results must be the newer query's") {
+		assert.Equal(t, "new", res[0].ID, "results must be the newer query's")
 	}
 }
 
@@ -351,17 +306,11 @@ func TestSearchCloseCancelsPendingTimerAndInFlight(t *testing.T) {
 	a.closeSearch()
 
 	time.Sleep(60 * time.Millisecond) // well past the debounce
-	if got := s.searchRequests.Load(); got != 1 {
-		t.Errorf("search requests = %d, want 1 (close cancelled both)", got)
-	}
+	assert.EqualValues(t, 1, s.searchRequests.Load(), "search requests (close cancelled both)")
 	gate <- []navidrome.Track{{ID: "late"}}
 	time.Sleep(20 * time.Millisecond)
-	if res := searchResultsStored(a); res != nil {
-		t.Errorf("results = %v, want none after close", res)
-	}
-	if loading := stateOf(a, func(st *state) bool { return st.searchLoading }); loading {
-		t.Error("search stuck loading after close")
-	}
+	assert.Nil(t, searchResultsStored(a), "results must be gone after close")
+	assert.False(t, stateOf(a, func(st *state) bool { return st.searchLoading }), "search stuck loading after close")
 }
 
 func TestSearchReconnectCancelsPendingCallback(t *testing.T) {
@@ -376,9 +325,7 @@ func TestSearchReconnectCancelsPendingCallback(t *testing.T) {
 	a.st.gen++
 	a.mu.Unlock()
 	time.Sleep(60 * time.Millisecond)
-	if got := s.searchRequests.Load(); got != 0 {
-		t.Errorf("search requests = %d, want 0 (stale generation callback dropped)", got)
-	}
+	assert.Zero(t, s.searchRequests.Load(), "search requests (stale generation callback dropped)")
 
 	// The full reconnect path (resetSessionLocked) also stops the timer
 	// and clears the shown state.
@@ -390,19 +337,15 @@ func TestSearchReconnectCancelsPendingCallback(t *testing.T) {
 	a.resetSessionLocked()
 	resetResults := a.st.searchResults
 	a.mu.Unlock()
-	if !resetLoading {
-		t.Error("pending query was not loading when the session reset landed")
-	}
-	if resetResults != nil {
-		t.Error("session reset left results behind")
-	}
+	assert.True(t, resetLoading, "pending query was not loading when the session reset landed")
+	assert.Nil(t, resetResults, "session reset left results behind")
 	time.Sleep(60 * time.Millisecond)
-	if got := s.searchRequests.Load(); got != 0 {
-		t.Errorf("search requests = %d, want 0 (session reset stopped the timer)", got)
-	}
-	if loading := stateOf(a, func(st *state) bool { return st.searchLoading }); loading {
-		t.Error("search stuck loading after session reset")
-	}
+	assert.Zero(t, s.searchRequests.Load(), "search requests (session reset stopped the timer)")
+	assert.False(
+		t,
+		stateOf(a, func(st *state) bool { return st.searchLoading }),
+		"search stuck loading after session reset",
+	)
 }
 
 func TestSearchReopenSearchesRetainedQuery(t *testing.T) {
@@ -420,9 +363,7 @@ func TestSearchReopenSearchesRetainedQuery(t *testing.T) {
 			return s.searchRequests.Load() == 1
 		},
 	)
-	if log := s.searchLogCopy(); len(log) != 1 || log[0] != "neon" {
-		t.Errorf("search log = %q, want [neon]", log)
-	}
+	assert.Equal(t, []string{"neon"}, s.searchLogCopy(), "search log")
 	waitFor(
 		t,
 		"reopen results stored",
@@ -452,9 +393,9 @@ func TestSearchPlayRejectsPreviousSessionSnapshot(t *testing.T) {
 	_, indexed := a.metaByID["old-session"]
 	changed := a.playSeq != seq
 	a.mu.Unlock()
-	if indexed || changed || calls.Load() != 0 {
-		t.Fatalf("stale search action: indexed=%v changed play sequence=%v handovers=%d", indexed, changed, calls.Load())
-	}
+	require.False(t, indexed, "stale search action indexed metadata")
+	require.False(t, changed, "stale search action changed the play sequence")
+	require.Zero(t, calls.Load(), "stale search action ran a handover")
 }
 
 func TestSearchActionsUseDisplayedSnapshot(t *testing.T) {
@@ -494,15 +435,12 @@ func TestSearchActionsUseDisplayedSnapshot(t *testing.T) {
 			}
 		},
 	)
-	if len(h.queue) != 1 || h.queue[0].ID != "shown" {
-		t.Fatalf("played queue = %+v, want the displayed result", h.queue)
-	}
+	require.Len(t, h.queue, 1, "played queue must be the displayed result")
+	require.Equal(t, "shown", h.queue[0].ID, "played queue must be the displayed result")
 	a.mu.Lock()
 	_, shownIndexed := a.metaByID["shown"]
 	a.mu.Unlock()
-	if !shownIndexed {
-		t.Error("displayed result's metadata was not indexed")
-	}
+	assert.True(t, shownIndexed, "displayed result's metadata was not indexed")
 
 	// The queue action follows the same snapshot discipline.
 	a.mu.Lock()
@@ -528,9 +466,8 @@ func TestSearchActionsUseDisplayedSnapshot(t *testing.T) {
 			}
 		},
 	)
-	if len(queued) != 1 || queued[0].ID != "shown2" {
-		t.Fatalf("queued handover = %+v, want the displayed result", queued)
-	}
+	require.Len(t, queued, 1, "queued handover must be the displayed result")
+	require.Equal(t, "shown2", queued[0].ID, "queued handover must be the displayed result")
 
 	// A snapshot from before a reconnect carries a stale generation: the
 	// append is dropped rather than resolved against the new session.
@@ -548,9 +485,7 @@ func TestSearchActionsUseDisplayedSnapshot(t *testing.T) {
 	}
 	a.queueSearchResult(0)
 	time.Sleep(30 * time.Millisecond)
-	if calls.Load() != 0 {
-		t.Error("stale snapshot's append crossed the reconnect")
-	}
+	assert.Zero(t, calls.Load(), "stale snapshot's append crossed the reconnect")
 }
 
 func TestSearchPlayReplacesQueueWithoutPlaylistIdentity(t *testing.T) {
@@ -596,38 +531,21 @@ func TestSearchPlayReplacesQueueWithoutPlaylistIdentity(t *testing.T) {
 			}
 		},
 	)
-	if len(h.queue) != 1 || h.queue[0].ID != "s1" {
-		t.Fatalf("played queue = %+v, want the single result track", h.queue)
-	}
-	if h.queue[0].URL == "" {
-		t.Error("played track has no resolved stream URL")
-	}
-	if h.index != 0 {
-		t.Errorf("play index = %d, want 0 (the result itself)", h.index)
-	}
+	require.Len(t, h.queue, 1, "played queue must be the single result track")
+	require.Equal(t, "s1", h.queue[0].ID, "played queue must be the single result track")
+	assert.NotEmpty(t, h.queue[0].URL, "played track has no resolved stream URL")
+	assert.Zero(t, h.index, "play index (the result itself)")
 
 	a.mu.Lock()
 	playGen, playPlaylist, pending := a.st.playGen, a.st.playPlaylist, a.resumePending
 	_, metaKnown := a.metaByID["s1"]
 	a.mu.Unlock()
-	if playGen != a.st.gen {
-		t.Error("search play did not commit the session generation")
-	}
-	if playPlaylist != "" {
-		t.Errorf("playPlaylist = %q, want none (a direct play has no playlist origin)", playPlaylist)
-	}
-	if pending != nil {
-		t.Error("an explicit search play must consume a pending startup restore")
-	}
-	if !metaKnown {
-		t.Error("played result's metadata was not indexed")
-	}
-	if a.searchOpen {
-		t.Error("search overlay still open after a play")
-	}
-	if res := searchResultsStored(a); res != nil {
-		t.Error("search results survived closeSearch")
-	}
+	assert.Equal(t, a.st.gen, playGen, "search play did not commit the session generation")
+	assert.Empty(t, playPlaylist, "a direct play has no playlist origin")
+	assert.Nil(t, pending, "an explicit search play must consume a pending startup restore")
+	assert.True(t, metaKnown, "played result's metadata was not indexed")
+	assert.False(t, a.searchOpen, "search overlay still open after a play")
+	assert.Nil(t, searchResultsStored(a), "search results survived closeSearch")
 }
 
 func TestSearchQueueAppendsTempTrackAndIndexesMetadata(t *testing.T) {
@@ -664,37 +582,27 @@ func TestSearchQueueAppendsTempTrackAndIndexesMetadata(t *testing.T) {
 			}
 		},
 	)
-	if len(h.tracks) != 1 || h.tracks[0].ID != "s1" || h.tracks[0].URL == "" {
-		t.Fatalf("queued handover = %+v, want the single result with a URL", h.tracks)
-	}
+	require.Len(t, h.tracks, 1, "queued handover must be the single result")
+	require.Equal(t, "s1", h.tracks[0].ID, "queued handover must be the single result")
+	require.NotEmpty(t, h.tracks[0].URL, "queued handover must carry a URL")
 
 	a.mu.Lock()
 	_, metaKnown := a.metaByID["s1"]
 	playGen, gen := a.st.playGen, a.st.gen
 	playPlaylist := a.st.playPlaylist
 	a.mu.Unlock()
-	if !metaKnown {
-		t.Error("queued result's metadata was not indexed (art/transport would break)")
-	}
+	assert.True(t, metaKnown, "queued result's metadata was not indexed (art/transport would break)")
 	// A queued-only programme is still owned by the live session — but it
 	// is a queue append, not a play: the playlist origin stays unset.
-	if playGen != gen {
-		t.Errorf("playGen = %d, want %d (queued-only run owned by the session)", playGen, gen)
-	}
-	if playPlaylist != "" {
-		t.Errorf("playPlaylist = %q, want none (queued-only run has no playlist origin)", playPlaylist)
-	}
-	if !a.searchOpen {
-		t.Error("queue action must keep the overlay open for further queueing")
-	}
+	assert.Equal(t, gen, playGen, "playGen (queued-only run owned by the session)")
+	assert.Empty(t, playPlaylist, "queued-only run has no playlist origin")
+	assert.True(t, a.searchOpen, "queue action must keep the overlay open for further queueing")
 }
 
 func TestQueueTracksNextSerializesAndIndexes(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	cl, err := navidrome.New("https://music.example.com", "alice", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	a.mu.Lock()
 	a.st.client = cl
 	a.st.gen = 1
@@ -726,26 +634,20 @@ func TestQueueTracksNextSerializesAndIndexes(t *testing.T) {
 	mu.Lock()
 	got := append([]string(nil), order...)
 	mu.Unlock()
-	if got[0] != "t0" || got[1] != "t1" || got[2] != "t2" {
-		t.Errorf("append order = %v, want click order [t0 t1 t2]", got)
-	}
+	assert.Equal(t, []string{"t0", "t1", "t2"}, got, "append order must follow click order")
 
 	for i := range 3 {
 		a.mu.Lock()
 		_, ok := a.metaByID[fmt.Sprintf("t%d", i)]
 		a.mu.Unlock()
-		if !ok {
-			t.Errorf("track t%d metadata not indexed", i)
-		}
+		assert.True(t, ok, "track t%d metadata not indexed", i)
 	}
 }
 
 func TestQueueTracksNextGuards(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	cl, err := navidrome.New("https://music.example.com", "alice", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	a.mu.Lock()
 	a.st.client = cl
 	a.st.gen = 3
@@ -772,9 +674,7 @@ func TestQueueTracksNextGuards(t *testing.T) {
 	// Nothing to queue.
 	a.queueTracksNext(nil, 3)
 	time.Sleep(30 * time.Millisecond)
-	if calls.Load() != 0 {
-		t.Fatalf("handover ran %d time(s), want 0 for stale/session-less/empty appends", calls.Load())
-	}
+	require.Zero(t, calls.Load(), "handover ran for stale/session-less/empty appends")
 
 	// A session replacement between the click and the pump drops the
 	// handover wholesale.
@@ -783,9 +683,7 @@ func TestQueueTracksNextGuards(t *testing.T) {
 	a.st.gen++ // reconnect lands before the pump applies it
 	a.mu.Unlock()
 	time.Sleep(30 * time.Millisecond)
-	if calls.Load() != 0 {
-		t.Fatal("handover applied for a session that no longer exists")
-	}
+	require.Zero(t, calls.Load(), "handover applied for a session that no longer exists")
 
 	// Current session and generation: it goes through.
 	a.mu.Lock()
@@ -805,27 +703,17 @@ func TestSearchOverlayOpenClose(t *testing.T) {
 	// openSearch needs a frame context for the focus command; a headless
 	// one executes it as a no-op, which is exactly what we want here.
 	a.openSearch(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp))
-	if !a.searchOpen {
-		t.Fatal("overlay did not open")
-	}
+	require.True(t, a.searchOpen, "overlay did not open")
 
 	a.closeSearch()
-	if a.searchOpen {
-		t.Fatal("overlay did not close")
-	}
-	if res := searchResultsStored(a); res != nil {
-		t.Error("closeSearch left results behind")
-	}
+	require.False(t, a.searchOpen, "overlay did not close")
+	assert.Nil(t, searchResultsStored(a), "closeSearch left results behind")
 	a.mu.Lock()
 	err := a.st.searchErr
 	seq := a.searchSeq
 	a.mu.Unlock()
-	if err != "" {
-		t.Error("closeSearch left an error behind")
-	}
-	if seq == 0 {
-		t.Error("closeSearch did not invalidate in-flight requests")
-	}
+	assert.Empty(t, err, "closeSearch left an error behind")
+	assert.NotZero(t, seq, "closeSearch did not invalidate in-flight requests")
 }
 
 func TestCtrlKOpensAndEscapeClosesSearch(t *testing.T) {
@@ -841,21 +729,15 @@ func TestCtrlKOpensAndEscapeClosesSearch(t *testing.T) {
 
 	// Ctrl+K opens the overlay.
 	press("K", key.ModCtrl)
-	if !a.searchOpen {
-		t.Fatal("Ctrl+K did not open the search overlay")
-	}
+	require.True(t, a.searchOpen, "Ctrl+K did not open the search overlay")
 
 	// Escape closes it.
 	press(key.NameEscape, 0)
-	if a.searchOpen {
-		t.Fatal("Escape did not close the search overlay")
-	}
+	require.False(t, a.searchOpen, "Escape did not close the search overlay")
 
 	// Without the Ctrl modifier, K is left alone.
 	press("K", 0)
-	if a.searchOpen {
-		t.Fatal("plain K opened the search overlay")
-	}
+	require.False(t, a.searchOpen, "plain K opened the search overlay")
 }
 
 func TestSearchResultSub(t *testing.T) {
@@ -869,8 +751,6 @@ func TestSearchResultSub(t *testing.T) {
 		{navidrome.Track{}, ""},
 	}
 	for i, c := range cases {
-		if got := searchResultSub(c.tr); got != c.want {
-			t.Errorf("case %d: searchResultSub = %q, want %q", i, got, c.want)
-		}
+		assert.Equal(t, c.want, searchResultSub(c.tr), "case %d", i)
 	}
 }

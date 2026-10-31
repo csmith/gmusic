@@ -3,7 +3,10 @@ package ui
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
 
 	"chameth.com/gmusic/internal/navidrome"
 	"chameth.com/gmusic/internal/player"
@@ -26,9 +29,7 @@ func TestFormatDuration(t *testing.T) {
 		{-4, "0:00"},
 	}
 	for _, c := range cases {
-		if got := formatDuration(c.seconds); got != c.want {
-			t.Errorf("formatDuration(%d) = %q, want %q", c.seconds, got, c.want)
-		}
+		assert.Equal(t, c.want, formatDuration(c.seconds), "formatDuration(%d)", c.seconds)
 	}
 }
 
@@ -45,9 +46,7 @@ func TestPlaylistSummary(t *testing.T) {
 		{-1, 0, "0 tracks · 0:00"},
 	}
 	for _, c := range cases {
-		if got := playlistSummary(c.count, c.duration); got != c.want {
-			t.Errorf("playlistSummary(%d, %d) = %q, want %q", c.count, c.duration, got, c.want)
-		}
+		assert.Equal(t, c.want, playlistSummary(c.count, c.duration), "playlistSummary(%d, %d)", c.count, c.duration)
 	}
 }
 
@@ -63,20 +62,14 @@ func TestTrackPositionTag(t *testing.T) {
 		{-1, ""},
 	}
 	for _, c := range cases {
-		if got := trackPositionTag(c.n); got != c.want {
-			t.Errorf("trackPositionTag(%d) = %q, want %q", c.n, got, c.want)
-		}
+		assert.Equal(t, c.want, trackPositionTag(c.n), "trackPositionTag(%d)", c.n)
 	}
 }
 
 func TestSumDurations(t *testing.T) {
 	tracks := []navidrome.Track{{Duration: 10}, {Duration: 65}, {}}
-	if got := sumDurations(tracks); got != 75 {
-		t.Errorf("sumDurations = %d, want 75", got)
-	}
-	if got := sumDurations(nil); got != 0 {
-		t.Errorf("sumDurations(nil) = %d, want 0", got)
-	}
+	assert.Equal(t, 75, sumDurations(tracks), "sumDurations")
+	assert.Equal(t, 0, sumDurations(nil), "sumDurations(nil)")
 }
 
 func TestClamp01(t *testing.T) {
@@ -84,9 +77,7 @@ func TestClamp01(t *testing.T) {
 		{-1, 0}, {0, 0}, {0.5, 0.5}, {1, 1}, {1.5, 1},
 	}
 	for _, c := range cases {
-		if got := clamp01(c.in); got != c.want {
-			t.Errorf("clamp01(%v) = %v, want %v", c.in, got, c.want)
-		}
+		assert.InDelta(t, c.want, clamp01(c.in), 1e-9, "clamp01(%v)", c.in)
 	}
 }
 
@@ -102,9 +93,7 @@ func TestSliderToVolume(t *testing.T) {
 		{1.5, 100},
 	}
 	for _, c := range cases {
-		if got := sliderToVolume(c.in); got != c.want {
-			t.Errorf("sliderToVolume(%v) = %v, want %v", c.in, got, c.want)
-		}
+		assert.InDelta(t, c.want, sliderToVolume(c.in), 1e-9, "sliderToVolume(%v)", c.in)
 	}
 }
 
@@ -116,9 +105,7 @@ func TestVolumePercent(t *testing.T) {
 		{0, 0}, {69.5, 70}, {100, 100}, {-3, 0}, {142, 100},
 	}
 	for _, c := range cases {
-		if got := volumePercent(c.in); got != c.want {
-			t.Errorf("volumePercent(%v) = %d, want %d", c.in, got, c.want)
-		}
+		assert.Equal(t, c.want, volumePercent(c.in), "volumePercent(%v)", c.in)
 	}
 }
 
@@ -135,9 +122,7 @@ func TestValidateConnectInput(t *testing.T) {
 	}
 	for _, c := range cases {
 		got := validateConnectInput(c.url, c.user)
-		if (got == "") != c.wantEmpty {
-			t.Errorf("validateConnectInput(%q, %q) = %q, wantEmpty=%v", c.url, c.user, got, c.wantEmpty)
-		}
+		assert.Equal(t, c.wantEmpty, got == "", "validateConnectInput(%q, %q) = %q", c.url, c.user, got)
 	}
 }
 
@@ -161,66 +146,46 @@ func TestRedactURLs(t *testing.T) {
 		{"https only word", "https only word"},
 	}
 	for _, c := range cases {
-		if got := redactURLs(c.in); got != c.want {
-			t.Errorf("redactURLs(%q) = %q, want %q", c.in, got, c.want)
-		}
+		assert.Equal(t, c.want, redactURLs(c.in), "redactURLs(%q)", c.in)
 	}
 }
 
 func TestFriendlyPlayerError(t *testing.T) {
 	err := fmt.Errorf("locate mpv: %w", errors.New("executable file not found in $PATH"))
 	got := friendlyPlayerError(err)
-	if want := "mpv was not found"; len(got) < len(want) || got[:len(want)] != want {
-		t.Errorf("friendlyPlayerError(missing mpv) = %q, want prefix %q", got, want)
-	}
+	assert.True(t, strings.HasPrefix(got, "mpv was not found"), "friendlyPlayerError(missing mpv) = %q", got)
 
 	err = errors.New("open failed: https://host/stream?t=secret busy")
-	got = friendlyPlayerError(err)
-	if got != "open failed: <url> busy" {
-		t.Errorf("friendlyPlayerError(url leak) = %q, want redacted", got)
-	}
+	assert.Equal(t, "open failed: <url> busy", friendlyPlayerError(err), "friendlyPlayerError(url leak) must be redacted")
 }
 
 func TestNowPlayingText(t *testing.T) {
 	empty := player.State{}
-	if got := nowPlayingText(empty); got != "Nothing playing" {
-		t.Errorf("nowPlayingText(empty) = %q", got)
-	}
+	assert.Equal(t, "Nothing playing", nowPlayingText(empty), "nowPlayingText(empty)")
 	q := []player.Track{{Title: "Song", Artist: "Duo"}, {Title: "Next", Artist: ""}}
-	if got := nowPlayingText(player.State{Queue: q, Index: 0, Playing: true}); got != "Song — Duo" {
-		t.Errorf("nowPlayingText = %q, want %q", got, "Song — Duo")
-	}
-	if got := nowPlayingText(player.State{Queue: q, Index: 1, Paused: true}); got != "Next" {
-		t.Errorf("nowPlayingText(no artist) = %q, want %q", got, "Next")
-	}
+	assert.Equal(t, "Song — Duo", nowPlayingText(player.State{Queue: q, Index: 0, Playing: true}), "nowPlayingText")
+	assert.Equal(t, "Next", nowPlayingText(player.State{Queue: q, Index: 1, Paused: true}), "nowPlayingText(no artist)")
 	// Out-of-range and idle states show nothing rather than a track.
-	if got := nowPlayingText(player.State{Queue: q, Index: 5}); got != "Nothing playing" {
-		t.Errorf("nowPlayingText(index out of range) = %q", got)
-	}
+	assert.Equal(
+		t,
+		"Nothing playing",
+		nowPlayingText(player.State{Queue: q, Index: 5}),
+		"nowPlayingText(index out of range)",
+	)
 	// A loaded queue keeps its track visible in the transport even when
 	// nothing is actively playing or paused.
-	if got := nowPlayingText(player.State{Queue: q, Index: 0}); got != "Song — Duo" {
-		t.Errorf("nowPlayingText(idle, loaded) = %q", got)
-	}
+	assert.Equal(t, "Song — Duo", nowPlayingText(player.State{Queue: q, Index: 0}), "nowPlayingText(idle, loaded)")
 }
 
 func TestNowPlayingID(t *testing.T) {
 	ps := player.State{Queue: []player.Track{{ID: "a"}, {ID: "b"}}, Index: 1, Playing: true}
-	if got := nowPlayingID(ps); got != "b" {
-		t.Errorf("nowPlayingID = %q, want b", got)
-	}
+	assert.Equal(t, "b", nowPlayingID(ps), "nowPlayingID")
 	ps.Index = -1
-	if got := nowPlayingID(ps); got != "" {
-		t.Errorf("nowPlayingID(index -1) = %q, want empty", got)
-	}
+	assert.Empty(t, nowPlayingID(ps), "nowPlayingID(index -1)")
 	ps.Index, ps.Playing = 0, false
-	if got := nowPlayingID(ps); got != "" {
-		t.Errorf("nowPlayingID(idle) = %q, want empty", got)
-	}
+	assert.Empty(t, nowPlayingID(ps), "nowPlayingID(idle)")
 	ps.Loading = true
-	if got := nowPlayingID(ps); got != "a" {
-		t.Errorf("nowPlayingID(loading) = %q, want a", got)
-	}
+	assert.Equal(t, "a", nowPlayingID(ps), "nowPlayingID(loading)")
 }
 
 func TestProgressRatio(t *testing.T) {
@@ -235,29 +200,19 @@ func TestProgressRatio(t *testing.T) {
 		{player.State{Duration: 100, Position: -5}, 0},
 	}
 	for i, c := range cases {
-		if got := progressRatio(c.ps); got != c.want {
-			t.Errorf("case %d: progressRatio = %v, want %v", i, got, c.want)
-		}
+		assert.InDelta(t, c.want, progressRatio(c.ps), 1e-6, "case %d: progressRatio", i)
 	}
 }
 
 func TestTransportErrPrecedence(t *testing.T) {
 	s := snapshot{}
-	if got := s.transportErr(); got != "" {
-		t.Errorf("transportErr(empty) = %q", got)
-	}
+	assert.Empty(t, s.transportErr(), "transportErr(empty)")
 	s = snapshot{playerErr: "mpv missing", opErr: "play: boom", ps: player.State{Error: "player err"}}
-	if got := s.transportErr(); got != "play: boom" {
-		t.Errorf("transportErr precedence = %q, want op error", got)
-	}
+	assert.Equal(t, "play: boom", s.transportErr(), "transportErr precedence")
 	s.opErr = ""
-	if got := s.transportErr(); got != "mpv missing" {
-		t.Errorf("transportErr fallback = %q, want player error", got)
-	}
+	assert.Equal(t, "mpv missing", s.transportErr(), "transportErr fallback")
 	s.playerErr = ""
-	if got := s.transportErr(); got != "player err" {
-		t.Errorf("transportErr last resort = %q, want player state error", got)
-	}
+	assert.Equal(t, "player err", s.transportErr(), "transportErr last resort")
 }
 
 func TestItoa64(t *testing.T) {
@@ -268,14 +223,10 @@ func TestItoa64(t *testing.T) {
 		-9223372036854775808: "-9223372036854775808",
 	}
 	for in, want := range cases {
-		if got := itoa64(in); got != want {
-			t.Errorf("itoa64(%d) = %q, want %q", in, got, want)
-		}
+		assert.Equal(t, want, itoa64(in), "itoa64(%d)", in)
 	}
 	// itoa delegates to the same formatter.
-	if got := itoa(365); got != "365" {
-		t.Errorf("itoa(365) = %q, want 365", got)
-	}
+	assert.Equal(t, "365", itoa(365), "itoa(365)")
 }
 
 func TestNowPlayingTempRun(t *testing.T) {
@@ -291,64 +242,46 @@ func TestNowPlayingTempRun(t *testing.T) {
 
 	// While the source track plays (run armed behind it), the source entry
 	// is the current one.
-	if got := nowPlayingID(ps); got != "t1" {
-		t.Errorf("nowPlayingID(source playing) = %q, want t1", got)
-	}
+	assert.Equal(t, "t1", nowPlayingID(ps), "nowPlayingID(source playing)")
 
 	// Run armed with nothing loaded: nothing is current.
 	idle := ps
 	idle.Playing = false
-	if got := nowPlayingID(idle); got != "" {
-		t.Errorf("nowPlayingID(armed, idle) = %q, want empty", got)
-	}
+	assert.Empty(t, nowPlayingID(idle), "nowPlayingID(armed, idle)")
 
 	// Temp track current: its ID wins over Queue[Index].
 	ps.PlayNextActive = true
-	if got := nowPlayingID(ps); got != "x1" {
-		t.Errorf("nowPlayingID(temp current) = %q, want x1", got)
-	}
+	assert.Equal(t, "x1", nowPlayingID(ps), "nowPlayingID(temp current)")
 	tr := nowPlayingTrack(ps)
-	if tr == nil || tr.ID != "x1" {
-		t.Errorf("nowPlayingTrack(temp current) = %v, want the temp track", tr)
+	if assert.NotNil(t, tr, "nowPlayingTrack(temp current)") {
+		assert.Equal(t, "x1", tr.ID, "nowPlayingTrack(temp current) must be the temp track")
 	}
 
 	// Stopped mid-run: the strict gate clears, the parked temp track stays.
 	stopped := ps
 	stopped.Playing = false
-	if got := nowPlayingID(stopped); got != "" {
-		t.Errorf("nowPlayingID(stopped mid-run) = %q, want empty", got)
-	}
+	assert.Empty(t, nowPlayingID(stopped), "nowPlayingID(stopped mid-run)")
 	tr = nowPlayingTrack(stopped)
-	if tr == nil || tr.ID != "x1" {
-		t.Errorf("nowPlayingTrack(stopped mid-run) = %v, want the interrupted temp track", tr)
+	if assert.NotNil(t, tr, "nowPlayingTrack(stopped mid-run)") {
+		assert.Equal(t, "x1", tr.ID, "nowPlayingTrack(stopped mid-run) must be the interrupted temp track")
 	}
 
 	// Stopped on the source: the parked source entry stays visible.
 	drained := ps
 	drained.PlayNextActive = false
 	tr = nowPlayingTrack(drained)
-	if tr == nil || tr.ID != "t1" {
-		t.Errorf("nowPlayingTrack(stopped, no run) = %v, want the parked source entry", tr)
+	if assert.NotNil(t, tr, "nowPlayingTrack(stopped, no run)") {
+		assert.Equal(t, "t1", tr.ID, "nowPlayingTrack(stopped, no run) must be the parked source entry")
 	}
 }
 
 func TestTrackLine(t *testing.T) {
-	if got := trackLine("Song", "Duo"); got != "Song — Duo" {
-		t.Errorf("trackLine = %q, want %q", got, "Song — Duo")
-	}
-	if got := trackLine("Song", ""); got != "Song" {
-		t.Errorf("trackLine(no artist) = %q, want %q", got, "Song")
-	}
+	assert.Equal(t, "Song — Duo", trackLine("Song", "Duo"), "trackLine")
+	assert.Equal(t, "Song", trackLine("Song", ""), "trackLine(no artist)")
 }
 
 func TestHasProgramme(t *testing.T) {
-	if hasProgramme(player.State{}) {
-		t.Error("empty state has no programme")
-	}
-	if !hasProgramme(player.State{Queue: []player.Track{{}}}) {
-		t.Error("queue is a programme")
-	}
-	if !hasProgramme(player.State{PlayNext: []player.Track{{}}}) {
-		t.Error("an armed play-next run is a programme")
-	}
+	assert.False(t, hasProgramme(player.State{}), "empty state has no programme")
+	assert.True(t, hasProgramme(player.State{Queue: []player.Track{{}}}), "queue is a programme")
+	assert.True(t, hasProgramme(player.State{PlayNext: []player.Track{{}}}), "an armed play-next run is a programme")
 }

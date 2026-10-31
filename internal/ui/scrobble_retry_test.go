@@ -4,6 +4,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
+
 	"chameth.com/gmusic/internal/player"
 )
 
@@ -28,9 +30,7 @@ func TestScrobbleRetryUsesPlaybackClockBoundary(t *testing.T) {
 	a.mu.Lock()
 	retryAt := a.scr.retryAt
 	a.mu.Unlock()
-	if want := clock.Now().Add(delay); !retryAt.Equal(want) {
-		t.Fatalf("retryAt = %v, want playback clock + delay (%v)", retryAt, want)
-	}
+	require.True(t, retryAt.Equal(clock.Now().Add(delay)), "retryAt = %v, want playback clock + delay", retryAt)
 	server.setFailSubmission(false)
 	ps := player.State{Queue: scrobbleQueue(), Index: 0, Playing: true,
 		Position: position, Duration: 300, PlaySeq: 1}
@@ -39,9 +39,7 @@ func TestScrobbleRetryUsesPlaybackClockBoundary(t *testing.T) {
 	a.mu.Lock()
 	premature := a.scr.submitted
 	a.mu.Unlock()
-	if premature {
-		t.Fatal("retried before the delay elapsed")
-	}
+	require.False(t, premature, "retried before the delay elapsed")
 	clock.Advance(time.Nanosecond)
 	a.scrobbleTick(ps)
 	waitFor(t, "retry exactly at boundary", func() bool { return server.subRequests.Load() == 2 })

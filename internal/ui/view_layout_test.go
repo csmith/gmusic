@@ -13,6 +13,8 @@ import (
 	"gioui.org/op/paint"
 	"gioui.org/unit"
 	"gioui.org/widget"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/navidrome"
@@ -92,19 +94,14 @@ func TestTransportBoundedHeightAsRigidChild(t *testing.T) {
 
 	d := a.layoutTransport(rigidSlotContext(&op.Ops{}, windowWidthDp, windowHeightDp))
 
-	if d.Size.X != windowWidthDp {
-		t.Errorf("transport width = %d, want %d", d.Size.X, windowWidthDp)
-	}
-	if d.Size.Y <= 0 {
-		t.Fatalf("transport height = %d, want positive", d.Size.Y)
-	}
-	if d.Size.Y > windowHeightDp/2 {
-		t.Fatalf(
-			"transport height = %d, want a bounded bar (<= %d); expanded fill consumed the window",
-			d.Size.Y,
-			windowHeightDp/2,
-		)
-	}
+	assert.Equal(t, windowWidthDp, d.Size.X, "transport width")
+	require.Positive(t, d.Size.Y, "transport height")
+	require.LessOrEqual(
+		t,
+		d.Size.Y,
+		windowHeightDp/2,
+		"transport height must be a bounded bar; expanded fill consumed the window",
+	)
 }
 
 func TestMainPositiveDimensions(t *testing.T) {
@@ -117,12 +114,8 @@ func TestMainPositiveDimensions(t *testing.T) {
 	gtx.Constraints = layout.Exact(image.Pt(windowWidthDp, mainH))
 	d := a.layoutMain(gtx)
 
-	if d.Size.X != windowWidthDp {
-		t.Errorf("main width = %d, want %d (sidebar %d + flexed tracks)", d.Size.X, windowWidthDp, sidebarWidthDp)
-	}
-	if d.Size.Y != mainH {
-		t.Errorf("main height = %d, want %d", d.Size.Y, mainH)
-	}
+	assert.Equal(t, windowWidthDp, d.Size.X, "main width (sidebar %d + flexed tracks)", sidebarWidthDp)
+	assert.Equal(t, mainH, d.Size.Y, "main height")
 }
 
 func TestSidebarFixedWidth(t *testing.T) {
@@ -134,12 +127,8 @@ func TestSidebarFixedWidth(t *testing.T) {
 	gtx.Constraints = layout.Constraints{Max: image.Pt(windowWidthDp, windowHeightDp)}
 	d := a.layoutSidebar(gtx)
 
-	if d.Size.X != sidebarWidthDp {
-		t.Errorf("sidebar width = %d, want %d", d.Size.X, sidebarWidthDp)
-	}
-	if d.Size.Y > windowHeightDp {
-		t.Errorf("sidebar height = %d, exceeds offered %d", d.Size.Y, windowHeightDp)
-	}
+	assert.Equal(t, sidebarWidthDp, d.Size.X, "sidebar width")
+	assert.LessOrEqual(t, d.Size.Y, windowHeightDp, "sidebar height exceeds offered")
 }
 
 func TestTableMetadataColumnsRender(t *testing.T) {
@@ -166,9 +155,7 @@ func TestTableMetadataColumnsRender(t *testing.T) {
 
 				// The whole window still renders and fills exactly.
 				d := frameApp(a, windowWidthDp, windowHeightDp)
-				if want := image.Pt(windowWidthDp, windowHeightDp); d.Size != want {
-					t.Errorf("root = %v, want %v", d.Size, want)
-				}
+				assert.Equal(t, image.Pt(windowWidthDp, windowHeightDp), d.Size, "root")
 
 				// Each row is laid out in the table's width and stays a row.
 				var ops op.Ops
@@ -179,12 +166,9 @@ func TestTableMetadataColumnsRender(t *testing.T) {
 				}
 				for i := range trs {
 					rd := a.layoutTrackRow(gtx, i)
-					if rd.Size.X != windowWidthDp-sidebarWidthDp {
-						t.Errorf("row %d width = %d, want %d", i, rd.Size.X, windowWidthDp-sidebarWidthDp)
-					}
-					if rd.Size.Y <= 0 || rd.Size.Y > 200 {
-						t.Errorf("row %d height = %d, want a bounded positive row", i, rd.Size.Y)
-					}
+					assert.Equal(t, windowWidthDp-sidebarWidthDp, rd.Size.X, "row %d width", i)
+					assert.Positive(t, rd.Size.Y, "row %d height must be a bounded positive row", i)
+					assert.LessOrEqual(t, rd.Size.Y, 200, "row %d height must be a bounded positive row", i)
 				}
 			},
 		)
@@ -197,13 +181,15 @@ func TestTransportShowsCurrentTrackMeta(t *testing.T) {
 
 	// No metadata yet: the widget renders nothing and the transport keeps
 	// its bounded shape.
-	if d := a.layoutTransportMeta(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp)); d.Size != (image.Point{}) {
-		t.Fatalf("meta widget without metadata = %v, want empty", d.Size)
-	}
+	require.Equal(
+		t,
+		image.Point{},
+		a.layoutTransportMeta(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp)).Size,
+		"meta widget without metadata must be empty",
+	)
 	d := a.layoutTransport(rigidSlotContext(&op.Ops{}, windowWidthDp, windowHeightDp))
-	if d.Size.Y <= 0 || d.Size.Y > windowHeightDp/4 {
-		t.Fatalf("transport height = %d, want bounded", d.Size.Y)
-	}
+	require.Positive(t, d.Size.Y, "transport height must be bounded")
+	require.LessOrEqual(t, d.Size.Y, windowHeightDp/4, "transport height must be bounded")
 
 	// Metadata known: loved + 4 stars render.
 	a.mu.Lock()
@@ -212,27 +198,31 @@ func TestTransportShowsCurrentTrackMeta(t *testing.T) {
 	}
 	a.mu.Unlock()
 	a.snapshotState()
-	if !a.snap.curMetaOK || a.snap.curMeta.Rating != 4 || !a.snap.curMeta.IsStarred() {
-		t.Fatalf("snapshot meta = %+v ok=%v, want loved 4-star track", a.snap.curMeta, a.snap.curMetaOK)
-	}
+	require.True(t, a.snap.curMetaOK, "snapshot meta must be known")
+	require.Equal(t, 4, a.snap.curMeta.Rating, "snapshot meta rating")
+	require.True(t, a.snap.curMeta.IsStarred(), "snapshot meta must be loved")
 	md := a.layoutTransportMeta(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp))
-	if md.Size.X <= 0 || md.Size.Y <= 0 {
-		t.Fatalf("meta widget with metadata = %v, want positive", md.Size)
-	}
+	require.Positive(t, md.Size.X, "meta widget with metadata width")
+	require.Positive(t, md.Size.Y, "meta widget with metadata height")
 
 	// Unloved, unrated metadata still renders (placeholder heart, dim stars).
 	a.mu.Lock()
 	a.metaByID["t1"] = navidrome.Track{ID: "t1"}
 	a.mu.Unlock()
 	a.snapshotState()
-	if md := a.layoutTransportMeta(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp)); md.Size.X <= 0 {
-		t.Fatal("meta widget with unrated metadata collapsed")
-	}
+	require.Positive(
+		t,
+		a.layoutTransportMeta(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp)).Size.X,
+		"meta widget with unrated metadata collapsed",
+	)
 
 	// The full frame still fills the window with the widget present.
-	if d := frameApp(a, windowWidthDp, windowHeightDp); d.Size != (image.Pt(windowWidthDp, windowHeightDp)) {
-		t.Errorf("frame with meta = %v", d.Size)
-	}
+	assert.Equal(
+		t,
+		image.Pt(windowWidthDp, windowHeightDp),
+		frameApp(a, windowWidthDp, windowHeightDp).Size,
+		"frame with meta",
+	)
 }
 
 func TestFillRowListElementSize(t *testing.T) {
@@ -254,12 +244,8 @@ func TestFillRowListElementSize(t *testing.T) {
 		},
 	)
 
-	if d.Size.Y != 40 {
-		t.Errorf("fillRow height = %d, want the content height 40", d.Size.Y)
-	}
-	if d.Size.X != 836 {
-		t.Errorf("fillRow width = %d, want the full offered width 836", d.Size.X)
-	}
+	assert.Equal(t, 40, d.Size.Y, "fillRow height must be the content height")
+	assert.Equal(t, 836, d.Size.X, "fillRow width must be the full offered width")
 }
 
 func TestRootFrameStatesRender(t *testing.T) {
@@ -314,10 +300,7 @@ func TestRootFrameStatesRender(t *testing.T) {
 				a := newTestApp(t, config.Config{})
 				setup(a)
 				d := frameApp(a, windowWidthDp, windowHeightDp)
-				want := image.Pt(windowWidthDp, windowHeightDp)
-				if d.Size != want {
-					t.Errorf("root = %v, want %v (window filled)", d.Size, want)
-				}
+				assert.Equal(t, image.Pt(windowWidthDp, windowHeightDp), d.Size, "root must fill the window")
 			},
 		)
 	}
@@ -334,25 +317,13 @@ func TestTransportBoundedWithAndWithoutQueue(t *testing.T) {
 	a.snapshotState()
 	empty := a.layoutTransport(rigidSlotContext(&op.Ops{}, windowWidthDp, windowHeightDp))
 
-	if withQueue.Size.Y < empty.Size.Y {
-		t.Errorf(
-			"transport with queue = %d, want at least the empty height %d",
-			withQueue.Size.Y,
-			empty.Size.Y,
-		)
-	}
+	assert.GreaterOrEqual(t, withQueue.Size.Y, empty.Size.Y, "transport with queue must be at least the empty height")
 	for _, d := range []struct {
 		name string
 		h    int
 	}{{"empty", empty.Size.Y}, {"with queue", withQueue.Size.Y}} {
-		if d.h <= 0 || d.h > windowHeightDp/4 {
-			t.Errorf(
-				"%s transport height = %d, want a bounded bar in (0, %d]",
-				d.name,
-				d.h,
-				windowHeightDp/4,
-			)
-		}
+		assert.Positive(t, d.h, "%s transport height must be a bounded bar", d.name)
+		assert.LessOrEqual(t, d.h, windowHeightDp/4, "%s transport height must be a bounded bar", d.name)
 	}
 }
 
@@ -423,12 +394,10 @@ func TestTableHeaderAlignsWithRows(t *testing.T) {
 	hd := lay(a.tableHeaderCells(), &hp)
 	rd := lay(a.tableRowCells(0), &rp)
 
-	if hd.Size.X != tableW || rd.Size.X != tableW {
-		t.Errorf("header/row width = %d/%d, want %d", hd.Size.X, rd.Size.X, tableW)
-	}
-	if len(hp.dims) == 0 || len(hp.dims) != len(rp.dims) {
-		t.Fatalf("probed %d header cells vs %d row cells", len(hp.dims), len(rp.dims))
-	}
+	assert.Equal(t, tableW, hd.Size.X, "header width")
+	assert.Equal(t, tableW, rd.Size.X, "row width")
+	require.NotEmpty(t, hp.dims, "probed no header cells")
+	require.Len(t, rp.dims, len(hp.dims), "header and row cell counts differ")
 
 	// Columns in visual order: title, artist, album, loved, rating, plays,
 	// duration.
@@ -436,21 +405,13 @@ func TestTableHeaderAlignsWithRows(t *testing.T) {
 	for col := range hp.dims {
 		hc, hd2 := hp.at(col)
 		rc, rd2 := rp.at(col)
-		if hc != rc {
-			t.Errorf("column %d constraints differ: header %+v, row %+v", col, hc, rc)
-		}
-		if hd2.Size.X <= 0 || hd2.Size.Y <= 0 {
-			t.Errorf("header column %d = %v, want nonzero geometry", col, hd2.Size)
-		}
-		if rd2.Size.X <= 0 || rd2.Size.Y <= 0 {
-			t.Errorf("row column %d = %v, want nonzero geometry", col, rd2.Size)
-		}
-		if hd2.Size.X != rd2.Size.X {
-			t.Errorf("column %d width: header %d, row %d", col, hd2.Size.X, rd2.Size.X)
-		}
-		if hx != rx {
-			t.Errorf("column %d x-origin: header %d, row %d — layers misaligned", col, hx, rx)
-		}
+		assert.Equal(t, hc, rc, "column %d constraints differ", col)
+		assert.Positive(t, hd2.Size.X, "header column %d width", col)
+		assert.Positive(t, hd2.Size.Y, "header column %d height", col)
+		assert.Positive(t, rd2.Size.X, "row column %d width", col)
+		assert.Positive(t, rd2.Size.Y, "row column %d height", col)
+		assert.Equal(t, hd2.Size.X, rd2.Size.X, "column %d width: header vs row", col)
+		assert.Equal(t, hx, rx, "column %d x-origin: header vs row — layers misaligned", col)
 		hx += hd2.Size.X
 		rx += rd2.Size.X
 	}
@@ -458,12 +419,9 @@ func TestTableHeaderAlignsWithRows(t *testing.T) {
 	// The album-position column is gone: eight cells, led by the three
 	// wide text columns — not a narrow "#" gutter touching the title —
 	// and ending with the narrow queue action.
-	if len(hp.dims) != 8 {
-		t.Fatalf("table has %d columns, want 8", len(hp.dims))
-	}
-	if _, d := hp.at(0); d.Size.X < tableW/4 {
-		t.Errorf("title column width %d, want a wide flexed text column", d.Size.X)
-	}
+	require.Len(t, hp.dims, 8, "table columns")
+	_, title := hp.at(0)
+	assert.GreaterOrEqual(t, title.Size.X, tableW/4, "title column must be a wide flexed text column")
 }
 
 func TestAlbumCell(t *testing.T) {
@@ -489,9 +447,8 @@ func TestAlbumCell(t *testing.T) {
 	)
 	ac, _ := rp.at(2)
 	share := ac.Min.X
-	if share <= 0 || share >= tableW {
-		t.Fatalf("album column share = %d, want a bounded flexed share of %d", share, tableW)
-	}
+	require.Positive(t, share, "album column share")
+	require.Less(t, share, tableW, "album column share must be a bounded flexed share")
 
 	for name, cell := range map[string]layout.Widget{
 		"album+position": a.albumCell("Wavetable", 3),
@@ -503,12 +460,9 @@ func TestAlbumCell(t *testing.T) {
 		gtx := headlessContext(&ops, windowWidthDp, windowHeightDp)
 		gtx.Constraints = ac
 		d := cell(gtx)
-		if d.Size.X != share {
-			t.Errorf("%s: album cell width = %d, want the full column share %d", name, d.Size.X, share)
-		}
-		if d.Size.Y <= 0 || d.Size.Y > 60 {
-			t.Errorf("%s: album cell height = %d, want a bounded positive row cell", name, d.Size.Y)
-		}
+		assert.Equal(t, share, d.Size.X, "%s: album cell width must be the full column share", name)
+		assert.Positive(t, d.Size.Y, "%s: album cell height must be a bounded positive row cell", name)
+		assert.LessOrEqual(t, d.Size.Y, 60, "%s: album cell height must be a bounded positive row cell", name)
 	}
 
 	// A long album name truncates without pushing the cell wider than the
@@ -517,9 +471,7 @@ func TestAlbumCell(t *testing.T) {
 	gtx = headlessContext(&longOps, windowWidthDp, windowHeightDp)
 	gtx.Constraints = ac
 	long := strings.Repeat("Wavetable ", 40)
-	if d := a.albumCell(long, 3)(gtx); d.Size.X != share {
-		t.Errorf("long album width = %d, want %d", d.Size.X, share)
-	}
+	assert.Equal(t, share, a.albumCell(long, 3)(gtx).Size.X, "long album width")
 }
 
 func TestAlbumArtSquareWithoutBorder(t *testing.T) {
@@ -542,15 +494,11 @@ func TestAlbumArtSquareWithoutBorder(t *testing.T) {
 
 	// Placeholder (no art fetched).
 	a.snap.curArt = paint.ImageOp{}
-	if d := lay(); d.Size != want {
-		t.Errorf("placeholder art = %v, want the full-width square section %v", d.Size, want)
-	}
+	assert.Equal(t, want, lay().Size, "placeholder art must be the full-width square section")
 
 	// A small decoded cover must not shrink the footprint.
 	a.snap.curArt = paint.NewImageOp(image.NewNRGBA(image.Rect(0, 0, 8, 8)))
-	if d := lay(); d.Size != want {
-		t.Errorf("small cover = %v, want the fixed section %v", d.Size, want)
-	}
+	assert.Equal(t, want, lay().Size, "small cover must keep the fixed section")
 }
 
 func TestTransportEditControlsGeometry(t *testing.T) {
@@ -582,24 +530,16 @@ func TestTransportEditControlsGeometry(t *testing.T) {
 			"test",
 		).Size
 	}
-	if s := hit(&a.w.loveBtn, iconHeart, editHeartDp); s != image.Pt(sq, sq) {
-		t.Errorf("love control = %v, want %dx%d square", s, sq, sq)
-	}
+	assert.Equal(t, image.Pt(sq, sq), hit(&a.w.loveBtn, iconHeart, editHeartDp), "love control must be square")
 	for k := range a.w.ratingBtns {
-		if s := hit(&a.w.ratingBtns[k], iconStar, editStarDp); s != image.Pt(sq, sq) {
-			t.Errorf("star control %d = %v, want %dx%d square", k, s, sq, sq)
-		}
+		assert.Equal(t, image.Pt(sq, sq), hit(&a.w.ratingBtns[k], iconStar, editStarDp), "star control %d must be square", k)
 	}
 
 	// The assembled widget: heart + 5 stars, all full squares, plus gaps.
 	md := a.layoutTransportMeta(rigidSlotContext(&op.Ops{}, windowWidthDp, windowHeightDp))
 	minX := 6*sq + m.Dp(4) + 4*m.Dp(2) // heart + spacer + 5 stars + 4 star gaps
-	if md.Size.X < minX {
-		t.Errorf("meta widget width = %d, want at least %d (6 full targets + gaps)", md.Size.X, minX)
-	}
-	if md.Size.Y != sq {
-		t.Errorf("meta widget height = %d, want the %d dp target", md.Size.Y, sq)
-	}
+	assert.GreaterOrEqual(t, md.Size.X, minX, "meta widget width (6 full targets + gaps)")
+	assert.Equal(t, sq, md.Size.Y, "meta widget height must be the dp target")
 }
 
 func TestPaintIconRendersEveryShape(t *testing.T) {
@@ -609,9 +549,7 @@ func TestPaintIconRendersEveryShape(t *testing.T) {
 	for kind := iconPlay; kind <= iconDisc; kind++ {
 		var ops op.Ops
 		d := paintIcon(headlessContext(&ops, 64, 64), color.NRGBA{A: 0xff}, unit.Dp(20), kind)
-		if d.Size != (image.Pt(20, 20)) {
-			t.Errorf("icon %d size = %v, want 20x20", kind, d.Size)
-		}
+		assert.Equal(t, image.Pt(20, 20), d.Size, "icon %d size", kind)
 	}
 }
 
@@ -620,17 +558,13 @@ func TestSidebarHeaderActionsRender(t *testing.T) {
 	goOnline(a)
 
 	actions := a.sidebarHeaderActions()
-	if len(actions) != 2 {
-		t.Fatalf("sidebar header has %d actions, want 2 (refresh + settings)", len(actions))
-	}
+	require.Len(t, actions, 2, "sidebar header actions (refresh + settings)")
 	var m unit.Metric
 	want := image.Pt(m.Dp(iconButtonSizeDp), m.Dp(iconButtonSizeDp))
 	for k, action := range actions {
 		var ops op.Ops
 		gtx := rigidSlotContext(&ops, sidebarWidthDp, windowHeightDp)
-		if d := action(gtx); d.Size != want {
-			t.Errorf("action %d = %v, want the %v icon-button square", k, d.Size, want)
-		}
+		assert.Equal(t, want, action(gtx).Size, "action %d must be the icon-button square", k)
 	}
 
 	// While playlists reload, the refresh slot shows the loader; the
@@ -642,12 +576,10 @@ func TestSidebarHeaderActionsRender(t *testing.T) {
 	actions = a.sidebarHeaderActions()
 	var ops op.Ops
 	gtx := rigidSlotContext(&ops, sidebarWidthDp, windowHeightDp)
-	if d := actions[0](gtx); d.Size.X <= 0 || d.Size.Y <= 0 {
-		t.Errorf("loading slot = %v, want a rendered loader", d.Size)
-	}
-	if d := actions[1](gtx); d.Size != want {
-		t.Errorf("settings cog while loading = %v, want %v", d.Size, want)
-	}
+	loader := actions[0](gtx)
+	assert.Positive(t, loader.Size.X, "loading slot must render a loader")
+	assert.Positive(t, loader.Size.Y, "loading slot must render a loader")
+	assert.Equal(t, want, actions[1](gtx).Size, "settings cog while loading")
 }
 
 func TestRootFrameNarrowLayouts(t *testing.T) {
@@ -662,19 +594,14 @@ func TestRootFrameNarrowLayouts(t *testing.T) {
 				goOnline(a)
 
 				d := frameApp(a, sz.X, sz.Y)
-				if d.Size != sz {
-					t.Errorf("root = %v, want %v", d.Size, sz)
-				}
+				assert.Equal(t, sz, d.Size, "root")
 				td := a.layoutTransport(rigidSlotContext(&op.Ops{}, sz.X, sz.Y))
-				if td.Size.Y <= 0 || td.Size.Y > sz.Y/2 {
-					t.Errorf("transport height = %d at %s, want a bounded bar", td.Size.Y, name)
-				}
+				assert.Positive(t, td.Size.Y, "transport height at %s must be a bounded bar", name)
+				assert.LessOrEqual(t, td.Size.Y, sz.Y/2, "transport height at %s must be a bounded bar", name)
 
 				// Header and row still agree at the narrower width.
 				tableW := sz.X - sidebarWidthDp
-				if tableW <= 0 {
-					t.Fatalf("no tracks area at %s", name)
-				}
+				require.Positive(t, tableW, "no tracks area at %s", name)
 				lay := func(cells []layout.Widget, p *columnProbe) layout.Dimensions {
 					wrapped := make([]layout.Widget, len(cells))
 					for k, c := range cells {
@@ -692,25 +619,14 @@ func TestRootFrameNarrowLayouts(t *testing.T) {
 				var hp, rp columnProbe
 				hd := lay(a.tableHeaderCells(), &hp)
 				rd := lay(a.tableRowCells(0), &rp)
-				if hd.Size.X != tableW || rd.Size.X != tableW {
-					t.Errorf("%s: header/row width = %d/%d, want %d", name, hd.Size.X, rd.Size.X, tableW)
-				}
+				assert.Equal(t, tableW, hd.Size.X, "%s: header width", name)
+				assert.Equal(t, tableW, rd.Size.X, "%s: row width", name)
 				hx, rx := 0, 0
 				for col := range hp.dims {
 					_, hd2 := hp.at(col)
 					_, rd2 := rp.at(col)
-					if hd2.Size.X != rd2.Size.X {
-						t.Errorf(
-							"%s: column %d width header %d != row %d",
-							name,
-							col,
-							hd2.Size.X,
-							rd2.Size.X,
-						)
-					}
-					if hx != rx {
-						t.Errorf("%s: column %d origins diverge (header %d, row %d)", name, col, hx, rx)
-					}
+					assert.Equal(t, hd2.Size.X, rd2.Size.X, "%s: column %d width header vs row", name, col)
+					assert.Equal(t, hx, rx, "%s: column %d origins diverge (header vs row)", name, col)
 					hx += hd2.Size.X
 					rx += rd2.Size.X
 				}
@@ -727,9 +643,12 @@ func TestSidebarPlayNextSectionRenders(t *testing.T) {
 	// section is called here the way the sidebar's Flex calls it: a Rigid
 	// slot with the minimum zeroed (an Exact context would force a fill).
 	var ops op.Ops
-	if d := a.layoutPlayNext(rigidSlotContext(&ops, sidebarWidthDp, windowHeightDp)); d.Size != (image.Point{}) {
-		t.Fatalf("play-next section without a run = %v, want zero", d.Size)
-	}
+	require.Equal(
+		t,
+		image.Point{},
+		a.layoutPlayNext(rigidSlotContext(&ops, sidebarWidthDp, windowHeightDp)).Size,
+		"play-next section without a run must be zero",
+	)
 
 	pending := func(n int) {
 		tracks := make([]player.Track, n)
@@ -746,9 +665,8 @@ func TestSidebarPlayNextSectionRenders(t *testing.T) {
 	pending(2)
 	ops = op.Ops{}
 	d := a.layoutPlayNext(rigidSlotContext(&ops, sidebarWidthDp, windowHeightDp))
-	if d.Size.X <= 0 || d.Size.Y <= 0 {
-		t.Fatalf("play-next section with a run = %v, want a rendered block", d.Size)
-	}
+	require.Positive(t, d.Size.X, "play-next section with a run must render a block")
+	require.Positive(t, d.Size.Y, "play-next section with a run must render a block")
 	short := d.Size.Y
 
 	// More pending than playNextShowLimit: the section stays bounded —
@@ -757,12 +675,8 @@ func TestSidebarPlayNextSectionRenders(t *testing.T) {
 	pending(20)
 	ops = op.Ops{}
 	long := a.layoutPlayNext(rigidSlotContext(&ops, sidebarWidthDp, windowHeightDp))
-	if long.Size.Y <= short {
-		t.Errorf("truncated section height %d, want more than the %d of a short run (overflow line)", long.Size.Y, short)
-	}
-	if limit := playNextShowLimit*40 + 60; long.Size.Y > limit {
-		t.Errorf("truncated section height %d, want a cap near %d", long.Size.Y, limit)
-	}
+	assert.Greater(t, long.Size.Y, short, "truncated section must be taller than a short run (overflow line)")
+	assert.LessOrEqual(t, long.Size.Y, playNextShowLimit*40+60, "truncated section height must be capped")
 }
 
 func TestPlayNextSectionSitsAboveArt(t *testing.T) {
@@ -776,17 +690,11 @@ func TestPlayNextSectionSitsAboveArt(t *testing.T) {
 
 	var ops op.Ops
 	d := a.layoutSidebar(headlessContext(&ops, sidebarWidthDp, windowHeightDp))
-	if d.Size.Y <= 0 {
-		t.Fatal("sidebar did not render")
-	}
+	require.Positive(t, d.Size.Y, "sidebar did not render")
 	// The sidebar must stay within its width and not overflow the window
 	// height with the extra section present.
-	if d.Size.X != sidebarWidthDp {
-		t.Errorf("sidebar width = %d, want %d", d.Size.X, sidebarWidthDp)
-	}
-	if d.Size.Y > windowHeightDp {
-		t.Errorf("sidebar height = %d, want within the window", d.Size.Y)
-	}
+	assert.Equal(t, sidebarWidthDp, d.Size.X, "sidebar width")
+	assert.LessOrEqual(t, d.Size.Y, windowHeightDp, "sidebar height must stay within the window")
 }
 
 func TestSearchOverlayLayoutRenders(t *testing.T) {
@@ -805,24 +713,16 @@ func TestSearchOverlayLayoutRenders(t *testing.T) {
 	var ops op.Ops
 	gtx := headlessContext(&ops, windowWidthDp, windowHeightDp)
 	d := a.layoutRoot(gtx)
-	if d.Size != (image.Point{X: windowWidthDp, Y: windowHeightDp}) {
-		t.Errorf("overlay root = %v, want the full window", d.Size)
-	}
+	assert.Equal(t, image.Point{X: windowWidthDp, Y: windowHeightDp}, d.Size, "overlay root must be the full window")
 
 	// The panel's body renders standalone too, status line included.
 	ops = op.Ops{}
 	gtx = headlessContext(&ops, searchPanelWidthDp, searchPanelHeightDp)
-	if d := a.layoutSearchBody(gtx); d.Size.X != searchPanelWidthDp {
-		t.Errorf("search body width = %d, want the panel width", d.Size.X)
-	}
+	assert.Equal(t, searchPanelWidthDp, a.layoutSearchBody(gtx).Size.X, "search body width must be the panel width")
 }
 
 func TestTransportProgrammeGates(t *testing.T) {
-	if hasProgramme(player.State{}) {
-		t.Error("empty state gated on")
-	}
+	assert.False(t, hasProgramme(player.State{}), "empty state gated on")
 	run := player.State{PlayNext: []player.Track{{ID: "x1"}}, PlayNextPos: 0}
-	if !hasProgramme(run) {
-		t.Error("armed run must arm the transport")
-	}
+	assert.True(t, hasProgramme(run), "armed run must arm the transport")
 }

@@ -6,6 +6,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/navidrome"
 	"chameth.com/gmusic/internal/player"
@@ -17,9 +20,7 @@ func newPlayNextApp(t *testing.T) *App {
 	t.Helper()
 	a := newTestApp(t, config.Config{})
 	cl, err := navidrome.New("https://music.example.com", "alice", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	require.NoError(t, err)
 	a.mu.Lock()
 	a.st.client = cl
 	a.st.gen = 1
@@ -95,33 +96,25 @@ func TestQueueNextRejectedAfterInterveningPlay(t *testing.T) {
 	// returns; a rejected append never reaches the handover seam, so only
 	// a settle wait can prove the negative.
 	time.Sleep(50 * time.Millisecond)
-	if calls.Load() != 1 {
-		t.Fatalf("handovers = %d, want 1 (the post-play append must be rejected)", calls.Load())
-	}
+	require.EqualValues(t, 1, calls.Load(), "handovers (the post-play append must be rejected)")
 
 	got := func() []string {
 		mu.Lock()
 		defer mu.Unlock()
 		return append([]string(nil), log...)
 	}()
-	if len(got) != 2 || got[0] != "pn1" || got[1] != "play" {
-		t.Fatalf(
-			"handover order = %v, want [pn1 play] (play serialized behind the parked append, stale append never handed over)",
-			got,
-		)
-	}
+	require.Equal(
+		t,
+		[]string{"pn1", "play"},
+		got,
+		"handover order (play serialized behind the parked append, stale append never handed over)",
+	)
 	a.mu.Lock()
 	playGen, playPlaylist, playSeq := a.st.playGen, a.st.playPlaylist, a.playSeq
 	a.mu.Unlock()
-	if playGen != 1 {
-		t.Errorf("playGen = %d, want 1 (the play's session)", playGen)
-	}
-	if playPlaylist != "pl1" {
-		t.Errorf("playPlaylist = %q, want pl1", playPlaylist)
-	}
-	if playSeq == 0 {
-		t.Error("play handover counter did not move")
-	}
+	assert.Equal(t, 1, playGen, "playGen (the play's session)")
+	assert.Equal(t, "pl1", playPlaylist)
+	assert.NotZero(t, playSeq, "play handover counter did not move")
 }
 
 func TestQueueNextEstablishesEmptyProgrammeOwnership(t *testing.T) {
@@ -144,15 +137,9 @@ func TestQueueNextEstablishesEmptyProgrammeOwnership(t *testing.T) {
 	playGen, playPlaylist := a.st.playGen, a.st.playPlaylist
 	owns := a.sessionOwnsQueue()
 	a.mu.Unlock()
-	if playGen != 1 {
-		t.Errorf("playGen = %d, want 1 (queued-only run owned by the session)", playGen)
-	}
-	if playPlaylist != "" {
-		t.Errorf("playPlaylist = %q, want none (no playlist origin)", playPlaylist)
-	}
-	if !owns {
-		t.Error("sessionOwnsQueue = false; queued-only playback would not scrobble")
-	}
+	assert.Equal(t, 1, playGen, "playGen (queued-only run owned by the session)")
+	assert.Empty(t, playPlaylist, "no playlist origin")
+	assert.True(t, owns, "sessionOwnsQueue = false; queued-only playback would not scrobble")
 }
 
 func TestQueueNextPreservesOriginBeforeWatcherCatchesUp(t *testing.T) {
@@ -167,9 +154,8 @@ func TestQueueNextPreservesOriginBeforeWatcherCatchesUp(t *testing.T) {
 		return nil
 	}
 	a.applyPlayNext(pnAppend{tracks: []player.Track{{ID: "next"}}, gen: a.st.gen, playSeq: a.playSeq})
-	if !called || a.st.playPlaylist != "source-playlist" {
-		t.Fatalf("append called=%v, playlist=%q; source origin must survive a lagging watcher", called, a.st.playPlaylist)
-	}
+	require.True(t, called, "append not handed over")
+	require.Equal(t, "source-playlist", a.st.playPlaylist, "source origin must survive a lagging watcher")
 }
 
 func TestQueueNextRejectsUnownedProgramme(t *testing.T) {
@@ -195,9 +181,7 @@ func TestQueueNextRejectsUnownedProgramme(t *testing.T) {
 	a.applyPlayNext(pnAppend{tracks: []player.Track{{ID: "new"}}, gen: 2, playSeq: seq})
 
 	time.Sleep(30 * time.Millisecond)
-	if calls.Load() != 0 {
-		t.Fatal("append landed on a programme the live session does not own")
-	}
+	require.Zero(t, calls.Load(), "append landed on a programme the live session does not own")
 }
 
 func TestApplyPlayNextRejectsAfterPlayHandover(t *testing.T) {
@@ -216,9 +200,7 @@ func TestApplyPlayNextRejectsAfterPlayHandover(t *testing.T) {
 	}
 	a.applyPlayNext(pnAppend{tracks: []player.Track{{ID: "late"}}, gen: 1, playSeq: 6})
 	time.Sleep(30 * time.Millisecond)
-	if calls.Load() != 0 {
-		t.Fatal("stale append reached the player after an intervening play")
-	}
+	require.Zero(t, calls.Load(), "stale append reached the player after an intervening play")
 }
 
 func TestApplyPlayNextStopsAtShutdown(t *testing.T) {
@@ -232,9 +214,7 @@ func TestApplyPlayNextStopsAtShutdown(t *testing.T) {
 	a.cancel() // shutdown
 	a.applyPlayNext(pnAppend{tracks: []player.Track{{ID: "t1"}}, gen: 1, playSeq: 0})
 	time.Sleep(30 * time.Millisecond)
-	if calls.Load() != 0 {
-		t.Fatal("append reached the player after shutdown")
-	}
+	require.Zero(t, calls.Load(), "append reached the player after shutdown")
 }
 
 func TestQueueNextPreservesKnownMetadata(t *testing.T) {
@@ -250,9 +230,11 @@ func TestQueueNextPreservesKnownMetadata(t *testing.T) {
 
 	done := make(chan struct{})
 	a.playNextHandover = func(_ *player.Player, tracks []player.Track) error {
-		if len(tracks) != 2 || tracks[0].ID != "t1" || tracks[1].ID != "t2" {
-			t.Errorf("handover = %+v, want [t1 t2]", tracks)
+		ids := make([]string, len(tracks))
+		for i, tr := range tracks {
+			ids[i] = tr.ID
 		}
+		assert.Equal(t, []string{"t1", "t2"}, ids, "handover")
 		close(done)
 		return nil
 	}
@@ -269,10 +251,6 @@ func TestQueueNextPreservesKnownMetadata(t *testing.T) {
 	rating := a.metaByID["t1"].Rating
 	_, t2Known := a.metaByID["t2"]
 	a.mu.Unlock()
-	if rating != 4 {
-		t.Errorf("t1 rating = %d, want the authoritative 4 (ad-hoc insert must not clobber)", rating)
-	}
-	if !t2Known {
-		t.Error("unknown queued track was not indexed")
-	}
+	assert.Equal(t, 4, rating, "t1 rating must stay authoritative (ad-hoc insert must not clobber)")
+	assert.True(t, t2Known, "unknown queued track was not indexed")
 }

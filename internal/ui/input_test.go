@@ -17,6 +17,9 @@ import (
 	"gioui.org/op"
 	"gioui.org/unit"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/navidrome"
 	"chameth.com/gmusic/internal/player"
@@ -90,12 +93,12 @@ func TestTableWheelScrollsOneRowPerNotch(t *testing.T) {
 	et.frame()
 
 	rowPx := float32(a.w.trackList.Position.Length) / n
-	if rowPx <= 0 {
-		t.Fatalf(
-			"list Length = %d, want a positive content estimate after layout",
-			a.w.trackList.Position.Length,
-		)
-	}
+	require.Positive(
+		t,
+		rowPx,
+		"list Length = %d, want a positive content estimate after layout",
+		a.w.trackList.Position.Length,
+	)
 	// Absolute scroll position: the list normalizes Position across layout
 	// (a full row consumed turns Offset into First), so Offset alone is
 	// not meaningful — First*rowHeight+Offset is.
@@ -121,18 +124,16 @@ func TestTableWheelScrollsOneRowPerNotch(t *testing.T) {
 	}
 	offsetWithin := func(want, tol float32, what string) {
 		t.Helper()
-		got := absPos()
-		if d := got - want; d < -tol || d > tol {
-			t.Errorf(
-				"%s: scroll position = %.1f, want %.1f (±%.0f) (First=%d Offset=%d)",
-				what,
-				got,
-				want,
-				tol,
-				a.w.trackList.Position.First,
-				a.w.trackList.Position.Offset,
-			)
-		}
+		assert.InDelta(
+			t,
+			want,
+			absPos(),
+			float64(tol),
+			"%s: scroll position (First=%d Offset=%d)",
+			what,
+			a.w.trackList.Position.First,
+			a.w.trackList.Position.Offset,
+		)
 	}
 
 	// One notch advances about one row. An offset of 0 means the
@@ -150,22 +151,17 @@ func TestTableWheelScrollsOneRowPerNotch(t *testing.T) {
 	// Far past the end, the position clamps with the last row visible.
 	burst(1, 500)
 	et.frame()
-	if p := a.w.trackList.Position; p.First+p.Count != n {
-		t.Errorf(
-			"after overscroll First+Count = %d, want %d (list clamped at the end)",
-			p.First+p.Count,
-			n,
-		)
-	} else if p.First == 0 {
-		t.Error("after overscroll First = 0, want the list to have scrolled")
+	p := a.w.trackList.Position
+	if assert.Equal(t, n, p.First+p.Count, "after overscroll First+Count (list clamped at the end)") {
+		assert.NotZero(t, p.First, "after overscroll First = 0, want the list to have scrolled")
 	}
 
 	// Far past the start, it clamps back to the very top.
 	burst(-1, 1000)
 	et.frame()
-	if p := a.w.trackList.Position; p.First != 0 || p.Offset != 0 {
-		t.Errorf("after overscroll up First = %d Offset = %d, want 0/0", p.First, p.Offset)
-	}
+	p = a.w.trackList.Position
+	assert.Zero(t, p.First, "after overscroll up First")
+	assert.Zero(t, p.Offset, "after overscroll up Offset")
 }
 
 // rowHarness aims clicks at exact cells of a single track row laid out at
@@ -301,7 +297,7 @@ func TestTableRowsWithWheelInterceptorRouteAllPointerTargets(t *testing.T) {
 				return p
 			}
 		}
-		t.Fatal("pointer target not found in table")
+		require.FailNow(t, "pointer target not found in table")
 		return f32.Point{}
 	}
 	click(
@@ -334,9 +330,7 @@ func TestTableRowsWithWheelInterceptorRouteAllPointerTargets(t *testing.T) {
 		),
 	)
 	waitFor(t, "full-table rating", func() bool { return s.ratingRequests.Load() == 1 })
-	if plays.Load() != 1 {
-		t.Fatal("editing metadata started playback")
-	}
+	require.EqualValues(t, 1, plays.Load(), "editing metadata started playback")
 	// Locate the actual indicator rather than accidentally testing a content drag.
 	var indicator f32.Point
 	found := false
@@ -346,9 +340,7 @@ func TestTableRowsWithWheelInterceptorRouteAllPointerTargets(t *testing.T) {
 		et.frame()
 		found = a.w.trackList.IndicatorHovered()
 	}
-	if !found {
-		t.Fatal("scrollbar indicator is not reachable")
-	}
+	require.True(t, found, "scrollbar indicator is not reachable")
 	before := a.w.trackList.Position
 	et.r.Queue(
 		pointer.Event{
@@ -362,15 +354,15 @@ func TestTableRowsWithWheelInterceptorRouteAllPointerTargets(t *testing.T) {
 	end := indicator.Add(f32.Pt(0, 200))
 	et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: end})
 	et.frame()
-	if !a.w.trackList.Scrollbar.Dragging() {
-		t.Fatal("scrollbar did not receive drag")
-	}
+	require.True(t, a.w.trackList.Scrollbar.Dragging(), "scrollbar did not receive drag")
 	et.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Position: end})
 	et.frame()
 	after := a.w.trackList.Position
-	if before.First == after.First && before.Offset == after.Offset {
-		t.Fatal("scrollbar drag did not move the full table")
-	}
+	require.False(
+		t,
+		before.First == after.First && before.Offset == after.Offset,
+		"scrollbar drag did not move the full table",
+	)
 }
 
 func TestTableRowClicksPlayButEditClicksDoNot(t *testing.T) {
@@ -394,9 +386,8 @@ func TestTableRowClicksPlayButEditClicksDoNot(t *testing.T) {
 	)
 	waitFor(t, "heart click sent a star request", func() bool { return s.starRequests.Load() == 1 })
 	time.Sleep(30 * time.Millisecond)
-	if calls, _ := h.playCount(); calls != 0 {
-		t.Fatalf("heart click started playback %d time(s); edit clicks must not play", calls)
-	}
+	calls, _ := h.playCount()
+	require.Zero(t, calls, "heart click started playback; edit clicks must not play")
 
 	// Star click: rating 5 applied optimistically and sent; clicking the
 	// current rating's star again clears it.
@@ -423,9 +414,8 @@ func TestTableRowClicksPlayButEditClicksDoNot(t *testing.T) {
 	)
 	waitFor(t, "clearing sent a second rating request", func() bool { return s.ratingRequests.Load() == 2 })
 	time.Sleep(30 * time.Millisecond)
-	if calls, _ := h.playCount(); calls != 0 {
-		t.Fatalf("star click started playback %d time(s); edit clicks must not play", calls)
-	}
+	calls, _ = h.playCount()
+	require.Zero(t, calls, "star click started playback; edit clicks must not play")
 
 	// Anywhere else on the row plays from it, with no extra edit requests.
 	h.click(h.title)
@@ -438,15 +428,10 @@ func TestTableRowClicksPlayButEditClicksDoNot(t *testing.T) {
 		},
 	)
 	time.Sleep(30 * time.Millisecond)
-	if _, index := h.playCount(); index != 0 {
-		t.Errorf("row click played index %d, want 0", index)
-	}
-	if n := s.starRequests.Load(); n != 1 {
-		t.Errorf("star requests after a play click = %d, want 1", n)
-	}
-	if n := s.ratingRequests.Load(); n != 2 {
-		t.Errorf("rating requests after a play click = %d, want 2", n)
-	}
+	_, index := h.playCount()
+	assert.Zero(t, index, "row click played index")
+	assert.EqualValues(t, 1, s.starRequests.Load(), "star requests after a play click")
+	assert.EqualValues(t, 2, s.ratingRequests.Load(), "rating requests after a play click")
 }
 
 func TestSpaceTogglesPlaybackWithoutHijackingTextEntry(t *testing.T) {
@@ -488,9 +473,7 @@ func TestSpaceTogglesPlaybackWithoutHijackingTextEntry(t *testing.T) {
 	et.pressSpace()
 	et.frame()
 	time.Sleep(20 * time.Millisecond)
-	if n := togglesOf(); n != 1 {
-		t.Errorf("space while the settings form was open toggled %d more time(s), want 0", n-1)
-	}
+	assert.Equal(t, 1, togglesOf(), "space while the settings form was open must not toggle")
 
 	// A focused connection editor keeps its keystrokes: the Space is
 	// inserted into the server URL editor and toggles nothing. The form
@@ -498,22 +481,16 @@ func TestSpaceTogglesPlaybackWithoutHijackingTextEntry(t *testing.T) {
 	// both guards (form visible, editor focused) are in force.
 	et.gtx.Execute(key.FocusCmd{Tag: &a.w.urlEd})
 	et.frame()
-	if !et.gtx.Focused(&a.w.urlEd) {
-		t.Fatal("server URL editor did not take focus")
-	}
+	require.True(t, et.gtx.Focused(&a.w.urlEd), "server URL editor did not take focus")
 	// Desktop text entry arrives as edit events, not raw key events; the
 	// raw Space keystroke is what the shortcut filter would see.
 	et.r.Queue(key.EditEvent{Text: " "})
 	et.frame()
 	et.pressSpace()
 	et.frame()
-	if got := a.w.urlEd.Text(); got != " " {
-		t.Errorf("space in a focused editor produced %q, want a typed space", got)
-	}
+	assert.Equal(t, " ", a.w.urlEd.Text(), "space in a focused editor must type a space")
 	time.Sleep(20 * time.Millisecond)
-	if n := togglesOf(); n != 1 {
-		t.Errorf("space in a focused editor toggled %d more time(s), want 0", n-1)
-	}
+	assert.Equal(t, 1, togglesOf(), "space in a focused editor must not toggle")
 
 	// Back online with the form closed and nothing focused, Space works
 	// again — the guards are conditional, not sticky.

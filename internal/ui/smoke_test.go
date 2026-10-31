@@ -10,6 +10,7 @@ import (
 	"gioui.org/io/system"
 	"gioui.org/op"
 	"gioui.org/unit"
+	"github.com/stretchr/testify/assert"
 
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/navidrome"
@@ -45,7 +46,7 @@ func TestXvfbVisualSmoke(t *testing.T) {
 		select {
 		case <-done:
 		case <-time.After(5 * time.Second):
-			t.Error("visual smoke window did not close")
+			assert.Fail(t, "visual smoke window did not close")
 		}
 	}()
 	go func() {

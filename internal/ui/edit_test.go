@@ -2,12 +2,14 @@ package ui
 
 import (
 	"strings"
-
-	"chameth.com/gmusic/internal/player"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"chameth.com/gmusic/internal/navidrome"
+	"chameth.com/gmusic/internal/player"
 )
 
 // editRatingOf reads the optimistic rating of track t1 from both places it
@@ -38,22 +40,16 @@ func TestEditRatingAppliesAndPersists(t *testing.T) {
 
 	// The optimistic application is immediate, in both the metadata index
 	// and the visible table rows, and is reflected in the next snapshot.
-	if meta, row := editRatingOf(a); meta != 4 || row != 4 {
-		t.Fatalf("rating after edit: meta=%d row=%d, want 4/4", meta, row)
-	}
+	meta, row := editRatingOf(a)
+	require.Equal(t, 4, meta, "metadata rating after edit")
+	require.Equal(t, 4, row, "row rating after edit")
 	a.snapshotState()
-	if a.snap.curMeta.Rating != 4 {
-		t.Errorf("snapshot rating = %d, want 4", a.snap.curMeta.Rating)
-	}
+	assert.Equal(t, 4, a.snap.curMeta.Rating, "snapshot rating")
 
 	waitFor(t, "setRating request", func() bool { return s.ratingRequests.Load() == 1 })
-	if log := s.editLogCopy(); len(log) != 1 || log[0] != (editRec{kind: "rating", id: "t1", rating: 4}) {
-		t.Errorf("edit log = %+v, want one rating t1=4", log)
-	}
+	assert.Equal(t, []editRec{{kind: "rating", id: "t1", rating: 4}}, s.editLogCopy(), "edit log")
 	time.Sleep(20 * time.Millisecond)
-	if stateOf(a, func(st *state) bool { return st.opErr != "" }) {
-		t.Error("op error set for a successful edit")
-	}
+	assert.False(t, stateOf(a, func(st *state) bool { return st.opErr != "" }), "op error set for a successful edit")
 }
 
 func TestEditRatingRevertsOnFailure(t *testing.T) {
@@ -65,9 +61,9 @@ func TestEditRatingRevertsOnFailure(t *testing.T) {
 
 	s.setFailRating(true)
 	a.editCurrentTrack(editRating, 2)
-	if meta, row := editRatingOf(a); meta != 2 || row != 2 {
-		t.Fatalf("optimistic rating = %d/%d, want 2/2", meta, row)
-	}
+	meta, row := editRatingOf(a)
+	require.Equal(t, 2, meta, "optimistic metadata rating")
+	require.Equal(t, 2, row, "optimistic row rating")
 
 	waitFor(
 		t,
@@ -92,20 +88,17 @@ func TestEditStarredToggleAndFailureRevert(t *testing.T) {
 
 	// Love the track: optimistic starred state and a star request.
 	a.editCurrentTrack(editStarred, 1)
-	if !editStarredOf(a) {
-		t.Fatal("track not starred after the edit")
-	}
+	require.True(t, editStarredOf(a), "track not starred after the edit")
 	waitFor(t, "star request", func() bool { return s.starRequests.Load() == 1 })
-	if log := s.editLogCopy(); len(log) != 1 || log[0].kind != "star" || log[0].id != "t1" {
-		t.Errorf("edit log = %+v, want one star of t1", log)
+	if log := s.editLogCopy(); assert.Len(t, log, 1, "edit log") {
+		assert.Equal(t, "star", log[0].kind)
+		assert.Equal(t, "t1", log[0].id)
 	}
 
 	// Unloving against a failing server reverts to loved.
 	s.setFailStar(true)
 	a.editCurrentTrack(editStarred, 0)
-	if editStarredOf(a) {
-		t.Fatal("optimistic unstar did not apply")
-	}
+	require.False(t, editStarredOf(a), "optimistic unstar did not apply")
 	waitFor(t, "revert to loved", func() bool { return editStarredOf(a) })
 	waitFor(
 		t,
@@ -114,8 +107,8 @@ func TestEditStarredToggleAndFailureRevert(t *testing.T) {
 			return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "loved") })
 		},
 	)
-	if log := s.editLogCopy(); len(log) != 2 || log[1].kind != "unstar" {
-		t.Errorf("second edit = %+v, want unstar", log[1:])
+	if log := s.editLogCopy(); assert.Len(t, log, 2, "edit log") {
+		assert.Equal(t, "unstar", log[1].kind, "second edit")
 	}
 }
 
@@ -131,18 +124,18 @@ func TestEditStaleResultDropped(t *testing.T) {
 
 	a.editCurrentTrack(editRating, 5)
 	waitFor(t, "edit B completed", func() bool { return s.ratingRequests.Load() == 2 })
-	if meta, _ := editRatingOf(a); meta != 5 {
-		t.Fatalf("rating after edit B = %d, want 5", meta)
-	}
+	meta, _ := editRatingOf(a)
+	require.Equal(t, 5, meta, "rating after edit B")
 
 	gate <- true // edit A lands, stale: it must change nothing
 	time.Sleep(30 * time.Millisecond)
-	if meta, _ := editRatingOf(a); meta != 5 {
-		t.Errorf("stale edit changed the rating to %d, want 5 kept", meta)
-	}
-	if stateOf(a, func(st *state) bool { return st.opErr != "" }) {
-		t.Error("stale successful edit produced an op error")
-	}
+	meta, _ = editRatingOf(a)
+	assert.Equal(t, 5, meta, "stale edit changed the rating")
+	assert.False(
+		t,
+		stateOf(a, func(st *state) bool { return st.opErr != "" }),
+		"stale successful edit produced an op error",
+	)
 }
 
 func TestEditDroppedOnReconnect(t *testing.T) {
@@ -162,17 +155,18 @@ func TestEditDroppedOnReconnect(t *testing.T) {
 	gate <- true
 	time.Sleep(30 * time.Millisecond)
 
-	if stateOf(a, func(st *state) bool { return st.opErr != "" }) {
-		t.Error("stale rejection surfaced an op error after reconnect")
-	}
-	if _, ok := func() (navidrome.Track, bool) {
+	assert.False(
+		t,
+		stateOf(a, func(st *state) bool { return st.opErr != "" }),
+		"stale rejection surfaced an op error after reconnect",
+	)
+	_, ok := func() (navidrome.Track, bool) {
 		a.mu.Lock()
 		defer a.mu.Unlock()
 		tr, ok := a.metaByID["t1"]
 		return tr, ok
-	}(); ok {
-		t.Error("metadata survived the session reset")
-	}
+	}()
+	assert.False(t, ok, "metadata survived the session reset")
 }
 
 func TestEditRejectTrackADoesNotRollbackTrackB(t *testing.T) {
@@ -201,12 +195,8 @@ func TestEditRejectTrackADoesNotRollbackTrackB(t *testing.T) {
 	)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.metaByID[rows[0].ID].Rating != origA {
-		t.Errorf("track A rating = %d, want rollback to %d", a.metaByID[rows[0].ID].Rating, origA)
-	}
-	if a.metaByID[rows[1].ID].Rating != 5 {
-		t.Errorf("track B rating = %d, want independent edit 5", a.metaByID[rows[1].ID].Rating)
-	}
+	assert.Equal(t, origA, a.metaByID[rows[0].ID].Rating, "track A rating must roll back")
+	assert.Equal(t, 5, a.metaByID[rows[1].ID].Rating, "track B rating must keep its independent edit")
 }
 
 func TestEditRejectRatingPreservesConcurrentLoved(t *testing.T) {
@@ -229,12 +219,9 @@ func TestEditRejectRatingPreservesConcurrentLoved(t *testing.T) {
 			return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "rating") })
 		},
 	)
-	if !editStarredOf(a) {
-		t.Error("rejected rating cleared concurrent loved edit")
-	}
-	if got, _ := editRatingOf(a); got != origRating {
-		t.Errorf("rating after rejection = %d, want %d", got, origRating)
-	}
+	assert.True(t, editStarredOf(a), "rejected rating cleared concurrent loved edit")
+	got, _ := editRatingOf(a)
+	assert.Equal(t, origRating, got, "rating after rejection")
 }
 
 func TestEditStarRollbackPreservesExactTimestamp(t *testing.T) {
@@ -261,9 +248,7 @@ func TestEditStarRollbackPreservesExactTimestamp(t *testing.T) {
 	)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if got := a.metaByID["t1"].Starred; got != stamp {
-		t.Errorf("star timestamp = %q, want %q", got, stamp)
-	}
+	assert.Equal(t, stamp, a.metaByID["t1"].Starred, "star timestamp")
 }
 
 func TestEditDisplayedRowUsesIDAfterReorder(t *testing.T) {
@@ -278,9 +263,7 @@ func TestEditDisplayedRowUsesIDAfterReorder(t *testing.T) {
 	waitFor(t, "reordered row edit", func() bool { return s.ratingRequests.Load() == 1 })
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.metaByID[displayed.ID].Rating != 4 {
-		t.Errorf("edited row by position, metadata rating=%d", a.metaByID[displayed.ID].Rating)
-	}
+	assert.Equal(t, 4, a.metaByID[displayed.ID].Rating, "edited row by position")
 }
 
 func TestEditDisplayedRowOldGenerationNoRequest(t *testing.T) {
@@ -292,9 +275,7 @@ func TestEditDisplayedRowOldGenerationNoRequest(t *testing.T) {
 	a.mu.Unlock()
 	a.editTableRow(row, gen, editRating, 4)
 	time.Sleep(20 * time.Millisecond)
-	if s.ratingRequests.Load() != 0 {
-		t.Error("old-generation displayed row produced request")
-	}
+	assert.Zero(t, s.ratingRequests.Load(), "old-generation displayed row produced request")
 }
 
 func TestEditRejectDoesNotClobberSameValueRefetch(t *testing.T) {
@@ -320,9 +301,8 @@ func TestEditRejectDoesNotClobberSameValueRefetch(t *testing.T) {
 	)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.metaByID["t1"].Rating != 4 || a.metaByID["t1"].PlayCount != 99 {
-		t.Errorf("same-value refetch clobbered: %+v", a.metaByID["t1"])
-	}
+	assert.Equal(t, 4, a.metaByID["t1"].Rating, "same-value refetch clobbered: %+v", a.metaByID["t1"])
+	assert.EqualValues(t, 99, a.metaByID["t1"].PlayCount, "same-value refetch clobbered: %+v", a.metaByID["t1"])
 }
 
 func TestEditGatedWithoutSessionOrValue(t *testing.T) {
@@ -335,9 +315,7 @@ func TestEditGatedWithoutSessionOrValue(t *testing.T) {
 	a.mu.Unlock()
 	a.editCurrentTrack(editRating, 3)
 	time.Sleep(20 * time.Millisecond)
-	if s.ratingRequests.Load() != 0 {
-		t.Error("stale session produced a setRating request")
-	}
+	assert.Zero(t, s.ratingRequests.Load(), "stale session produced a setRating request")
 
 	// Unknown playing track: no request either.
 	a.mu.Lock()
@@ -346,9 +324,7 @@ func TestEditGatedWithoutSessionOrValue(t *testing.T) {
 	a.mu.Unlock()
 	a.editCurrentTrack(editRating, 3)
 	time.Sleep(20 * time.Millisecond)
-	if s.ratingRequests.Load() != 0 {
-		t.Error("unknown track produced a setRating request")
-	}
+	assert.Zero(t, s.ratingRequests.Load(), "unknown track produced a setRating request")
 
 	// Same-value edits are no-ops even with everything in place.
 	a.mu.Lock()
@@ -358,9 +334,7 @@ func TestEditGatedWithoutSessionOrValue(t *testing.T) {
 	a.mu.Unlock()
 	a.editCurrentTrack(editRating, 3)
 	time.Sleep(20 * time.Millisecond)
-	if s.ratingRequests.Load() != 0 {
-		t.Error("same-value edit produced a setRating request")
-	}
+	assert.Zero(t, s.ratingRequests.Load(), "same-value edit produced a setRating request")
 }
 
 func TestEditRevertDoesNotClobberRefetch(t *testing.T) {
@@ -395,20 +369,12 @@ func TestEditRevertDoesNotClobberRefetch(t *testing.T) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if row := a.st.tracks[0]; row.PlayCount != 7 || row.Rating != 0 {
-		t.Errorf(
-			"row after rejected edit = playCount %d rating %d, want 7/0 (fresh row kept)",
-			row.PlayCount,
-			row.Rating,
-		)
-	}
-	if meta := a.metaByID["t1"]; meta.PlayCount != 7 || meta.Rating != 0 {
-		t.Errorf(
-			"metadata after rejected edit = playCount %d rating %d, want 7/0",
-			meta.PlayCount,
-			meta.Rating,
-		)
-	}
+	row := a.st.tracks[0]
+	assert.EqualValues(t, 7, row.PlayCount, "row play count after rejected edit (fresh row kept)")
+	assert.Zero(t, row.Rating, "row rating after rejected edit (fresh row kept)")
+	meta := a.metaByID["t1"]
+	assert.EqualValues(t, 7, meta.PlayCount, "metadata play count after rejected edit")
+	assert.Zero(t, meta.Rating, "metadata rating after rejected edit")
 }
 
 func TestEditSuccessHealsRefetchedStaleRows(t *testing.T) {
@@ -443,13 +409,9 @@ func TestEditSuccessHealsRefetchedStaleRows(t *testing.T) {
 	)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if row := a.st.tracks[0]; row.PlayCount != 9 || row.Rating != 4 {
-		t.Errorf(
-			"row after healed edit = playCount %d rating %d, want 9/4",
-			row.PlayCount,
-			row.Rating,
-		)
-	}
+	row := a.st.tracks[0]
+	assert.EqualValues(t, 9, row.PlayCount, "row play count after healed edit")
+	assert.Equal(t, 4, row.Rating, "row rating after healed edit")
 }
 
 func TestNavidromeSetRatingAndStarEndpoints(t *testing.T) {
@@ -461,9 +423,7 @@ func TestNavidromeSetRatingAndStarEndpoints(t *testing.T) {
 	waitFor(t, "star", func() bool { return s.starRequests.Load() == 1 })
 	a.editCurrentTrack(editStarred, 0)
 	waitFor(t, "unstar", func() bool { return s.starRequests.Load() == 2 })
-	if editStarredOf(a) {
-		t.Error("track still starred after successful unstar")
-	}
+	assert.False(t, editStarredOf(a), "track still starred after successful unstar")
 }
 
 func TestEditRequestsUsePostedForm(t *testing.T) {
@@ -481,9 +441,7 @@ func TestEditRequestsUsePostedForm(t *testing.T) {
 	a.editCurrentTrack(editStarred, 0)
 	waitFor(t, "unstar posted", func() bool { return s.starRequests.Load() == 2 })
 
-	if bad := s.badEditReqs.Load(); bad != 0 {
-		t.Errorf("malformed edit requests = %d, want 0 (POST, form-encoded auth+params, empty query)", bad)
-	}
+	assert.Zero(t, s.badEditReqs.Load(), "malformed edit requests (POST, form-encoded auth+params, empty query)")
 	log := s.editLogCopy()
 	want := []editRec{
 		{kind: "rating", id: "t1", rating: 4},
@@ -491,12 +449,5 @@ func TestEditRequestsUsePostedForm(t *testing.T) {
 		{kind: "star", id: "t1"},
 		{kind: "unstar", id: "t1"},
 	}
-	if len(log) != len(want) {
-		t.Fatalf("edit log = %+v, want %+v", log, want)
-	}
-	for i := range want {
-		if log[i] != want[i] {
-			t.Errorf("edit log[%d] = %+v, want %+v (read from the posted form)", i, log[i], want[i])
-		}
-	}
+	assert.Equal(t, want, log, "edit log (read from the posted form)")
 }

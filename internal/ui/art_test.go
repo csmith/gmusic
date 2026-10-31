@@ -10,6 +10,9 @@ import (
 
 	"gioui.org/op/paint"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/navidrome"
 	"chameth.com/gmusic/internal/player"
@@ -25,9 +28,7 @@ func testPNG(t *testing.T, w, h int, c color.NRGBA) []byte {
 		}
 	}
 	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		t.Fatalf("encode test png: %v", err)
-	}
+	require.NoError(t, png.Encode(&buf, img), "encode test png")
 	return buf.Bytes()
 }
 
@@ -59,9 +60,7 @@ func TestArtFetchedForPlayingTrackAndCached(t *testing.T) {
 
 	playQueue(a, 0)
 
-	if a.snap.curCover != "cv-1" {
-		t.Fatalf("current cover = %q, want cv-1", a.snap.curCover)
-	}
+	require.Equal(t, "cv-1", a.snap.curCover, "current cover")
 	a.maybeFetchArt()
 	waitFor(
 		t,
@@ -73,17 +72,14 @@ func TestArtFetchedForPlayingTrackAndCached(t *testing.T) {
 	)
 
 	q := s.lastCoverQueryOf()
-	if q.Get("id") != "cv-1" || q.Get("size") != "600" {
-		t.Errorf("cover request = id %q size %q, want cv-1/600", q.Get("id"), q.Get("size"))
-	}
+	assert.Equal(t, "cv-1", q.Get("id"), "cover request id")
+	assert.Equal(t, "600", q.Get("size"), "cover request size")
 
 	// A cached cover is displayed without another request.
 	a.maybeFetchArt()
 	a.maybeFetchArt()
 	time.Sleep(20 * time.Millisecond)
-	if got := s.coverRequests.Load(); got != 1 {
-		t.Errorf("cover requests = %d, want 1 (cache hit)", got)
-	}
+	assert.EqualValues(t, 1, s.coverRequests.Load(), "cover requests (cache hit)")
 }
 
 func TestArtPlaceholderWithoutMetadata(t *testing.T) {
@@ -99,17 +95,11 @@ func TestArtPlaceholderWithoutMetadata(t *testing.T) {
 	a.mu.Unlock()
 	a.snapshotState()
 
-	if a.snap.curCover != "" {
-		t.Fatalf("cover = %q, want none for a track without session metadata", a.snap.curCover)
-	}
+	require.Empty(t, a.snap.curCover, "no cover for a track without session metadata")
 	a.maybeFetchArt()
 	time.Sleep(20 * time.Millisecond)
-	if got := s.coverRequests.Load(); got != 0 {
-		t.Errorf("cover requests = %d, want 0", got)
-	}
-	if artDisplayed(a) {
-		t.Error("art displayed without metadata")
-	}
+	assert.Zero(t, s.coverRequests.Load(), "cover requests")
+	assert.False(t, artDisplayed(a), "art displayed without metadata")
 }
 
 func TestArtFetchFailureBacksOff(t *testing.T) {
@@ -122,24 +112,18 @@ func TestArtFetchFailureBacksOff(t *testing.T) {
 	}
 	waitFor(t, "first cover attempt", func() bool { return s.coverRequests.Load() == 1 })
 	time.Sleep(30 * time.Millisecond)
-	if artDisplayed(a) {
-		t.Error("art displayed despite failed fetch")
-	}
+	assert.False(t, artDisplayed(a), "art displayed despite failed fetch")
 
 	// The failure armed the backoff: further frames must not retry.
 	a.mu.Lock()
 	until := a.artFailAfter["cv-1"]
 	a.mu.Unlock()
-	if until.Before(time.Now()) {
-		t.Fatalf("no failure backoff recorded")
-	}
+	require.False(t, until.Before(time.Now()), "no failure backoff recorded")
 	for range 10 {
 		a.maybeFetchArt()
 	}
 	time.Sleep(30 * time.Millisecond)
-	if got := s.coverRequests.Load(); got != 1 {
-		t.Errorf("cover requests = %d, want 1 (backoff must hold)", got)
-	}
+	assert.EqualValues(t, 1, s.coverRequests.Load(), "cover requests (backoff must hold)")
 }
 
 func TestArtStaleResultDropped(t *testing.T) {
@@ -169,12 +153,8 @@ func TestArtStaleResultDropped(t *testing.T) {
 	a.mu.Lock()
 	_, hasStale := a.artCache["cv-1"]
 	a.mu.Unlock()
-	if hasStale {
-		t.Error("stale cover result was stored")
-	}
-	if got := s.coverRequests.Load(); got != 2 {
-		t.Errorf("cover requests = %d, want 2", got)
-	}
+	assert.False(t, hasStale, "stale cover result was stored")
+	assert.EqualValues(t, 2, s.coverRequests.Load(), "cover requests")
 }
 
 func TestArtDroppedOnReconnect(t *testing.T) {
@@ -199,9 +179,7 @@ func TestArtDroppedOnReconnect(t *testing.T) {
 	a.mu.Lock()
 	empty := len(a.artCache) == 0 && a.metaByID == nil && a.artInflight == ""
 	a.mu.Unlock()
-	if !empty {
-		t.Error("session reset did not clear the art state")
-	}
+	assert.True(t, empty, "session reset did not clear the art state")
 }
 
 func TestNowPlayingArtPanelRenders(t *testing.T) {
@@ -209,19 +187,23 @@ func TestNowPlayingArtPanelRenders(t *testing.T) {
 	goOnline(a)
 
 	// No metadata for the playing track: placeholder branch.
-	if d := frameApp(a, windowWidthDp, windowHeightDp); d.Size != (image.Pt(windowWidthDp, windowHeightDp)) {
-		t.Fatalf("placeholder frame = %v", d.Size)
-	}
+	require.Equal(
+		t,
+		image.Pt(windowWidthDp, windowHeightDp),
+		frameApp(a, windowWidthDp, windowHeightDp).Size,
+		"placeholder frame",
+	)
 
 	a.mu.Lock()
 	a.metaByID = map[string]navidrome.Track{"t1": {ID: "t1", CoverArt: "cv-1"}}
 	a.artCache["cv-1"] = paint.NewImageOp(image.NewNRGBA(image.Rect(0, 0, 5, 5)))
 	a.mu.Unlock()
 	a.snapshotState()
-	if !artDisplayed(a) {
-		t.Fatal("cached art not displayed")
-	}
-	if d := frameApp(a, windowWidthDp, windowHeightDp); d.Size != (image.Pt(windowWidthDp, windowHeightDp)) {
-		t.Fatalf("art frame = %v", d.Size)
-	}
+	require.True(t, artDisplayed(a), "cached art not displayed")
+	require.Equal(
+		t,
+		image.Pt(windowWidthDp, windowHeightDp),
+		frameApp(a, windowWidthDp, windowHeightDp).Size,
+		"art frame",
+	)
 }

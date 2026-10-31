@@ -14,6 +14,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/navidrome"
 )
@@ -587,15 +590,11 @@ func TestConnectPersistsCredentialsAndLoadsLibrary(t *testing.T) {
 	)
 
 	cfg, err := config.Load(a.cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.ServerURL != s.URL() || cfg.Username != "alice" || cfg.Password != "pw-alice" {
-		t.Errorf("persisted config = %+v, want connected credentials", cfg)
-	}
-	if cfg.Volume != 55 {
-		t.Errorf("persisted volume = %v, want 55", cfg.Volume)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, s.URL(), cfg.ServerURL, "persisted server URL")
+	assert.Equal(t, "alice", cfg.Username, "persisted username")
+	assert.Equal(t, "pw-alice", cfg.Password, "persisted password")
+	assert.InDelta(t, 55.0, cfg.Volume, 1e-9, "persisted volume")
 }
 
 func TestConnectBadCredentialsShowsFormError(t *testing.T) {
@@ -618,9 +617,11 @@ func TestConnectBadCredentialsShowsFormError(t *testing.T) {
 			)
 		},
 	)
-	if stateOf(a, func(s *state) bool { return s.client != nil || s.gen != 0 }) {
-		t.Error("failed connect must not install a client or bump the generation")
-	}
+	assert.False(
+		t,
+		stateOf(a, func(s *state) bool { return s.client != nil || s.gen != 0 }),
+		"failed connect must not install a client or bump the generation",
+	)
 }
 
 func TestReconnectResetsSessionAndStreamURLCache(t *testing.T) {
@@ -683,30 +684,18 @@ func TestReconnectResetsSessionAndStreamURLCache(t *testing.T) {
 	a.mu.Lock()
 	q, err := a.resolveQueueLocked(a.st.client, a.st.tracks)
 	a.mu.Unlock()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(q) != 1 {
-		t.Fatalf("queue length = %d, want 1", len(q))
-	}
+	require.NoError(t, err)
+	require.Len(t, q, 1)
 	url := q[0].URL
-	if !strings.HasPrefix(url, s2.URL()) {
-		t.Errorf("stream URL = %s, want new server %s", url, s2.URL())
-	}
-	if !strings.Contains(url, "u=bob") {
-		t.Errorf("stream URL = %s, want username bob", url)
-	}
-	if strings.Contains(url, "old.example.com") {
-		t.Errorf("stream URL = %s, want stale cache entry gone", url)
-	}
+	assert.True(t, strings.HasPrefix(url, s2.URL()), "stream URL = %s, want new server %s", url, s2.URL())
+	assert.Contains(t, url, "u=bob", "stream URL wants username bob")
+	assert.NotContains(t, url, "old.example.com", "stream URL wants stale cache entry gone")
 
 	cfg, err := config.Load(a.cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Username != "bob" || cfg.ServerURL != s2.URL() || cfg.Password != "pw-bob" {
-		t.Errorf("persisted config = %+v, want bob's credentials", cfg)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, "bob", cfg.Username, "persisted username")
+	assert.Equal(t, s2.URL(), cfg.ServerURL, "persisted server URL")
+	assert.Equal(t, "pw-bob", cfg.Password, "persisted password")
 }
 
 func TestRefreshKeepsSelectionByIDAndRefetchesTracks(t *testing.T) {
@@ -802,15 +791,17 @@ func TestStalePlaylistFetchIsDropped(t *testing.T) {
 	d[0] <- old // stale response lands last
 	time.Sleep(50 * time.Millisecond)
 
-	if !stateOf(
-		a,
-		func(s *state) bool {
-			return equalStrings(playlistIDs(s.playlists), []string{"a", "b"}) &&
-				s.playlistsErr == "" && !s.playlistsLoading
-		},
-	) {
-		t.Error("stale fetch overwrote the newer one")
-	}
+	assert.True(
+		t,
+		stateOf(
+			a,
+			func(s *state) bool {
+				return equalStrings(playlistIDs(s.playlists), []string{"a", "b"}) &&
+					s.playlistsErr == "" && !s.playlistsLoading
+			},
+		),
+		"stale fetch overwrote the newer one",
+	)
 }
 
 func TestSelectingPlaylistDropsStaleTracks(t *testing.T) {
@@ -845,15 +836,17 @@ func TestSelectingPlaylistDropsStaleTracks(t *testing.T) {
 	held := s.queueTrackResponse()
 	a.selectPlaylist(1)
 	waitFor(t, "beta fetch parked", func() bool { return s.trRequests.Load() == 2 })
-	if !stateOf(
-		a,
-		func(s *state) bool {
-			return s.selected == 1 && s.selectedID == "b" &&
-				len(s.tracks) == 0 && s.tracksPlaylist == "" && s.tracksLoading
-		},
-	) {
-		t.Fatal("selecting a playlist did not clear the previous tracks synchronously")
-	}
+	require.True(
+		t,
+		stateOf(
+			a,
+			func(s *state) bool {
+				return s.selected == 1 && s.selectedID == "b" &&
+					len(s.tracks) == 0 && s.tracksPlaylist == "" && s.tracksLoading
+			},
+		),
+		"selecting a playlist did not clear the previous tracks synchronously",
+	)
 
 	// Select Gamma while Beta is still loading; Gamma's tracks win, and
 	// Beta's late response must be dropped wholesale.
@@ -872,14 +865,16 @@ func TestSelectingPlaylistDropsStaleTracks(t *testing.T) {
 	)
 	held <- tracksResp{tracks: []navidrome.Track{{ID: "t2", Title: "Two"}}}
 	time.Sleep(30 * time.Millisecond)
-	if !stateOf(
-		a,
-		func(s *state) bool {
-			return equalStrings(trackIDs(s.tracks), []string{"t3"}) && s.tracksErr == ""
-		},
-	) {
-		t.Error("late response for Beta was not dropped")
-	}
+	assert.True(
+		t,
+		stateOf(
+			a,
+			func(s *state) bool {
+				return equalStrings(trackIDs(s.tracks), []string{"t3"}) && s.tracksErr == ""
+			},
+		),
+		"late response for Beta was not dropped",
+	)
 
 	// A failing load leaves no stale rows behind either.
 	s.failTrack("c")
@@ -971,20 +966,20 @@ func TestFailedReconnectKeepsSessionAndAllowsCancel(t *testing.T) {
 	// was disturbed.
 	a.closeSettings()
 	a.snapshotState()
-	if a.showForm() {
-		t.Error("after cancel the browser should be shown, not the form")
-	}
-	if !stateOf(
-		a,
-		func(s *state) bool {
-			return s.conn == connOnline && s.gen == 1 && !a.settingsOpen &&
-				s.client != nil && s.formErr == "" &&
-				s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" &&
-				equalStrings(playlistIDs(s.playlists), []string{"a"})
-		},
-	) {
-		t.Error("cancel disturbed the preserved session")
-	}
+	assert.False(t, a.showForm(), "after cancel the browser should be shown, not the form")
+	assert.True(
+		t,
+		stateOf(
+			a,
+			func(s *state) bool {
+				return s.conn == connOnline && s.gen == 1 && !a.settingsOpen &&
+					s.client != nil && s.formErr == "" &&
+					s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" &&
+					equalStrings(playlistIDs(s.playlists), []string{"a"})
+			},
+		),
+		"cancel disturbed the preserved session",
+	)
 }
 
 func TestCancelReconnectDropsLateResponse(t *testing.T) {
@@ -1033,40 +1028,42 @@ func TestCancelReconnectDropsLateResponse(t *testing.T) {
 		},
 	)
 	a.closeSettings()
-	if !stateOf(
-		a,
-		func(s *state) bool {
-			return !s.connecting && !a.settingsOpen && s.conn == connOnline && s.gen == 1 &&
-				s.creds.Username == "alice" && equalStrings(playlistIDs(s.playlists), []string{"a"})
-		},
-	) {
-		t.Fatal("cancel did not restore the previous session immediately")
-	}
+	require.True(
+		t,
+		stateOf(
+			a,
+			func(s *state) bool {
+				return !s.connecting && !a.settingsOpen && s.conn == connOnline && s.gen == 1 &&
+					s.creds.Username == "alice" && equalStrings(playlistIDs(s.playlists), []string{"a"})
+			},
+		),
+		"cancel did not restore the previous session immediately",
+	)
 
 	// The parked Ping then succeeds: it must change nothing.
 	held <- true
 	time.Sleep(50 * time.Millisecond)
-	if !stateOf(
-		a,
-		func(s *state) bool {
-			return s.conn == connOnline && s.gen == 1 && !s.connecting &&
-				!a.settingsOpen && s.formErr == "" && s.client != nil &&
-				s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" && s.creds.Password == "pw-alice" &&
-				equalStrings(playlistIDs(s.playlists), []string{"a"}) &&
-				a.urlCache["t1"] == "keep-me"
-		},
-	) {
-		t.Error("late Ping after cancel replaced the session")
-	}
+	assert.True(
+		t,
+		stateOf(
+			a,
+			func(s *state) bool {
+				return s.conn == connOnline && s.gen == 1 && !s.connecting &&
+					!a.settingsOpen && s.formErr == "" && s.client != nil &&
+					s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" && s.creds.Password == "pw-alice" &&
+					equalStrings(playlistIDs(s.playlists), []string{"a"}) &&
+					a.urlCache["t1"] == "keep-me"
+			},
+		),
+		"late Ping after cancel replaced the session",
+	)
 
 	// The config file still holds the untouched first-session credentials.
 	cfg, err := config.Load(a.cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.ServerURL != s1.URL() || cfg.Username != "alice" || cfg.Password != "pw-alice" {
-		t.Errorf("persisted config = %+v, want the untouched first session", cfg)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, s1.URL(), cfg.ServerURL, "persisted server URL must be the untouched first session")
+	assert.Equal(t, "alice", cfg.Username, "persisted username must be the untouched first session")
+	assert.Equal(t, "pw-alice", cfg.Password, "persisted password must be the untouched first session")
 
 	// A reconnect that is allowed to finish still resets the session and
 	// closes the form.
@@ -1090,10 +1087,7 @@ func TestCancelReconnectDropsLateResponse(t *testing.T) {
 		},
 	)
 	cfg, err = config.Load(a.cfgPath)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if cfg.Username != "bob" || cfg.Password != "pw-bob" {
-		t.Errorf("persisted config = %+v, want bob's credentials after the committed reconnect", cfg)
-	}
+	require.NoError(t, err)
+	assert.Equal(t, "bob", cfg.Username, "persisted username after the committed reconnect")
+	assert.Equal(t, "pw-bob", cfg.Password, "persisted password after the committed reconnect")
 }

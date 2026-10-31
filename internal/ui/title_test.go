@@ -3,6 +3,9 @@ package ui
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/player"
 )
@@ -29,13 +32,9 @@ func tempRunState(playing bool) player.State {
 
 func TestWindowTitle(t *testing.T) {
 	// Idle and stopped show the plain app name, whatever the queue holds.
-	if got := windowTitle(player.State{}); got != "gmusic" {
-		t.Errorf("windowTitle(idle) = %q, want %q", got, "gmusic")
-	}
+	assert.Equal(t, "gmusic", windowTitle(player.State{}), "idle")
 	parked := player.State{Queue: []player.Track{{ID: "t1", Title: "One"}}}
-	if got := windowTitle(parked); got != "gmusic" {
-		t.Errorf("windowTitle(stopped, parked queue) = %q, want %q", got, "gmusic")
-	}
+	assert.Equal(t, "gmusic", windowTitle(parked), "stopped, parked queue")
 
 	// Playing shows the marker and the "Title — Artist" line.
 	playing := player.State{
@@ -45,63 +44,41 @@ func TestWindowTitle(t *testing.T) {
 		},
 		Index: 1, Playing: true,
 	}
-	if got := windowTitle(playing); got != "▶ Two" {
-		t.Errorf("windowTitle(playing, no artist) = %q, want %q", got, "▶ Two")
-	}
+	assert.Equal(t, "▶ Two", windowTitle(playing), "playing, no artist")
 	playing.Index = 0
-	if got := windowTitle(playing); got != "▶ One — Duo" {
-		t.Errorf("windowTitle(playing) = %q, want %q", got, "▶ One — Duo")
-	}
+	assert.Equal(t, "▶ One — Duo", windowTitle(playing), "playing")
 
 	// Buffering counts as playing; paused shows the pause marker.
 	loading := playing
 	loading.Playing = false
 	loading.Loading = true
-	if got := windowTitle(loading); got != "▶ One — Duo" {
-		t.Errorf("windowTitle(loading) = %q, want %q", got, "▶ One — Duo")
-	}
+	assert.Equal(t, "▶ One — Duo", windowTitle(loading), "loading")
 	paused := playing
 	paused.Playing, paused.Paused = true, true
-	if got := windowTitle(paused); got != "⏸ One — Duo" {
-		t.Errorf("windowTitle(paused) = %q, want %q", got, "⏸ One — Duo")
-	}
+	assert.Equal(t, "⏸ One — Duo", windowTitle(paused), "paused")
 
 	// While a temporary play-next track is current, it is the one named.
-	if got := windowTitle(tempRunState(true)); got != "▶ Temp One — Guest" {
-		t.Errorf("windowTitle(temp current) = %q, want %q", got, "▶ Temp One — Guest")
-	}
+	assert.Equal(t, "▶ Temp One — Guest", windowTitle(tempRunState(true)), "temp current")
 	// A stopped mid-run state has no current track: plain name.
-	if got := windowTitle(tempRunState(false)); got != "gmusic" {
-		t.Errorf("windowTitle(stopped mid-run) = %q, want %q", got, "gmusic")
-	}
+	assert.Equal(t, "gmusic", windowTitle(tempRunState(false)), "stopped mid-run")
 
 	// A current track without a title falls back to the plain name.
 	blank := player.State{Queue: []player.Track{{ID: "t1"}}, Index: 0, Playing: true}
-	if got := windowTitle(blank); got != "gmusic" {
-		t.Errorf("windowTitle(blank title) = %q, want %q", got, "gmusic")
-	}
+	assert.Equal(t, "gmusic", windowTitle(blank), "blank title")
 }
 
 func TestApplyTitleRecordsAndSkipsUnchanged(t *testing.T) {
 	a := newTestApp(t, config.Config{})
-	if a.window != nil {
-		t.Fatal("test apps must not own a window")
-	}
+	require.Nil(t, a.window, "test apps must not own a window")
 
 	a.applyTitle(tempRunState(true))
-	if got := a.windowTitle; got != "▶ Temp One — Guest" {
-		t.Fatalf("windowTitle after apply = %q, want the temp track title", got)
-	}
+	require.Equal(t, "▶ Temp One — Guest", a.windowTitle, "windowTitle after apply")
 
 	// The same state again: the title is unchanged, and (with no window)
 	// applying it stays a harmless no-op.
 	a.applyTitle(tempRunState(true))
-	if got := a.windowTitle; got != "▶ Temp One — Guest" {
-		t.Errorf("windowTitle after repeat = %q, want unchanged", got)
-	}
+	assert.Equal(t, "▶ Temp One — Guest", a.windowTitle, "windowTitle after repeat")
 
 	a.applyTitle(player.State{})
-	if got := a.windowTitle; got != "gmusic" {
-		t.Errorf("windowTitle after idle = %q, want %q", got, "gmusic")
-	}
+	assert.Equal(t, "gmusic", a.windowTitle, "windowTitle after idle")
 }
