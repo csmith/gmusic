@@ -119,17 +119,32 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 		rect(15.8, 6, 18, 18)
 		tri(f32.Pt(5.5, 6), f32.Pt(5.5, 18), f32.Pt(16, 12))
 	case iconRefresh:
-		// An open circular arc with an arrowhead at its start, the classic
-		// refresh glyph.
-		const r = 6.6
-		const k = r * 0.5523 // circle-approximating cubic factor
+		// A three-quarter clockwise arc with an arrowhead on its end, aligned
+		// with the arc's direction of travel: the classic refresh glyph.
+		// Angles are in screen space (y down), so increasing is clockwise.
+		const r = 7.0
+		const start, sweep = 20 * math.Pi / 180, 270 * math.Pi / 180
+		at := func(a float64) (pos, tan f32.Point) {
+			s, c := math.Sincos(a)
+			return f32.Pt(12+r*float32(c), 12+r*float32(s)), f32.Pt(-float32(s), float32(c))
+		}
+		scaled := func(pt f32.Point) f32.Point { return pt.Mul(px) }
 		var p clip.Path
 		p.Begin(gtx.Ops)
-		p.MoveTo(f32.Pt(12*px, (12-r)*px))
-		p.CubeTo(f32.Pt((12+k)*px, (12-r)*px), f32.Pt((12+r)*px, (12-k)*px), f32.Pt((12+r)*px, 12*px))
-		p.CubeTo(f32.Pt((12+r)*px, (12+k)*px), f32.Pt((12+k)*px, (12+r)*px), f32.Pt(12*px, (12+r)*px))
+		p0, _ := at(start)
+		p.MoveTo(scaled(p0))
+		const segs = 3 // ≤90° each, so cubics stay visually circular
+		h := float32(4.0/3*math.Tan(sweep/segs/4)) * r
+		for i := range segs {
+			a, b := start+sweep*float64(i)/segs, start+sweep*float64(i+1)/segs
+			pa, ta := at(a)
+			pb, tb := at(b)
+			p.CubeTo(scaled(pa.Add(ta.Mul(h))), scaled(pb.Sub(tb.Mul(h))), scaled(pb))
+		}
 		stroke(p.End(), 2.2*px)
-		tri(f32.Pt(11.2, 5.4), f32.Pt(16.2, 2.6), f32.Pt(16.2, 8.2))
+		end, dir := at(start + sweep)
+		norm := f32.Pt(dir.Y, -dir.X)
+		tri(end.Add(norm.Mul(3.2)), end.Add(dir.Mul(4.5)), end.Sub(norm.Mul(3.2)))
 	case iconCog:
 		// A gear: eight teeth around a stroked ring with a centre hole,
 		// the usual "settings" glyph.
