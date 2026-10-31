@@ -1,9 +1,3 @@
-// Playback event logging tests: the play tracker must report each play
-// occurrence exactly once — and only once it genuinely plays (a cued,
-// paused restore stays silent until resumed) — with pause/resume/stop
-// transitions and failures logged once per occurrence and no more. The
-// queue/browsing events (connect, playlists, play-next appends, the cued
-// restore) are checked end to end through the fake server.
 package ui
 
 import (
@@ -39,10 +33,12 @@ func (c *logCapture) Enabled(context.Context, slog.Level) bool { return true }
 
 func (c *logCapture) Handle(_ context.Context, r slog.Record) error {
 	rec := capturedLog{level: r.Level, msg: r.Message, attrs: make(map[string]any)}
-	r.Attrs(func(a slog.Attr) bool {
-		rec.attrs[a.Key] = a.Value.Any()
-		return true
-	})
+	r.Attrs(
+		func(a slog.Attr) bool {
+			rec.attrs[a.Key] = a.Value.Any()
+			return true
+		},
+	)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.records = append(c.records, rec)
@@ -69,8 +65,9 @@ func (c *logCapture) count(msg string) int {
 }
 
 func (c *logCapture) messages() []string {
-	var out []string
-	for _, r := range c.snapshot() {
+	snap := c.snapshot()
+	out := make([]string, 0, len(snap))
+	for _, r := range snap {
 		out = append(out, r.msg)
 	}
 	return out
@@ -119,16 +116,16 @@ func playingAt(seq uint64, pos float64) player.State {
 
 // pausedAt is the same track loaded but paused (a user pause, or a cued
 // restore that has not been resumed).
-func pausedAt(seq uint64, pos float64) player.State {
-	ps := playingAt(seq, pos)
+func pausedAt(pos float64) player.State {
+	ps := playingAt(1, pos)
 	ps.Playing, ps.Paused = false, true
 	return ps
 }
 
 // idleAfterStop is the snapshot Stop produces: the queue and cursor stay,
 // nothing is loaded, and PlaySeq is untouched.
-func idleAfterStop(seq uint64) player.State {
-	return player.State{Queue: playlogQueue(), Index: 0, PlaySeq: seq}
+func idleAfterStop() player.State {
+	return player.State{Queue: playlogQueue(), Index: 0, PlaySeq: 1}
 }
 
 // playlogPair is a two-track source queue.
@@ -170,10 +167,14 @@ func TestPlaylogLogsReplayAndNextAsNewOccurrences(t *testing.T) {
 	first := playingAt(1, 1)
 	first.Queue = playlogPair()
 	a.playlogTick(first)
-	a.playlogTick(player.State{Queue: playlogPair(), Index: 0, Playing: true,
-		Position: 1, Duration: 300, PlaySeq: 2})
-	a.playlogTick(player.State{Queue: playlogPair(), Index: 1, Playing: true,
-		Position: 1, Duration: 300, PlaySeq: 3})
+	a.playlogTick(
+		player.State{Queue: playlogPair(), Index: 0, Playing: true,
+			Position: 1, Duration: 300, PlaySeq: 2},
+	)
+	a.playlogTick(
+		player.State{Queue: playlogPair(), Index: 1, Playing: true,
+			Position: 1, Duration: 300, PlaySeq: 3},
+	)
 
 	assert.Equal(t, 3, lc.count("track playing"))
 	rec := lc.last("track playing")
@@ -185,8 +186,8 @@ func TestPlaylogCuedRestoreNotPlayedUntilResumed(t *testing.T) {
 	a, lc := newPlaylogApp(t)
 
 	// The startup restore cues the queue paused at the saved position.
-	a.playlogTick(pausedAt(1, 42))
-	a.playlogTick(pausedAt(1, 42))
+	a.playlogTick(pausedAt(42))
+	a.playlogTick(pausedAt(42))
 	assert.Empty(t, lc.messages(), "a paused cue must not be reported played")
 
 	// The user resumes: the log records the play (not a resume), once.
@@ -199,8 +200,8 @@ func TestPlaylogPauseResumeTransitions(t *testing.T) {
 	a, lc := newPlaylogApp(t)
 
 	a.playlogTick(playingAt(1, 1))
-	a.playlogTick(pausedAt(1, 2))
-	a.playlogTick(pausedAt(1, 2))  // repeated paused snapshots: no dup
+	a.playlogTick(pausedAt(2))
+	a.playlogTick(pausedAt(2))     // repeated paused snapshots: no dup
 	a.playlogTick(playingAt(1, 3)) // resume
 	a.playlogTick(playingAt(1, 4)) // repeated playing snapshots: no dup
 
@@ -210,7 +211,7 @@ func TestPlaylogPauseResumeTransitions(t *testing.T) {
 	assert.Zero(t, lc.count("playback stopped"))
 
 	// Pausing again after the resume is a fresh transition.
-	a.playlogTick(pausedAt(1, 5))
+	a.playlogTick(pausedAt(5))
 	assert.Equal(t, 2, lc.count("playback paused"))
 }
 
@@ -218,8 +219,8 @@ func TestPlaylogStopEndsActivityOnce(t *testing.T) {
 	a, lc := newPlaylogApp(t)
 
 	a.playlogTick(playingAt(1, 1))
-	a.playlogTick(idleAfterStop(1))
-	a.playlogTick(idleAfterStop(1)) // repeated idle snapshots: no dup
+	a.playlogTick(idleAfterStop())
+	a.playlogTick(idleAfterStop()) // repeated idle snapshots: no dup
 
 	assert.Equal(t, 1, lc.count("playback stopped"))
 	rec, ok := lc.find("playback stopped")
@@ -237,8 +238,8 @@ func TestPlaylogStopOfNeverPlayedTrackSilent(t *testing.T) {
 
 	// A cued restore stopped before it ever played: nothing to report —
 	// no play, no pause, no stop.
-	a.playlogTick(pausedAt(1, 42))
-	a.playlogTick(idleAfterStop(1))
+	a.playlogTick(pausedAt(42))
+	a.playlogTick(idleAfterStop())
 	assert.Empty(t, lc.messages())
 }
 
@@ -260,7 +261,7 @@ func TestPlaylogFailureLoggedOncePerOccurrence(t *testing.T) {
 	// While the failure is on display, the player going idle adds no stop
 	// line — the failure already tells the story. (A failure leaves
 	// State.Error set even once mpv idles out.)
-	idle := idleAfterStop(1)
+	idle := idleAfterStop()
 	idle.Error = "playback failed: file missing on server"
 	a.playlogTick(idle)
 	assert.Zero(t, lc.count("playback stopped"))
@@ -318,17 +319,19 @@ func TestPlaylogPlaylistAttrAndTempTrack(t *testing.T) {
 	assert.Equal(t, "pl-1", rec.attrs["playlist"])
 
 	// A temporary play-next track: flagged as temp, positioned within the
-	// run, and carrying no playlist identity.
-	a.playlogTick(player.State{
-		Queue:          playlogQueue(),
-		Index:          1,
-		PlayNext:       []player.Track{{ID: "t9", Title: "Nine", Duration: 200}},
-		PlayNextPos:    0,
-		PlayNextActive: true,
-		Playing:        true,
-		Position:       1,
-		PlaySeq:        2,
-	})
+	// run, with no playlist identity.
+	a.playlogTick(
+		player.State{
+			Queue:          playlogQueue(),
+			Index:          1,
+			PlayNext:       []player.Track{{ID: "t9", Title: "Nine", Duration: 200}},
+			PlayNextPos:    0,
+			PlayNextActive: true,
+			Playing:        true,
+			Position:       1,
+			PlaySeq:        2,
+		},
+	)
 	assert.Equal(t, 2, lc.count("track playing"))
 	rec = lc.last("track playing")
 	assert.Equal(t, "t9", rec.attrs["track"])
@@ -338,10 +341,8 @@ func TestPlaylogPlaylistAttrAndTempTrack(t *testing.T) {
 	assert.NotContains(t, rec.attrs, "playlist")
 }
 
-// TestConnectAndBrowsingLogged checks the session-level events end to end:
-// the successful connection (with the server reduced to its host — never
-// credentials), the sidebar refresh and the playlist the browser opened.
 func TestConnectAndBrowsingLogged(t *testing.T) {
+	// The server is logged as its host only, never with credentials.
 	s := startFakeServer(t)
 	s.setLibrary(
 		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
@@ -357,12 +358,19 @@ func TestConnectAndBrowsingLogged(t *testing.T) {
 	require.NoError(t, err)
 	serverURL.User = url.UserPassword("alice", "secret")
 	a.connect(serverURL.String(), "alice", "secret")
-	waitFor(t, "connected with tracks loaded and browsing logged", func() bool {
-		return stateOf(a, func(st *state) bool {
-			return st.conn == connOnline &&
-				equalStrings(trackIDs(st.tracks), []string{"t1"})
-		}) && lc.count("playlist loaded") == 1
-	})
+	waitFor(
+		t,
+		"connected with tracks loaded and browsing logged",
+		func() bool {
+			return stateOf(
+				a,
+				func(st *state) bool {
+					return st.conn == connOnline &&
+						equalStrings(trackIDs(st.tracks), []string{"t1"})
+				},
+			) && lc.count("playlist loaded") == 1
+		},
+	)
 
 	rec, ok := lc.find("connected to server")
 	require.True(t, ok, "connection not logged")
@@ -378,8 +386,6 @@ func TestConnectAndBrowsingLogged(t *testing.T) {
 	assert.EqualValues(t, 1, rec.attrs["tracks"])
 }
 
-// TestRestorePositionLogged checks the cued startup restore logs the
-// restored spot once the handover landed.
 func TestRestorePositionLogged(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(
@@ -411,9 +417,13 @@ func TestRestorePositionLogged(t *testing.T) {
 	a.mu.Unlock()
 
 	a.cueResumeTry()
-	waitFor(t, "restore logged", func() bool {
-		return lc.count("restored saved playback position") == 1
-	})
+	waitFor(
+		t,
+		"restore logged",
+		func() bool {
+			return lc.count("restored saved playback position") == 1
+		},
+	)
 	rec, ok := lc.find("restored saved playback position")
 	require.True(t, ok)
 	assert.Equal(t, "a", rec.attrs["playlist"])
@@ -421,8 +431,6 @@ func TestRestorePositionLogged(t *testing.T) {
 	assert.EqualValues(t, 42, rec.attrs["position_s"])
 }
 
-// TestQueueNextLogged checks the play-next append logs the queued track
-// once the handover reached the player.
 func TestQueueNextLogged(t *testing.T) {
 	lc := &logCapture{}
 	a := New(config.Config{}, filepath.Join(t.TempDir(), "config.json"), slog.New(lc))
@@ -440,9 +448,13 @@ func TestQueueNextLogged(t *testing.T) {
 	a.playNextHandover = func(_ *player.Player, _ []player.Track) error { return nil }
 
 	a.queueTracksNext([]navidrome.Track{{ID: "t1", Title: "One"}}, 1)
-	waitFor(t, "queue event logged", func() bool {
-		return lc.count("track queued to play next") == 1
-	})
+	waitFor(
+		t,
+		"queue event logged",
+		func() bool {
+			return lc.count("track queued to play next") == 1
+		},
+	)
 	rec, ok := lc.find("track queued to play next")
 	require.True(t, ok)
 	assert.Equal(t, "t1", rec.attrs["track"])
@@ -452,6 +464,6 @@ func TestQueueNextLogged(t *testing.T) {
 func TestHostForLog(t *testing.T) {
 	assert.Equal(t, "music.example.com:8443", hostForLog("https://user@music.example.com:8443/sub"))
 	assert.Equal(t, "music.example.com", hostForLog("http://music.example.com"))
-	assert.Equal(t, "", hostForLog("not a url"))
-	assert.Equal(t, "", hostForLog("music.example.com"))
+	assert.Empty(t, hostForLog("not a url"))
+	assert.Empty(t, hostForLog("music.example.com"))
 }

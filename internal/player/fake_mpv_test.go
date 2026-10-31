@@ -63,8 +63,7 @@ type fakeMPV struct {
 func newFakeMPV(t *testing.T) (*fakeMPV, net.Conn) {
 	t.Helper()
 	server, client := net.Pipe()
-	f := newFakeMPVServing(t, server, true)
-	return f, client
+	return newFakeMPVServing(t, server, true), client
 }
 
 // newFakeMPVServing serves the fake protocol on an established connection.
@@ -88,6 +87,111 @@ func newFakeMPVServing(t *testing.T, conn net.Conn, registerCleanup bool) *fakeM
 		t.Cleanup(func() { f.closeAndWait(t) })
 	}
 	return f
+}
+
+// SetSlowBuffer stops loads from reporting the demuxer cache idle on their
+// own, holding streams in the still-buffering state until Buffered.
+func (f *fakeMPV) SetSlowBuffer(v bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.slowBuffer = v
+}
+
+// Buffered reports the current file's demuxer cache as idle (fully read).
+func (f *fakeMPV) Buffered() { f.property(obsDemuxIdle, "demuxer-cache-idle", true) }
+
+// LoadedCount reports how many file-loaded events the fake has emitted.
+// State.Index flips before a replacement file is confirmed; this does not.
+func (f *fakeMPV) LoadedCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.loadedCount
+}
+
+// SetAutoLoad turns the automatic file-loaded emission after loadfile on
+// or off, letting tests hold a load in the accepted-but-not-loaded state.
+func (f *fakeMPV) SetAutoLoad(v bool) {
+	f.mu.Lock()
+	f.autoLoad = v
+	f.mu.Unlock()
+}
+
+// SetFailSetPause makes set_property pause fail with msg, leaving the
+// property untouched; "" restores normal behaviour.
+func (f *fakeMPV) SetFailSetPause(msg string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failSetPause = msg
+}
+
+// SetDuration sets the duration reported by get_property and file-loaded.
+// Non-positive values stand in for an invalid duration (JSON has no NaN).
+func (f *fakeMPV) SetDuration(v float64) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.duration = v
+}
+
+// SetFailDuration makes get_property duration reply "property unavailable",
+// as real mpv does before a file is loaded.
+func (f *fakeMPV) SetFailDuration(v bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.failDuration = v
+}
+
+// LoadNow emits the file-loaded sequence for the current file on demand,
+// the manual counterpart of SetAutoLoad(false).
+func (f *fakeMPV) LoadNow() { f.fileLoaded() }
+
+// EndFile makes the fake emit an end-file event with the given reason.
+func (f *fakeMPV) EndFile(reason string) {
+	f.emit(map[string]any{"event": "end-file", "reason": reason})
+}
+
+// TimePos emits a time-pos property change.
+func (f *fakeMPV) TimePos(v float64) { f.property(obsTimePos, "time-pos", v) }
+
+// StopCount reports how many stop commands the fake has received.
+func (f *fakeMPV) StopCount() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.stops
+}
+
+// LoadFiles returns a copy of the targets passed to loadfile, in order.
+func (f *fakeMPV) LoadFiles() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, len(f.loads))
+	copy(out, f.loads)
+	return out
+}
+
+// Seeks returns a copy of the absolute seek targets issued so far, in order.
+func (f *fakeMPV) Seeks() []float64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]float64(nil), f.seeks...)
+}
+
+func (f *fakeMPV) Paused() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pause
+}
+
+// PauseSets reports how many set_property pause commands arrived.
+func (f *fakeMPV) PauseSets() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.pauseSets
+}
+
+func (f *fakeMPV) Volume() float64 {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.volume
 }
 
 func (f *fakeMPV) closeAndWait(t *testing.T) {
@@ -121,50 +225,9 @@ func (f *fakeMPV) handle(cmd []any, id uint64) {
 	name, _ := cmd[0].(string)
 	switch name {
 	case "loadfile":
-		target := ""
-		if len(cmd) > 1 {
-			target, _ = cmd[1].(string)
-		}
-		f.mu.Lock()
-		f.loads = append(f.loads, target)
-		fail := f.failLoadfile
-		prev, prevLoaded := f.current, f.loaded
-		f.current = target
-		f.mu.Unlock()
-		if fail != "" {
-			f.reply(id, nil, fail)
-			return
-		}
-		if prev != "" && prevLoaded {
-			f.emit(map[string]any{"event": "end-file", "reason": "stop"})
-		}
-		f.reply(id, nil, "success")
-		f.mu.Lock()
-		auto := f.autoLoad
-		f.mu.Unlock()
-		if auto {
-			f.fileLoaded()
-		}
+		f.handleLoadfile(cmd, id)
 	case "set_property":
-		if len(cmd) >= 3 {
-			prop, _ := cmd[1].(string)
-			f.mu.Lock()
-			failPause := prop == "pause" && f.failSetPause != ""
-			failMsg := f.failSetPause
-			f.mu.Unlock()
-			if failPause {
-				// Real mpv leaves the property untouched when it rejects.
-				f.reply(id, nil, failMsg)
-				return
-			}
-			f.applyProperty(prop, cmd[2])
-			if prop == "pause" {
-				f.mu.Lock()
-				f.pauseSets++
-				f.mu.Unlock()
-			}
-		}
-		f.reply(id, nil, "success")
+		f.handleSetProperty(cmd, id)
 	case "observe_property":
 		if len(cmd) >= 3 {
 			oid, _ := cmd[1].(float64)
@@ -195,27 +258,80 @@ func (f *fakeMPV) handle(cmd []any, id uint64) {
 		f.property(obsTimePos, "time-pos", pos)
 		f.reply(id, nil, "success")
 	case "get_property":
-		name := ""
-		if len(cmd) > 1 {
-			name, _ = cmd[1].(string)
-		}
-		f.mu.Lock()
-		var data any
-		ok := false
-		switch name {
-		case "duration":
-			data, ok = f.duration, true
-		}
-		fail := ok && f.failDuration
-		f.mu.Unlock()
-		if !ok || fail {
-			f.reply(id, nil, "property unavailable")
-			return
-		}
-		f.reply(id, data, "success")
+		f.handleGetProperty(cmd, id)
 	default:
 		f.reply(id, nil, "unknown command")
 	}
+}
+
+func (f *fakeMPV) handleLoadfile(cmd []any, id uint64) {
+	target := ""
+	if len(cmd) > 1 {
+		target, _ = cmd[1].(string)
+	}
+	f.mu.Lock()
+	f.loads = append(f.loads, target)
+	fail := f.failLoadfile
+	prev, prevLoaded := f.current, f.loaded
+	f.current = target
+	f.mu.Unlock()
+	if fail != "" {
+		f.reply(id, nil, fail)
+		return
+	}
+	if prev != "" && prevLoaded {
+		f.emit(map[string]any{"event": "end-file", "reason": "stop"})
+	}
+	f.reply(id, nil, "success")
+	f.mu.Lock()
+	auto := f.autoLoad
+	f.mu.Unlock()
+	if auto {
+		f.fileLoaded()
+	}
+}
+
+func (f *fakeMPV) handleSetProperty(cmd []any, id uint64) {
+	if len(cmd) >= 3 {
+		prop, _ := cmd[1].(string)
+		f.mu.Lock()
+		failPause := prop == "pause" && f.failSetPause != ""
+		failMsg := f.failSetPause
+		f.mu.Unlock()
+		if failPause {
+			// Real mpv leaves the property untouched when it rejects.
+			f.reply(id, nil, failMsg)
+			return
+		}
+		f.applyProperty(prop, cmd[2])
+		if prop == "pause" {
+			f.mu.Lock()
+			f.pauseSets++
+			f.mu.Unlock()
+		}
+	}
+	f.reply(id, nil, "success")
+}
+
+func (f *fakeMPV) handleGetProperty(cmd []any, id uint64) {
+	name := ""
+	if len(cmd) > 1 {
+		name, _ = cmd[1].(string)
+	}
+	f.mu.Lock()
+	var data any
+	ok := false
+	switch name {
+	case "duration":
+		data, ok = f.duration, true
+	}
+	fail := ok && f.failDuration
+	f.mu.Unlock()
+	if !ok || fail {
+		f.reply(id, nil, "property unavailable")
+		return
+	}
+	f.reply(id, data, "success")
 }
 
 func (f *fakeMPV) applyProperty(prop string, val any) {
@@ -268,66 +384,6 @@ func (f *fakeMPV) fileLoaded() {
 	}
 }
 
-// SetSlowBuffer stops loads from reporting the demuxer cache idle on their
-// own, holding streams in the still-buffering state until Buffered.
-func (f *fakeMPV) SetSlowBuffer(v bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.slowBuffer = v
-}
-
-// Buffered reports the current file's demuxer cache as idle (fully read).
-func (f *fakeMPV) Buffered() { f.property(obsDemuxIdle, "demuxer-cache-idle", true) }
-
-// LoadedCount reports how many file-loaded events the fake has emitted,
-// letting tests wait until a replacement load has fully landed (the Index
-// state alone flips before the new file is confirmed).
-func (f *fakeMPV) LoadedCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.loadedCount
-}
-
-// SetAutoLoad turns the automatic file-loaded emission after loadfile on
-// or off, letting tests hold a load in the accepted-but-not-loaded state.
-func (f *fakeMPV) SetAutoLoad(v bool) {
-	f.mu.Lock()
-	f.autoLoad = v
-	f.mu.Unlock()
-}
-
-// SetFailSetPause makes set_property pause fail with the given mpv error
-// text, leaving the pause property untouched — a rejection by the real
-// player. An empty string restores normal behaviour.
-func (f *fakeMPV) SetFailSetPause(msg string) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.failSetPause = msg
-}
-
-// SetDuration overrides the duration get_property reports and the one
-// announced on file-loaded. A non-positive value makes the duration invalid
-// (a success reply carrying it, like the fake cannot convey NaN over JSON).
-func (f *fakeMPV) SetDuration(v float64) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.duration = v
-}
-
-// SetFailDuration makes get_property duration reply "property unavailable",
-// as real mpv does before a file is loaded.
-func (f *fakeMPV) SetFailDuration(v bool) {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	f.failDuration = v
-}
-
-// LoadNow emits the file-loaded sequence for the current file on demand,
-// the manual counterpart of SetAutoLoad(false).
-func (f *fakeMPV) LoadNow() { f.fileLoaded() }
-
-// ---- helpers for tests ----
-
 // holdReplies makes the fake withhold command replies until releaseReplies,
 // letting tests hold a command round-trip open while events arrive.
 func (f *fakeMPV) holdReplies() {
@@ -366,7 +422,9 @@ func (f *fakeMPV) write(m map[string]any) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	_ = f.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	_ = f.enc.Encode(m)
+	if err := f.enc.Encode(m); err != nil {
+		return // the player hung up; serve exits on its own
+	}
 }
 
 func (f *fakeMPV) reply(id uint64, data any, errStr string) {
@@ -385,62 +443,17 @@ func (f *fakeMPV) property(id uint64, name string, data any) {
 // propertyLocked requires f.mu held.
 func (f *fakeMPV) propertyLocked(id uint64, name string, data any) {
 	_ = f.conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
-	_ = f.enc.Encode(map[string]any{
-		"event": "property-change",
-		"id":    id,
-		"name":  name,
-		"data":  data,
-	})
-}
-
-// EndFile makes the fake emit an end-file event with the given reason.
-func (f *fakeMPV) EndFile(reason string) {
-	f.emit(map[string]any{"event": "end-file", "reason": reason})
-}
-
-// TimePos emits a time-pos property change.
-func (f *fakeMPV) TimePos(v float64) { f.property(obsTimePos, "time-pos", v) }
-
-// StopCount reports how many stop commands the fake has received.
-func (f *fakeMPV) StopCount() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.stops
-}
-
-// LoadFiles returns a copy of the targets passed to loadfile, in order.
-func (f *fakeMPV) LoadFiles() []string {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	out := make([]string, len(f.loads))
-	copy(out, f.loads)
-	return out
-}
-
-// Seeks returns a copy of the absolute seek targets issued so far, in order.
-func (f *fakeMPV) Seeks() []float64 {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return append([]float64(nil), f.seeks...)
-}
-
-func (f *fakeMPV) Paused() bool {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.pause
-}
-
-// PauseSets reports how many set_property pause commands arrived.
-func (f *fakeMPV) PauseSets() int {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.pauseSets
-}
-
-func (f *fakeMPV) Volume() float64 {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.volume
+	err := f.enc.Encode(
+		map[string]any{
+			"event": "property-change",
+			"id":    id,
+			"name":  name,
+			"data":  data,
+		},
+	)
+	if err != nil {
+		return // the player hung up; serve exits on its own
+	}
 }
 
 func toFloat(v any) float64 {

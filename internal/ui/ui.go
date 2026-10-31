@@ -1,32 +1,10 @@
-// Package ui implements the gmusic Gio window: a playlist sidebar, a track
-// table and a transport bar, driven asynchronously against a Navidrome
-// server and a local mpv-backed player.
-//
-// Threading follows the usual Gio contract: only the frame goroutine touches
-// widgets. Background work (server calls, player operations) mutates the
-// mutex-guarded state and invalidates the window; each frame copies the
-// state out under the lock and renders the copy. Every asynchronous
-// operation is sequenced so a stale result can never overwrite a newer one
-// (connectSeq, playlistsSeq, tracksSeq, playSeq), and playback is also bound
-// to the connection generation so a reconnect drops whatever an older
-// client was still resolving.
-//
-// Scrobbling lives in scrobble.go: watchPlayer feeds each player snapshot
-// into the scrobbler, which announces new plays (submission=false) and
-// records them once actually listened to for min(50% duration, 4 minutes)
-// (submission=true), with seeks and pauses earning nothing.
-//
-// Playback position persistence lives in resume.go: the same snapshots
-// update a per-server/account record (playlist, track index + id, seconds)
-// that the next startup uses to cue the restored queue paused at the saved
-// spot — the saved track must still sit at its saved index, otherwise the
-// restore resets to the playlist start; nothing ever auto-plays.
 package ui
 
 import (
 	"context"
 	"errors"
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"sync"
@@ -188,7 +166,8 @@ type widgets struct {
 	searchQueueBtns []widget.Clickable
 }
 
-// App is the whole gmusic window.
+// App is the gmusic window. Only the frame goroutine touches widgets;
+// background work mutates the mutex-guarded state and invalidates the window.
 type App struct {
 	log      *slog.Logger
 	cfgPath  string
@@ -410,16 +389,6 @@ func (a *App) Raise() {
 	w.Perform(system.ActionRaise)
 }
 
-// takePendingRaise reports and clears an activation request queued before
-// the window existed. Called from Run's goroutine when creating the window.
-func (a *App) takePendingRaise() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	pending := a.pendingRaise
-	a.pendingRaise = false
-	return pending
-}
-
 // Run opens the window and serves it until it closes. app.Main must run on
 // the process' main thread; the window loop itself runs on this goroutine.
 func (a *App) Run() {
@@ -450,6 +419,16 @@ func (a *App) Run() {
 		os.Exit(0)
 	}()
 	app.Main()
+}
+
+// takePendingRaise reports and clears an activation request queued before
+// the window existed. Called from Run's goroutine when creating the window.
+func (a *App) takePendingRaise() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	pending := a.pendingRaise
+	a.pendingRaise = false
+	return pending
 }
 
 func (a *App) loop() error {
@@ -519,18 +498,28 @@ func (a *App) snapshotState() {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Events and actions (frame goroutine unless noted)
-// ---------------------------------------------------------------------------
-
 func (a *App) handleEvents(gtx layout.Context) {
-	// Escape closes the search overlay when it is up, else the settings
-	// overlay (abandoning any reconnect it started); when there is no
-	// connection the form is the app, so there is nothing to close back to.
+	a.handleEscapeKey(gtx)
+	// Ctrl+K opens the search overlay over the online browser and focuses
+	// its text field.
+	a.handleSearchKeys(gtx)
+	// Space toggles transport play/pause unless text is being entered or
+	// the connection form covers the app.
+	a.handleSpaceKey(gtx)
+	a.handleFormEditors(gtx)
+	a.handleSearchEvents(gtx)
+	a.handleButtons(gtx)
+	a.handleEditButtons(gtx)
+	a.handleBrowserEvents(gtx)
+}
+
+// handleEscapeKey closes the search overlay when it is up, else the settings
+// overlay (abandoning any reconnect it started).
+func (a *App) handleEscapeKey(gtx layout.Context) {
 	for {
 		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
 		if !ok {
-			break
+			return
 		}
 		if e, ok := ev.(key.Event); ok && e.State == key.Press {
 			if a.searchOpen {
@@ -540,45 +529,26 @@ func (a *App) handleEvents(gtx layout.Context) {
 			}
 		}
 	}
+}
 
-	// Ctrl+K opens the search overlay over the online browser and focuses
-	// its text field.
-	a.handleSearchKeys(gtx)
-
-	// Space toggles transport play/pause unless text is being entered or
-	// the connection form covers the app.
-	a.handleSpaceKey(gtx)
-
-	for {
-		ev, ok := a.w.urlEd.Update(gtx)
-		if !ok {
-			break
-		}
-		if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
-			a.submitConnect()
+func (a *App) handleFormEditors(gtx layout.Context) {
+	for _, ed := range []*widget.Editor{&a.w.urlEd, &a.w.userEd, &a.w.passEd} {
+		for {
+			ev, ok := ed.Update(gtx)
+			if !ok {
+				break
+			}
+			if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
+				a.submitConnect()
+			}
 		}
 	}
-	for {
-		ev, ok := a.w.userEd.Update(gtx)
-		if !ok {
-			break
-		}
-		if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
-			a.submitConnect()
-		}
-	}
-	for {
-		ev, ok := a.w.passEd.Update(gtx)
-		if !ok {
-			break
-		}
-		if _, isSubmit := ev.(widget.SubmitEvent); isSubmit {
-			a.submitConnect()
-		}
-	}
+}
 
-	// Search overlay: typing (re)arms the debounced query, Enter dispatches
-	// immediately, and each result row's buttons play or queue that track.
+// handleSearchEvents handles the search overlay: typing (re)arms the
+// debounced query, Enter dispatches immediately, and each result row's
+// buttons play or queue that track.
+func (a *App) handleSearchEvents(gtx layout.Context) {
 	for {
 		ev, ok := a.w.searchEd.Update(gtx)
 		if !ok {
@@ -602,7 +572,9 @@ func (a *App) handleEvents(gtx layout.Context) {
 			a.queueSearchResult(i)
 		}
 	}
+}
 
+func (a *App) handleButtons(gtx layout.Context) {
 	for a.w.connectBtn.Clicked(gtx) {
 		a.submitConnect()
 	}
@@ -631,10 +603,12 @@ func (a *App) handleEvents(gtx layout.Context) {
 	for a.w.nextBtn.Clicked(gtx) {
 		a.playerOp("next", (*player.Player).Next)
 	}
+}
 
-	// Loved heart toggles; clicking a star sets that rating, clicking the
-	// star matching the current rating clears it. Both drain every click
-	// event the frame was handed, as all clickables here do.
+// handleEditButtons handles the transport bar's metadata controls: the heart
+// toggles loved; clicking a star sets that rating, or clears it when it
+// matches the current rating.
+func (a *App) handleEditButtons(gtx layout.Context) {
 	for a.w.loveBtn.Clicked(gtx) {
 		a.editCurrentTrack(editStarred, map[bool]int{true: 0, false: 1}[a.snap.curMeta.IsStarred()])
 	}
@@ -647,7 +621,9 @@ func (a *App) handleEvents(gtx layout.Context) {
 			a.editCurrentTrack(editRating, v)
 		}
 	}
+}
 
+func (a *App) handleBrowserEvents(gtx layout.Context) {
 	a.ensureRowWidgets()
 	for i := range a.w.plRows {
 		if a.w.plRows[i].Clicked(gtx) {
@@ -959,26 +935,15 @@ func (a *App) selectPlaylist(i int) {
 	}()
 }
 
-// indexTracksLocked merges a freshly loaded track list into the session's
-// track-id → metadata index, which feeds the current track's album art (and
-// the transport bar's rating/loved display) and bumps the metadata
-// revision, marking a server refetch for in-flight edit rollbacks. The map
-// is replaced wholesale so frames never observe an in-place mutation, and
-// the merge carries existing entries over — including metadata indexed for
-// temporary play-next tracks, which therefore survives playlist refetches.
-// Call with a.mu held.
+// indexTracksLocked merges server-fetched tracks into the metadata index and
+// bumps the revision, so in-flight edits know not to roll back over them.
 func (a *App) indexTracksLocked(tracks []navidrome.Track) {
 	a.mergeTracksLocked(tracks, true)
 	a.metaRevision++
 }
 
-// indexSessionTracksLocked merges ad-hoc session tracks — search results
-// about to play or queued as temporary play-next tracks — into the
-// metadata index without bumping the metadata revision: no server refetch
-// happened, so an in-flight edit must still be allowed to roll back.
-// Entries the session already knows win over the ad-hoc copies: the index
-// may hold fresher server-authoritative metadata or an optimistic edit
-// that a stale search result must not overwrite. Call with a.mu held.
+// indexSessionTracksLocked adds ad-hoc tracks without replacing known ones or
+// bumping the revision.
 func (a *App) indexSessionTracksLocked(tracks []navidrome.Track) {
 	a.mergeTracksLocked(tracks, false)
 }
@@ -992,9 +957,7 @@ func (a *App) mergeTracksLocked(tracks []navidrome.Track, overwrite bool) {
 		return
 	}
 	next := make(map[string]navidrome.Track, len(a.metaByID)+len(tracks))
-	for id, tr := range a.metaByID {
-		next[id] = tr
-	}
+	maps.Copy(next, a.metaByID)
 	for _, tr := range tracks {
 		if !overwrite {
 			if _, known := next[tr.ID]; known {
@@ -1170,8 +1133,7 @@ func (a *App) ensurePlayer() {
 	a.mu.Unlock()
 
 	go func() {
-		opts := player.Options{CacheDir: a.cacheDir, Volume: vol}
-		p, err := player.New(a.ctx, opts)
+		p, err := player.New(a.ctx, player.Options{CacheDir: a.cacheDir, Volume: vol})
 		a.mu.Lock()
 		a.ensuring = false
 		if a.ctx.Err() != nil {
@@ -1282,9 +1244,7 @@ func (a *App) pushVolume() {
 	}
 }
 
-// saveConfig persists the current settings from a debounce timer goroutine.
-// It is a no-op once shutdown has begun — shutdown flushes the config
-// itself — so no timer-fired save outlives the window.
+// saveConfig is saveNow for timers: a no-op once shutdown has begun.
 func (a *App) saveConfig() {
 	if a.ctx.Err() != nil {
 		return
@@ -1292,12 +1252,8 @@ func (a *App) saveConfig() {
 	a.saveNow()
 }
 
-// saveNow persists the newest settings. Every save funnels through one lock
-// and snapshots the state while holding it, so the last save to complete
-// always observed the newest credentials and volume: an earlier, slower
-// save can never overwrite newer values with a stale snapshot, even though
-// config.Save itself replaces the file atomically. Failures are surfaced in
-// the transport bar, not just the log.
+// saveNow persists the newest settings. Saves are serialized and snapshot the
+// state under saveMu, so a slower save never overwrites newer values.
 func (a *App) saveNow() {
 	a.saveMu.Lock()
 	defer a.saveMu.Unlock()
@@ -1313,48 +1269,48 @@ func (a *App) saveNow() {
 // shutdown releases the player and flushes the config exactly once. Pending
 // debounce timers are stopped so no save outlives the window with stale data.
 func (a *App) shutdown() {
-	a.stopOnce.Do(func() {
-		a.cancel()
-		a.mu.Lock()
-		p := a.st.player
-		// Fold the player's freshest position into the resume record while
-		// it is still alive, so the final flush below persists an
-		// up-to-date restore point.
-		a.foldFinalResumeLocked(p)
-		t1, t2, t3, t4 := a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer, a.searchTimer
-		a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer, a.searchTimer = nil, nil, nil, nil
-		searchCancel := a.searchCancel
-		a.searchCancel = nil
-		a.resumeSavePending = false
-		a.mu.Unlock()
-		if t1 != nil {
-			t1.Stop()
+	a.stopOnce.Do(a.teardown)
+}
+
+func (a *App) teardown() {
+	a.cancel()
+	a.mu.Lock()
+	p := a.st.player
+	// Fold the player's freshest position into the resume record while
+	// it is still alive, so the final flush below persists an
+	// up-to-date restore point.
+	a.foldFinalResumeLocked(p)
+	t1, t2, t3, t4 := a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer, a.searchTimer
+	a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer, a.searchTimer = nil, nil, nil, nil
+	searchCancel := a.searchCancel
+	a.searchCancel = nil
+	a.resumeSavePending = false
+	a.mu.Unlock()
+	if t1 != nil {
+		t1.Stop()
+	}
+	if t2 != nil {
+		t2.Stop()
+	}
+	if t3 != nil {
+		t3.Stop()
+	}
+	if t4 != nil {
+		t4.Stop()
+	}
+	if searchCancel != nil {
+		searchCancel.cancel()
+	}
+	if p != nil {
+		if err := p.Close(); err != nil {
+			a.log.Error("closing player", "err", err)
 		}
-		if t2 != nil {
-			t2.Stop()
-		}
-		if t3 != nil {
-			t3.Stop()
-		}
-		if t4 != nil {
-			t4.Stop()
-		}
-		if searchCancel != nil {
-			searchCancel.cancel()
-		}
-		if p != nil {
-			if err := p.Close(); err != nil {
-				a.log.Error("closing player", "err", err)
-			}
-		}
-		// Release the MPRIS name last so media keys stop routing here.
-		a.media.Close()
-		// Final flush. Serialized against any save still in flight, and
-		// carrying the newest state by construction (saveNow snapshots
-		// under the save lock).
-		a.saveNow()
-		a.log.Info("app stopped")
-	})
+	}
+	// Release the MPRIS name last so media keys stop routing here.
+	a.media.Close()
+	// Final flush, serialized against any save still in flight.
+	a.saveNow()
+	a.log.Info("app stopped")
 }
 
 // setOpErr records a transient error for the transport bar.
@@ -1386,10 +1342,8 @@ func (s *snapshot) transportErr() string {
 	return s.ps.Error
 }
 
-// nowPlayingID returns the ID of the track the player is on, if any: the
-// loaded, paused or loading entry of the effective programme — a temporary
-// play-next track when one is current, else the source queue entry at
-// Index. A stopped player has no current track.
+// nowPlayingID returns the ID of the player's current track, or "" when
+// stopped.
 func nowPlayingID(ps player.State) string {
 	t, _, ok := ps.Current()
 	if !ok {
@@ -1398,13 +1352,9 @@ func nowPlayingID(ps player.State) string {
 	return t.ID
 }
 
-// currentOrParkedTrack returns the track presentation surfaces show as the
-// player's current one: the loaded, paused or loading entry of the
-// effective programme (source queue or temporary play-next run), or — only
-// while the player is stopped — the interrupted temporary track or the
-// parked source entry, so the transport bar and desktop shells keep
-// showing the last track after Stop, like every native player. ok is false
-// only when the player holds nothing at all.
+// currentOrParkedTrack returns the player's current track or, while stopped,
+// the interrupted play-next track or parked source entry, so the last track
+// stays on show after Stop.
 func currentOrParkedTrack(ps player.State) (player.Track, bool) {
 	if t, _, ok := ps.Current(); ok {
 		return t, true

@@ -106,12 +106,14 @@ func TestSaveLoadRoundTripWithResume(t *testing.T) {
 	}
 }
 
-// Configs written before the resume feature existed have no resume key:
-// they must load with a nil record, not an empty one that would restore
-// playlist "".
 func TestLoadOldConfigHasNoResume(t *testing.T) {
+	// An empty record (rather than nil) would restore playlist "".
 	path := filepath.Join(t.TempDir(), "config.json")
-	if err := os.WriteFile(path, []byte(`{"server_url":"https://x.example","username":"a","volume":20}`), 0o600); err != nil {
+	if err := os.WriteFile(
+		path,
+		[]byte(`{"server_url":"https://x.example","username":"a","volume":20}`),
+		0o600,
+	); err != nil {
 		t.Fatal(err)
 	}
 	cfg, err := Load(path)
@@ -124,8 +126,7 @@ func TestLoadOldConfigHasNoResume(t *testing.T) {
 }
 
 func TestSaveCreatesPrivateDirectoryAndFile(t *testing.T) {
-	root := t.TempDir()
-	path := filepath.Join(root, "gmusic", "config.json")
+	path := filepath.Join(t.TempDir(), "gmusic", "config.json")
 	if err := Save(path, Config{Username: "a"}); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
@@ -147,8 +148,7 @@ func TestSaveCreatesPrivateDirectoryAndFile(t *testing.T) {
 }
 
 func TestSaveTightensLooseExistingPermissions(t *testing.T) {
-	root := t.TempDir()
-	dir := filepath.Join(root, "gmusic")
+	dir := filepath.Join(t.TempDir(), "gmusic")
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestSaveAtomicOverwrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var names []string
+	names := make([]string, 0, len(entries))
 	for _, e := range entries {
 		names = append(names, e.Name())
 	}

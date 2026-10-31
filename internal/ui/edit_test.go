@@ -69,13 +69,21 @@ func TestEditRatingRevertsOnFailure(t *testing.T) {
 		t.Fatalf("optimistic rating = %d/%d, want 2/2", meta, row)
 	}
 
-	waitFor(t, "revert after rejection", func() bool {
-		meta, row := editRatingOf(a)
-		return meta == 4 && row == 4
-	})
-	waitFor(t, "op error surfaced", func() bool {
-		return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "rating") })
-	})
+	waitFor(
+		t,
+		"revert after rejection",
+		func() bool {
+			meta, row := editRatingOf(a)
+			return meta == 4 && row == 4
+		},
+	)
+	waitFor(
+		t,
+		"op error surfaced",
+		func() bool {
+			return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "rating") })
+		},
+	)
 }
 
 func TestEditStarredToggleAndFailureRevert(t *testing.T) {
@@ -99,18 +107,21 @@ func TestEditStarredToggleAndFailureRevert(t *testing.T) {
 		t.Fatal("optimistic unstar did not apply")
 	}
 	waitFor(t, "revert to loved", func() bool { return editStarredOf(a) })
-	waitFor(t, "loved op error surfaced", func() bool {
-		return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "loved") })
-	})
+	waitFor(
+		t,
+		"loved op error surfaced",
+		func() bool {
+			return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "loved") })
+		},
+	)
 	if log := s.editLogCopy(); len(log) != 2 || log[1].kind != "unstar" {
 		t.Errorf("second edit = %+v, want unstar", log[1:])
 	}
 }
 
-// TestEditStaleResultDropped covers the race handling: while edit A sits on
-// the wire, edit B supersedes it; when A finally succeeds it must neither
-// revert B's value nor raise an error.
 func TestEditStaleResultDropped(t *testing.T) {
+	// Edit A sits on the wire while edit B supersedes it; when A succeeds it must
+	// neither revert B's value nor raise an error.
 	a, s, _ := newScrobbleApp(t)
 	playQueue(a, 0)
 
@@ -134,8 +145,6 @@ func TestEditStaleResultDropped(t *testing.T) {
 	}
 }
 
-// TestEditDroppedOnReconnect checks that a rejection landing after a
-// reconnect neither reverts (the metadata index is gone) nor errors.
 func TestEditDroppedOnReconnect(t *testing.T) {
 	a, s, _ := newScrobbleApp(t)
 	playQueue(a, 0)
@@ -183,7 +192,13 @@ func TestEditRejectTrackADoesNotRollbackTrackB(t *testing.T) {
 	a.editTableRow(rows[1], gen, editRating, 5)
 	waitFor(t, "track B request", func() bool { return s.ratingRequests.Load() == 2 })
 	gate <- false
-	waitFor(t, "track A rejection", func() bool { return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "rating") }) })
+	waitFor(
+		t,
+		"track A rejection",
+		func() bool {
+			return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "rating") })
+		},
+	)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.metaByID[rows[0].ID].Rating != origA {
@@ -207,7 +222,13 @@ func TestEditRejectRatingPreservesConcurrentLoved(t *testing.T) {
 	a.editCurrentTrack(editStarred, 1)
 	waitFor(t, "loved request", func() bool { return s.starRequests.Load() == 1 })
 	gate <- false
-	waitFor(t, "rating rejection", func() bool { return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "rating") }) })
+	waitFor(
+		t,
+		"rating rejection",
+		func() bool {
+			return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "rating") })
+		},
+	)
 	if !editStarredOf(a) {
 		t.Error("rejected rating cleared concurrent loved edit")
 	}
@@ -231,7 +252,13 @@ func TestEditStarRollbackPreservesExactTimestamp(t *testing.T) {
 	a.editCurrentTrack(editStarred, 0)
 	waitFor(t, "unstar request", func() bool { return s.starRequests.Load() == 1 })
 	gate <- false
-	waitFor(t, "star rejection", func() bool { return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "loved") }) })
+	waitFor(
+		t,
+		"star rejection",
+		func() bool {
+			return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "loved") })
+		},
+	)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if got := a.metaByID["t1"].Starred; got != stamp {
@@ -284,7 +311,13 @@ func TestEditRejectDoesNotClobberSameValueRefetch(t *testing.T) {
 	a.indexTracksLocked(fresh)
 	a.mu.Unlock()
 	gate <- false
-	waitFor(t, "rejection", func() bool { return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "rating") }) })
+	waitFor(
+		t,
+		"rejection",
+		func() bool {
+			return stateOf(a, func(st *state) bool { return strings.Contains(st.opErr, "rating") })
+		},
+	)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if a.metaByID["t1"].Rating != 4 || a.metaByID["t1"].PlayCount != 99 {
@@ -330,11 +363,9 @@ func TestEditGatedWithoutSessionOrValue(t *testing.T) {
 	}
 }
 
-// TestEditRevertDoesNotClobberRefetch: while a failing edit is on the
-// wire, a playlist refetch replaces the rows with fresh server data (a
-// newer play count). The revert must not restore the stale pre-edit row
-// over it; the server's fresh answer is authoritative.
 func TestEditRevertDoesNotClobberRefetch(t *testing.T) {
+	// A refetch lands newer server rows while a failing edit is on the wire. The
+	// revert must not restore the stale pre-edit row over them.
 	a, s, _ := newScrobbleApp(t)
 	playQueue(a, 0)
 
@@ -354,28 +385,36 @@ func TestEditRevertDoesNotClobberRefetch(t *testing.T) {
 	a.mu.Unlock()
 
 	gate <- true // the rejection lands
-	waitFor(t, "op error surfaced", func() bool {
-		return stateOf(a, func(st *state) bool { return st.opErr != "" })
-	})
+	waitFor(
+		t,
+		"op error surfaced",
+		func() bool {
+			return stateOf(a, func(st *state) bool { return st.opErr != "" })
+		},
+	)
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if row := a.st.tracks[0]; row.PlayCount != 7 || row.Rating != 0 {
-		t.Errorf("row after rejected edit = playCount %d rating %d, want 7/0 (fresh row kept)",
-			row.PlayCount, row.Rating)
+		t.Errorf(
+			"row after rejected edit = playCount %d rating %d, want 7/0 (fresh row kept)",
+			row.PlayCount,
+			row.Rating,
+		)
 	}
 	if meta := a.metaByID["t1"]; meta.PlayCount != 7 || meta.Rating != 0 {
-		t.Errorf("metadata after rejected edit = playCount %d rating %d, want 7/0",
-			meta.PlayCount, meta.Rating)
+		t.Errorf(
+			"metadata after rejected edit = playCount %d rating %d, want 7/0",
+			meta.PlayCount,
+			meta.Rating,
+		)
 	}
 }
 
-// TestEditSuccessHealsRefetchedStaleRows: a refetch landing while a
-// successful edit is in flight briefly shows the pre-edit value (it raced
-// the server processing the edit); when the acceptance lands, just the
-// edited field is re-applied on top of the fresh row so the UI converges
-// on the server's state without losing its fresher fields.
 func TestEditSuccessHealsRefetchedStaleRows(t *testing.T) {
+	// A refetch racing a successful edit briefly shows the pre-edit value. When
+	// the acceptance lands, only the edited field is re-applied over the fresh
+	// row.
 	a, s, _ := newScrobbleApp(t)
 	playQueue(a, 0)
 
@@ -393,16 +432,23 @@ func TestEditSuccessHealsRefetchedStaleRows(t *testing.T) {
 	a.mu.Unlock()
 
 	gate <- true // the acceptance lands
-	waitFor(t, "edit healed onto fresh rows", func() bool {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return a.metaByID["t1"].Rating == 4
-	})
+	waitFor(
+		t,
+		"edit healed onto fresh rows",
+		func() bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return a.metaByID["t1"].Rating == 4
+		},
+	)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	if row := a.st.tracks[0]; row.PlayCount != 9 || row.Rating != 4 {
-		t.Errorf("row after healed edit = playCount %d rating %d, want 9/4",
-			row.PlayCount, row.Rating)
+		t.Errorf(
+			"row after healed edit = playCount %d rating %d, want 9/4",
+			row.PlayCount,
+			row.Rating,
+		)
 	}
 }
 
@@ -420,12 +466,9 @@ func TestNavidromeSetRatingAndStarEndpoints(t *testing.T) {
 	}
 }
 
-// TestEditRequestsUsePostedForm locks in the transport contract of the
-// rating/star/unstar endpoints: like scrobbles, they must arrive as HTTP
-// POSTs with every parameter — token auth included — form-encoded in the
-// request body and an empty URL query, and the fake server must have read
-// id/rating from the posted form (rating 0 = cleared rating).
 func TestEditRequestsUsePostedForm(t *testing.T) {
+	// Like scrobbles, edits must be POSTs with every parameter (auth included) in
+	// the form body and an empty URL query. Rating 0 means a cleared rating.
 	a, s, _ := newScrobbleApp(t)
 	playQueue(a, 0)
 

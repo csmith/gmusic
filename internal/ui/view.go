@@ -29,7 +29,8 @@ func (a *App) layoutRoot(gtx layout.Context) layout.Dimensions {
 		return a.layoutForm(gtx)
 	}
 	if a.searchOpen {
-		return layout.Stack{Alignment: layout.NW}.Layout(gtx,
+		return layout.Stack{Alignment: layout.NW}.Layout(
+			gtx,
 			layout.Expanded(a.layoutBrowser),
 			layout.Stacked(a.layoutSearchOverlay),
 		)
@@ -40,26 +41,23 @@ func (a *App) layoutRoot(gtx layout.Context) layout.Dimensions {
 // layoutBrowser is the online main view: sidebar + track table over a
 // transport bar. The search overlay stacks over it when open.
 func (a *App) layoutBrowser(gtx layout.Context) layout.Dimensions {
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	return layout.Flex{Axis: layout.Vertical}.Layout(
+		gtx,
 		layout.Flexed(1, a.layoutMain),
 		layout.Rigid(a.layoutTransport),
 	)
 }
 
 func (a *App) layoutMain(gtx layout.Context) layout.Dimensions {
-	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
+	return layout.Flex{Axis: layout.Horizontal}.Layout(
+		gtx,
 		layout.Rigid(a.layoutSidebar),
 		layout.Flexed(1, a.layoutTracks),
 	)
 }
 
-// backgroundFill is the Expanded child of a Stack that paints col behind the
-// stacked content. It fills exactly the content's rectangle — paint.Fill
-// alone would cover the whole enclosing clip and overpaint anything laid out
-// earlier in the frame — and reports the content's size, not the available
-// size: Stack folds Expanded children into its own reported dimensions, so a
-// fill returning Constraints.Max would make a Rigid slot (the transport bar)
-// swallow all remaining space and starve the Flexed siblings to zero.
+// backgroundFill paints col behind a Stack's content and reports the content's
+// size: returning Constraints.Max would make a Rigid slot swallow all space.
 func backgroundFill(gtx layout.Context, col color.NRGBA) layout.Dimensions {
 	sz := gtx.Constraints.Constrain(image.Pt(gtx.Constraints.Max.X, gtx.Constraints.Min.Y))
 	defer clip.Rect{Max: sz}.Push(gtx.Ops).Pop()
@@ -67,128 +65,165 @@ func backgroundFill(gtx layout.Context, col color.NRGBA) layout.Dimensions {
 	return layout.Dimensions{Size: sz}
 }
 
-// ---------------------------------------------------------------------------
-// Connection form
-// ---------------------------------------------------------------------------
-
 func (a *App) layoutForm(gtx layout.Context) layout.Dimensions {
 	gtx.Constraints.Min = gtx.Constraints.Max
-	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		w := gtx.Dp(400)
-		gtx.Constraints.Min.X = w
-		gtx.Constraints.Max.X = w
-		return a.layoutFormBody(gtx)
-	})
+	return layout.Center.Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			w := gtx.Dp(400)
+			gtx.Constraints.Min.X = w
+			gtx.Constraints.Max.X = w
+			return a.layoutFormBody(gtx)
+		},
+	)
 }
 
 func (a *App) layoutFormBody(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
 	inset := layout.UniformInset(unit.Dp(4))
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			t := material.H6(a.theme, "Connect to Navidrome")
-			t.Color = a.cols.primary
-			return inset.Layout(gtx, t.Layout)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			t := material.Body2(a.theme, "Sign in to browse and play your playlists. Credentials are kept in a private config file after the first successful connection.")
-			t.Color = a.cols.secondary
-			return inset.Layout(gtx, t.Layout)
-		}),
+	return layout.Flex{Axis: layout.Vertical}.Layout(
+		gtx,
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				t := material.H6(a.theme, "Connect to Navidrome")
+				t.Color = a.cols.primary
+				return inset.Layout(gtx, t.Layout)
+			},
+		),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				t := material.Body2(
+					a.theme,
+					"Sign in to browse and play your playlists. "+
+						"Credentials are kept in a private config file after the first successful connection.",
+				)
+				t.Color = a.cols.secondary
+				return inset.Layout(gtx, t.Layout)
+			},
+		),
 		layout.Rigid(spacer(16)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.labeledEditor(gtx, &a.w.urlEd, "Server URL", "https://music.example.com")
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.labeledEditor(gtx, &a.w.userEd, "Username", "username")
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.labeledEditor(gtx, &a.w.passEd, "Password", "password")
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if s.formErr == "" {
-				return layout.Dimensions{}
-			}
-			t := material.Body2(a.theme, s.formErr)
-			t.Color = a.cols.danger
-			t.MaxLines = 3
-			return layout.UniformInset(unit.Dp(6)).Layout(gtx, t.Layout)
-		}),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				return a.labeledEditor(gtx, &a.w.urlEd, "Server URL", "https://music.example.com")
+			},
+		),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				return a.labeledEditor(gtx, &a.w.userEd, "Username", "username")
+			},
+		),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				return a.labeledEditor(gtx, &a.w.passEd, "Password", "password")
+			},
+		),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				if s.formErr == "" {
+					return layout.Dimensions{}
+				}
+				t := material.Body2(a.theme, s.formErr)
+				t.Color = a.cols.danger
+				t.MaxLines = 3
+				return layout.UniformInset(unit.Dp(6)).Layout(gtx, t.Layout)
+			},
+		),
 		layout.Rigid(spacer(8)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if s.connecting {
-						gtx = gtx.Disabled()
-					}
-					btn := material.Button(a.theme, &a.w.connectBtn, "Connect")
-					btn.Background = a.cols.accent
-					btn.Color = a.cols.background
-					return btn.Layout(gtx)
-				}),
-				layout.Rigid(spacer(8)),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					// Cancel only exists when the form is settings open over a
-					// live session — including while a reconnect is pending —
-					// so a failed attempt never strands the user away from
-					// the working browser.
-					if !s.settingsOpen {
-						return layout.Dimensions{}
-					}
-					btn := material.Button(a.theme, &a.w.cancelBtn, "Cancel")
-					btn.Background = color.NRGBA{}
-					btn.Color = a.cols.secondary
-					return btn.Layout(gtx)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if !s.connecting {
-						return layout.Dimensions{}
-					}
-					return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, material.Loader(a.theme).Layout)
-				}),
-			)
-		}),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Alignment: layout.Middle}.Layout(
+					gtx,
+					layout.Rigid(
+						func(gtx layout.Context) layout.Dimensions {
+							if s.connecting {
+								gtx = gtx.Disabled()
+							}
+							btn := material.Button(a.theme, &a.w.connectBtn, "Connect")
+							btn.Background = a.cols.accent
+							btn.Color = a.cols.background
+							return btn.Layout(gtx)
+						},
+					),
+					layout.Rigid(spacer(8)),
+					layout.Rigid(
+						func(gtx layout.Context) layout.Dimensions {
+							// Cancel only exists when the form is settings open over a
+							// live session — including while a reconnect is pending —
+							// so a failed attempt never strands the user away from
+							// the working browser.
+							if !s.settingsOpen {
+								return layout.Dimensions{}
+							}
+							btn := material.Button(a.theme, &a.w.cancelBtn, "Cancel")
+							btn.Background = color.NRGBA{}
+							btn.Color = a.cols.secondary
+							return btn.Layout(gtx)
+						},
+					),
+					layout.Rigid(
+						func(gtx layout.Context) layout.Dimensions {
+							if !s.connecting {
+								return layout.Dimensions{}
+							}
+							return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, material.Loader(a.theme).Layout)
+						},
+					),
+				)
+			},
+		),
 	)
 }
 
 // labeledEditor is a caption, a bordered single-line editor, and some air.
 func (a *App) labeledEditor(gtx layout.Context, ed *widget.Editor, label, hint string) layout.Dimensions {
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			t := material.Caption(a.theme, label)
-			t.Color = a.cols.secondary
-			return layout.UniformInset(unit.Dp(4)).Layout(gtx, t.Layout)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return widget.Border{
-				Color:        a.cols.divider,
-				Width:        unit.Dp(1),
-				CornerRadius: unit.Dp(4),
-			}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					e := material.Editor(a.theme, ed, hint)
-					e.Color = a.cols.primary
-					return e.Layout(gtx)
-				})
-			})
-		}),
+	return layout.Flex{Axis: layout.Vertical}.Layout(
+		gtx,
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				t := material.Caption(a.theme, label)
+				t.Color = a.cols.secondary
+				return layout.UniformInset(unit.Dp(4)).Layout(gtx, t.Layout)
+			},
+		),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				return widget.Border{
+					Color:        a.cols.divider,
+					Width:        unit.Dp(1),
+					CornerRadius: unit.Dp(4),
+				}.Layout(
+					gtx,
+					func(gtx layout.Context) layout.Dimensions {
+						return layout.UniformInset(unit.Dp(8)).Layout(
+							gtx,
+							func(gtx layout.Context) layout.Dimensions {
+								e := material.Editor(a.theme, ed, hint)
+								e.Color = a.cols.primary
+								return e.Layout(gtx)
+							},
+						)
+					},
+				)
+			},
+		),
 	)
 }
-
-// ---------------------------------------------------------------------------
-// Sidebar
-// ---------------------------------------------------------------------------
 
 func (a *App) layoutSidebar(gtx layout.Context) layout.Dimensions {
 	w := gtx.Dp(sidebarWidthDp)
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-	return layout.Stack{Alignment: layout.NW}.Layout(gtx,
-		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			return backgroundFill(gtx, a.cols.surface)
-		}),
-		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			return a.layoutSidebarContent(gtx, nil)
-		}),
+	return layout.Stack{Alignment: layout.NW}.Layout(
+		gtx,
+		layout.Expanded(
+			func(gtx layout.Context) layout.Dimensions {
+				return backgroundFill(gtx, a.cols.surface)
+			},
+		),
+		layout.Stacked(
+			func(gtx layout.Context) layout.Dimensions {
+				return a.layoutSidebarContent(gtx, nil)
+			},
+		),
 		layout.Stacked(a.sidebarDivider),
 	)
 }
@@ -200,14 +235,13 @@ type sidebarSlot struct {
 	w      layout.Widget
 }
 
-// layoutSidebarContent stacks the sidebar's sections: the heading, a rule
-// under it, the playlists error line, the playlist list, a rule, the
-// play-next queue section, a rule between the queue section and the album
-// art — present only while a queue section is shown, or two rules would
-// double up across the collapsed slot — and the album art. wrap, when
-// non-nil, wraps every slot so tests can record the constraints and
-// geometry of each section as the flex lays them out.
-func (a *App) layoutSidebarContent(gtx layout.Context, wrap func(name string, w layout.Widget) layout.Widget) layout.Dimensions {
+// layoutSidebarContent stacks the sidebar's sections. The rule above the art
+// is only present with the queue section, or two rules would double up. wrap,
+// when non-nil, wraps every slot so tests can record its geometry.
+func (a *App) layoutSidebarContent(
+	gtx layout.Context,
+	wrap func(name string, w layout.Widget) layout.Widget,
+) layout.Dimensions {
 	if wrap == nil {
 		wrap = func(_ string, w layout.Widget) layout.Widget { return w }
 	}
@@ -219,7 +253,8 @@ func (a *App) layoutSidebarContent(gtx layout.Context, wrap func(name string, w 
 		{name: "rule-queue", w: a.sidebarRule},
 	}
 	if a.hasQueuedRun() {
-		slots = append(slots,
+		slots = append(
+			slots,
 			sidebarSlot{name: "queue", w: a.layoutPlayNext},
 			sidebarSlot{name: "rule-art", w: a.sidebarRule},
 		)
@@ -256,38 +291,55 @@ func (a *App) layoutPlayNext(gtx layout.Context) layout.Dimensions {
 	if len(pending) == 0 {
 		return layout.Dimensions{}
 	}
-	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(2), Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(gtx,
+	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(2), Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(
+		gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			n := len(pending)
-			if n > playNextShowLimit {
-				n = playNextShowLimit
-			}
+			n := min(len(pending), playNextShowLimit)
 			children := make([]layout.FlexChild, 0, n+2)
-			children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-				t := material.Caption(a.theme, "In the queue")
-				t.Color = a.cols.muted
-				return layout.Inset{Bottom: unit.Dp(2)}.Layout(gtx, t.Layout)
-			}))
-			for k := 0; k < n; k++ {
+			children = append(
+				children,
+				layout.Rigid(
+					func(gtx layout.Context) layout.Dimensions {
+						t := material.Caption(a.theme, "In the queue")
+						t.Color = a.cols.muted
+						return layout.Inset{Bottom: unit.Dp(2)}.Layout(gtx, t.Layout)
+					},
+				),
+			)
+			for k := range n {
 				tr := pending[k]
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					t := material.Body2(a.theme, trackLine(tr.Title, tr.Artist))
-					t.Color = a.cols.primary
-					t.MaxLines = 1
-					t.Truncator = "…"
-					return t.Layout(gtx)
-				}))
+				children = append(
+					children,
+					layout.Rigid(
+						func(gtx layout.Context) layout.Dimensions {
+							t := material.Body2(a.theme, trackLine(tr.Title, tr.Artist))
+							t.Color = a.cols.primary
+							t.MaxLines = 1
+							t.Truncator = "…"
+							return t.Layout(gtx)
+						},
+					),
+				)
 			}
 			if extra := len(pending) - n; extra > 0 {
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					t := material.Caption(a.theme, "+"+itoa(extra)+" more")
-					t.Color = a.cols.muted
-					return t.Layout(gtx)
-				}))
+				children = append(
+					children,
+					layout.Rigid(
+						func(gtx layout.Context) layout.Dimensions {
+							t := material.Caption(a.theme, "+"+itoa(extra)+" more")
+							t.Color = a.cols.muted
+							return t.Layout(gtx)
+						},
+					),
+				)
 			}
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		})
+		},
+	)
 }
+
+// artDisplayDp is the side of the sidebar box the art is displayed in.
+const artDisplayDp = 216
 
 // layoutNowPlayingArt shows the current track's album art at the bottom
 // of the sidebar: the cover when it has been fetched, else a quiet record
@@ -303,7 +355,8 @@ func (a *App) layoutNowPlayingArt(gtx layout.Context) layout.Dimensions {
 	if gtx.Constraints.Max.Y <= gtx.Dp(12) {
 		return layout.Dimensions{}
 	}
-	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx,
+	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(
+		gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			side := min(gtx.Dp(artDisplayDp), gtx.Constraints.Max.Y)
 			// Direction.Center centres a child within its *minimum*
@@ -314,10 +367,14 @@ func (a *App) layoutNowPlayingArt(gtx layout.Context) layout.Dimensions {
 			// still reports the square-plus-inset footprint.
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = side, side
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return a.layoutArtSquare(gtx, side)
-			})
-		})
+			return layout.Center.Layout(
+				gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					return a.layoutArtSquare(gtx, side)
+				},
+			)
+		},
+	)
 }
 
 // layoutArtSquare paints the exact side×side box the art is displayed in:
@@ -334,9 +391,12 @@ func (a *App) layoutArtSquare(gtx layout.Context, side int) layout.Dimensions {
 	}
 	// paintIcon reports only its glyph box, so centre it in the square
 	// explicitly.
-	return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return paintIcon(gtx, a.cols.divider, unit.Dp(56), iconDisc)
-	})
+	return layout.Center.Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return paintIcon(gtx, a.cols.divider, unit.Dp(56), iconDisc)
+		},
+	)
 }
 
 // sidebarDivider draws the vertical rule between the sidebar and the table.
@@ -365,36 +425,47 @@ func (a *App) layoutSidebarError(gtx layout.Context) layout.Dimensions {
 	if a.snap.playlistsErr == "" {
 		return layout.Dimensions{}
 	}
-	return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		t := material.Caption(a.theme, a.snap.playlistsErr)
-		t.Color = a.cols.danger
-		t.MaxLines = 2
-		return t.Layout(gtx)
-	})
+	return layout.UniformInset(unit.Dp(8)).Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			t := material.Caption(a.theme, a.snap.playlistsErr)
+			t.Color = a.cols.danger
+			t.MaxLines = 2
+			return t.Layout(gtx)
+		},
+	)
 }
 
 func (a *App) layoutSidebarHeader(gtx layout.Context) layout.Dimensions {
-	return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(4), Left: unit.Dp(14), Right: unit.Dp(8)}.Layout(gtx,
+	return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(4), Left: unit.Dp(14), Right: unit.Dp(8)}.Layout(
+		gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					t := material.Body2(a.theme, "Playlists")
-					t.Color = a.cols.secondary
-					return t.Layout(gtx)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					actions := a.sidebarHeaderActions()
-					children := make([]layout.FlexChild, 0, len(actions)*2)
-					for k, action := range actions {
-						if k > 0 {
-							children = append(children, layout.Rigid(spacer(2)))
+			return layout.Flex{Alignment: layout.Middle}.Layout(
+				gtx,
+				layout.Flexed(
+					1,
+					func(gtx layout.Context) layout.Dimensions {
+						t := material.Body2(a.theme, "Playlists")
+						t.Color = a.cols.secondary
+						return t.Layout(gtx)
+					},
+				),
+				layout.Rigid(
+					func(gtx layout.Context) layout.Dimensions {
+						actions := a.sidebarHeaderActions()
+						children := make([]layout.FlexChild, 0, len(actions)*2)
+						for k, action := range actions {
+							if k > 0 {
+								children = append(children, layout.Rigid(spacer(2)))
+							}
+							children = append(children, layout.Rigid(action))
 						}
-						children = append(children, layout.Rigid(action))
-					}
-					return layout.Flex{}.Layout(gtx, children...)
-				}),
+						return layout.Flex{}.Layout(gtx, children...)
+					},
+				),
 			)
-		})
+		},
+	)
 }
 
 // sidebarHeaderActions returns the header's trailing buttons: the playlist
@@ -403,16 +474,17 @@ func (a *App) layoutSidebarHeader(gtx layout.Context) layout.Dimensions {
 // descriptions; the settings button keeps the exact behaviour of the
 // former footer button (open the connection form over the live session).
 func (a *App) sidebarHeaderActions() []layout.Widget {
-	refresh := func(gtx layout.Context) layout.Dimensions {
-		if a.snap.playlistsLoading {
-			return material.Loader(a.theme).Layout(gtx)
-		}
-		return a.iconButton(gtx, &a.w.refreshBtn, iconRefresh, a.cols.secondary, "Refresh playlists")
+	return []layout.Widget{
+		func(gtx layout.Context) layout.Dimensions {
+			if a.snap.playlistsLoading {
+				return material.Loader(a.theme).Layout(gtx)
+			}
+			return a.iconButton(gtx, &a.w.refreshBtn, iconRefresh, a.cols.secondary, "Refresh playlists")
+		},
+		func(gtx layout.Context) layout.Dimensions {
+			return a.iconButton(gtx, &a.w.settingsBtn, iconCog, a.cols.secondary, "Server settings")
+		},
 	}
-	settings := func(gtx layout.Context) layout.Dimensions {
-		return a.iconButton(gtx, &a.w.settingsBtn, iconCog, a.cols.secondary, "Server settings")
-	}
-	return []layout.Widget{refresh, settings}
 }
 
 func (a *App) layoutPlaylistList(gtx layout.Context) layout.Dimensions {
@@ -421,15 +493,22 @@ func (a *App) layoutPlaylistList(gtx layout.Context) layout.Dimensions {
 		if s.playlistsLoading {
 			return layout.Center.Layout(gtx, material.Loader(a.theme).Layout)
 		}
-		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			t := material.Caption(a.theme, "No playlists")
-			t.Color = a.cols.secondary
-			return t.Layout(gtx)
-		})
+		return layout.Center.Layout(
+			gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				t := material.Caption(a.theme, "No playlists")
+				t.Color = a.cols.secondary
+				return t.Layout(gtx)
+			},
+		)
 	}
-	return material.List(a.theme, &a.w.plList).Layout(gtx, len(s.playlists), func(gtx layout.Context, i int) layout.Dimensions {
-		return a.layoutPlaylistRow(gtx, i, s.playlists[i])
-	})
+	return material.List(a.theme, &a.w.plList).Layout(
+		gtx,
+		len(s.playlists),
+		func(gtx layout.Context, i int) layout.Dimensions {
+			return a.layoutPlaylistRow(gtx, i, s.playlists[i])
+		},
+	)
 }
 
 func (a *App) layoutPlaylistRow(gtx layout.Context, i int, pl navidrome.Playlist) layout.Dimensions {
@@ -442,49 +521,64 @@ func (a *App) layoutPlaylistRow(gtx layout.Context, i int, pl navidrome.Playlist
 	case cl.Hovered():
 		bg = a.cols.hoverBg
 	}
-	return cl.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return fillRow(gtx, bg, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(gtx,
+	return cl.Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillRow(
+				gtx,
+				bg,
 				func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							t := material.Body1(a.theme, pl.Name)
-							t.Color = a.cols.primary
-							t.MaxLines = 1
-							t.Truncator = "…"
-							return t.Layout(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							t := material.Caption(a.theme, playlistSummary(pl.SongCount, pl.Duration))
-							t.Color = a.cols.secondary
-							return t.Layout(gtx)
-						}),
+					return layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(
+						gtx,
+						func(gtx layout.Context) layout.Dimensions {
+							return layout.Flex{Axis: layout.Vertical}.Layout(
+								gtx,
+								layout.Rigid(
+									func(gtx layout.Context) layout.Dimensions {
+										t := material.Body1(a.theme, pl.Name)
+										t.Color = a.cols.primary
+										t.MaxLines = 1
+										t.Truncator = "…"
+										return t.Layout(gtx)
+									},
+								),
+								layout.Rigid(
+									func(gtx layout.Context) layout.Dimensions {
+										t := material.Caption(a.theme, playlistSummary(pl.SongCount, pl.Duration))
+										t.Color = a.cols.secondary
+										return t.Layout(gtx)
+									},
+								),
+							)
+						},
 					)
-				})
-		})
-	})
+				},
+			)
+		},
+	)
 }
-
-// ---------------------------------------------------------------------------
-// Track table
-// ---------------------------------------------------------------------------
 
 func (a *App) layoutTracks(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
+	return layout.Flex{Axis: layout.Vertical}.Layout(
+		gtx,
 		layout.Rigid(a.layoutTracksHeader),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if s.tracksErr == "" {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(16)}.Layout(gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					t := material.Caption(a.theme, s.tracksErr)
-					t.Color = a.cols.danger
-					t.MaxLines = 2
-					return t.Layout(gtx)
-				})
-		}),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				if s.tracksErr == "" {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(16)}.Layout(
+					gtx,
+					func(gtx layout.Context) layout.Dimensions {
+						t := material.Caption(a.theme, s.tracksErr)
+						t.Color = a.cols.danger
+						t.MaxLines = 2
+						return t.Layout(gtx)
+					},
+				)
+			},
+		),
 		layout.Rigid(a.hDivider),
 		layout.Rigid(a.layoutTableHeader),
 		layout.Flexed(1, a.layoutTableRows),
@@ -497,45 +591,60 @@ func (a *App) layoutTracksHeader(gtx layout.Context) layout.Dimensions {
 	if title == "" {
 		title = "gmusic"
 	}
-	return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(8), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(gtx,
+	return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(8), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(
+		gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							t := material.H6(a.theme, title)
-							t.Color = a.cols.primary
-							t.MaxLines = 1
-							t.Truncator = "…"
-							return t.Layout(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							if len(s.tracks) == 0 {
-								return layout.Dimensions{}
-							}
-							t := material.Caption(a.theme, playlistSummary(len(s.tracks), sumDurations(s.tracks)))
-							t.Color = a.cols.secondary
-							return t.Layout(gtx)
-						}),
-					)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if s.tracksLoading {
-						return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, material.Loader(a.theme).Layout)
-					}
-					return layout.Dimensions{}
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if len(s.tracks) == 0 || s.resolving {
-						gtx = gtx.Disabled()
-					}
-					btn := material.Button(a.theme, &a.w.playBtn, "Play")
-					btn.Background = a.cols.accent
-					btn.Color = a.cols.background
-					return btn.Layout(gtx)
-				}),
+			return layout.Flex{Alignment: layout.Middle}.Layout(
+				gtx,
+				layout.Flexed(
+					1,
+					func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(
+							gtx,
+							layout.Rigid(
+								func(gtx layout.Context) layout.Dimensions {
+									t := material.H6(a.theme, title)
+									t.Color = a.cols.primary
+									t.MaxLines = 1
+									t.Truncator = "…"
+									return t.Layout(gtx)
+								},
+							),
+							layout.Rigid(
+								func(gtx layout.Context) layout.Dimensions {
+									if len(s.tracks) == 0 {
+										return layout.Dimensions{}
+									}
+									t := material.Caption(a.theme, playlistSummary(len(s.tracks), sumDurations(s.tracks)))
+									t.Color = a.cols.secondary
+									return t.Layout(gtx)
+								},
+							),
+						)
+					},
+				),
+				layout.Rigid(
+					func(gtx layout.Context) layout.Dimensions {
+						if s.tracksLoading {
+							return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, material.Loader(a.theme).Layout)
+						}
+						return layout.Dimensions{}
+					},
+				),
+				layout.Rigid(
+					func(gtx layout.Context) layout.Dimensions {
+						if len(s.tracks) == 0 || s.resolving {
+							gtx = gtx.Disabled()
+						}
+						btn := material.Button(a.theme, &a.w.playBtn, "Play")
+						btn.Background = a.cols.accent
+						btn.Color = a.cols.background
+						return btn.Layout(gtx)
+					},
+				),
 			)
-		})
+		},
+	)
 }
 
 // hDivider is a full-width horizontal rule.
@@ -562,16 +671,11 @@ var cellPad = layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6), Right: unit.Dp(8
 // not inflated, while still giving the pointer a comfortable target.
 const rowEditTargetDp = 24
 
-// tableColumns lays out the shared columns of header and rows so the two
-// always align: they receive the same width constraints and the same inset
-// and cell padding. The metadata columns (loved, rating, plays, duration)
-// are rigid so star and heart glyphs never squish; the three text columns
-// share what remains, weighted (Flexed weights are relative, not absolute).
-// The last column is the row's queue-to-play-next action. cells holds
-// exactly eight widgets in column order; see tableHeaderCells and
-// tableRowCells.
+// tableColumns lays out the columns shared by the header and rows, so the two
+// always align. cells holds exactly eight widgets in column order.
 func tableColumns(gtx layout.Context, cells ...layout.Widget) layout.Dimensions {
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
+	return layout.Flex{Alignment: layout.Middle}.Layout(
+		gtx,
 		layout.Flexed(0.37, cells[0]),
 		layout.Flexed(0.30, cells[1]),
 		layout.Flexed(0.30, cells[2]),
@@ -592,9 +696,12 @@ func rigidWidth(w int, inner layout.Widget) layout.Widget {
 }
 
 func (a *App) layoutTableHeader(gtx layout.Context) layout.Dimensions {
-	return tableInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return tableColumns(gtx, a.tableHeaderCells()...)
-	})
+	return tableInset.Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return tableColumns(gtx, a.tableHeaderCells()...)
+		},
+	)
 }
 
 // tableHeaderCells returns the header layer's column widgets. Index order
@@ -606,21 +713,30 @@ func (a *App) tableHeaderCells() []layout.Widget {
 		a.headerCell("Artist", text.Start),
 		a.headerCell("Album", text.Start),
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return paintIcon(gtx, a.cols.secondary, unit.Dp(11), iconHeart)
-			})
+			return layout.Center.Layout(
+				gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					return paintIcon(gtx, a.cols.secondary, unit.Dp(11), iconHeart)
+				},
+			)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return a.layoutStars(gtx, -1, a.cols.secondary)
-			})
+			return layout.Center.Layout(
+				gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					return a.layoutStars(gtx, -1, a.cols.secondary)
+				},
+			)
 		},
 		a.headerCell("Plays", text.End),
 		a.headerCell("Time", text.End),
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return paintIcon(gtx, a.cols.secondary, unit.Dp(11), iconPlus)
-			})
+			return layout.Center.Layout(
+				gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					return paintIcon(gtx, a.cols.secondary, unit.Dp(11), iconPlus)
+				},
+			)
 		},
 	}
 }
@@ -639,21 +755,24 @@ func (a *App) headerCell(s string, align text.Alignment) layout.Widget {
 func (a *App) layoutTableRows(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
 	if len(s.tracks) == 0 {
-		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			if s.tracksLoading {
-				return material.Loader(a.theme).Layout(gtx)
-			}
-			msg := "Select a playlist to see its tracks"
-			switch {
-			case s.tracksErr != "":
-				msg = "Tracks could not be loaded."
-			case s.selected != -1:
-				msg = "This playlist is empty"
-			}
-			t := material.Body2(a.theme, msg)
-			t.Color = a.cols.secondary
-			return t.Layout(gtx)
-		})
+		return layout.Center.Layout(
+			gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				if s.tracksLoading {
+					return material.Loader(a.theme).Layout(gtx)
+				}
+				msg := "Select a playlist to see its tracks"
+				switch {
+				case s.tracksErr != "":
+					msg = "Tracks could not be loaded."
+				case s.selected != -1:
+					msg = "This playlist is empty"
+				}
+				t := material.Body2(a.theme, msg)
+				t.Color = a.cols.secondary
+				return t.Layout(gtx)
+			},
+		)
 	}
 	dims := a.trackListStyle().Layout(gtx, len(s.tracks), a.layoutTrackRow)
 	// Wheel scrolling: a scroll-only handler over the list's exact area,
@@ -690,16 +809,28 @@ func (a *App) layoutTrackRow(gtx layout.Context, i int) layout.Dimensions {
 	case cl.Hovered():
 		bg = a.cols.hoverBg
 	}
-	return cl.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		return fillRow(gtx, bg, func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx,
+	return cl.Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return fillRow(
+				gtx,
+				bg,
 				func(gtx layout.Context) layout.Dimensions {
-					return tableInset.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-						return tableColumns(gtx, a.tableRowCells(i)...)
-					})
-				})
-		})
-	})
+					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(
+						gtx,
+						func(gtx layout.Context) layout.Dimensions {
+							return tableInset.Layout(
+								gtx,
+								func(gtx layout.Context) layout.Dimensions {
+									return tableColumns(gtx, a.tableRowCells(i)...)
+								},
+							)
+						},
+					)
+				},
+			)
+		},
+	)
 }
 
 // tableRowCells returns row i's column widgets. Index order matches
@@ -731,8 +862,14 @@ func (a *App) tableRowCells(i int) []layout.Widget {
 // temporary play-next run without disturbing the source queue.
 func (a *App) rowQueueCell(i int) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return a.tableEditControl(gtx, &a.w.rowQueueBtns[i], iconPlus, editStarDp,
-			a.cols.secondary, "Queue to play next")
+		return a.tableEditControl(
+			gtx,
+			&a.w.rowQueueBtns[i],
+			iconPlus,
+			editStarDp,
+			a.cols.secondary,
+			"Queue to play next",
+		)
 	}
 }
 
@@ -761,20 +898,26 @@ func (a *App) albumCell(album string, trackNum int) layout.Widget {
 			t.Truncator = "…"
 			return t.Layout(gtx)
 		}
-		return cellPad.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			children := make([]layout.FlexChild, 0, 2)
-			if album == "" {
-				children = append(children, layout.Flexed(1, tagW))
-			} else {
-				children = append(children,
-					layout.Flexed(1, albumW),
-					layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-						return layout.Inset{Left: unit.Dp(5)}.Layout(gtx, tagW)
-					}),
-				)
-			}
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
-		})
+		return cellPad.Layout(
+			gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				children := make([]layout.FlexChild, 0, 2)
+				if album == "" {
+					children = append(children, layout.Flexed(1, tagW))
+				} else {
+					children = append(
+						children,
+						layout.Flexed(1, albumW),
+						layout.Rigid(
+							func(gtx layout.Context) layout.Dimensions {
+								return layout.Inset{Left: unit.Dp(5)}.Layout(gtx, tagW)
+							},
+						),
+					)
+				}
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
+			},
+		)
 	}
 }
 
@@ -798,16 +941,27 @@ func (a *App) rowLoveCell(i int, tr navidrome.Track) layout.Widget {
 func (a *App) rowStarsCell(i int, tr navidrome.Track) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		children := make([]layout.FlexChild, 0, 5)
-		for k := 0; k < 5; k++ {
-			k := k
+		for k := range 5 {
 			col := a.cols.divider
 			if k < tr.Rating {
 				col = a.cols.accent
 			}
-			children = append(children, layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-				return a.tableEditControl(gtx, &a.w.rowStarsBtns[i][k], iconStar, editStarDp, col,
-					"Rate "+itoa(k+1)+" of 5 stars")
-			}))
+			children = append(
+				children,
+				layout.Flexed(
+					1,
+					func(gtx layout.Context) layout.Dimensions {
+						return a.tableEditControl(
+							gtx,
+							&a.w.rowStarsBtns[i][k],
+							iconStar,
+							editStarDp,
+							col,
+							"Rate "+itoa(k+1)+" of 5 stars",
+						)
+					},
+				),
+			)
 		}
 		return layout.Flex{}.Layout(gtx, children...)
 	}
@@ -829,7 +983,7 @@ func (a *App) playsCell(count int64) layout.Widget {
 // neutral header row (all stars in the given colour).
 func (a *App) layoutStars(gtx layout.Context, filled int, col color.NRGBA) layout.Dimensions {
 	children := make([]layout.FlexChild, 0, 9)
-	for k := 0; k < 5; k++ {
+	for k := range 5 {
 		c := a.cols.divider
 		if filled < 0 || k < filled {
 			c = col
@@ -837,9 +991,14 @@ func (a *App) layoutStars(gtx layout.Context, filled int, col color.NRGBA) layou
 		if k > 0 {
 			children = append(children, layout.Rigid(spacer(1)))
 		}
-		children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return paintIcon(gtx, c, unit.Dp(10), iconStar)
-		}))
+		children = append(
+			children,
+			layout.Rigid(
+				func(gtx layout.Context) layout.Dimensions {
+					return paintIcon(gtx, c, unit.Dp(10), iconStar)
+				},
+			),
+		)
 	}
 	return layout.Flex{}.Layout(gtx, children...)
 }
@@ -854,57 +1013,70 @@ func (a *App) tableCell(s string, col color.NRGBA) layout.Widget {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// Transport bar
-// ---------------------------------------------------------------------------
-
 func (a *App) layoutTransport(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
-	return layout.Stack{Alignment: layout.NW}.Layout(gtx,
-		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			return backgroundFill(gtx, a.cols.surface)
-		}),
-		layout.Stacked(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(10), Left: unit.Dp(12), Right: unit.Dp(16)}.Layout(gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{}.Layout(gtx,
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if !s.playerReady || !hasProgramme(s.ps) {
-										gtx = gtx.Disabled()
-									}
-									return a.iconButton(gtx, &a.w.prevBtn, iconPrev, a.cols.primary, "Previous track")
-								}),
-								layout.Rigid(spacer(2)),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if !s.playerReady || !hasProgramme(s.ps) {
-										gtx = gtx.Disabled()
-									}
-									kind := iconPlay
-									if s.ps.Playing && !s.ps.Paused {
-										kind = iconPause
-									}
-									return a.iconButton(gtx, &a.w.pauseBtn, kind, a.cols.accent, "Play or pause")
-								}),
-								layout.Rigid(spacer(2)),
-								layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-									if !s.playerReady || !hasProgramme(s.ps) {
-										gtx = gtx.Disabled()
-									}
-									return a.iconButton(gtx, &a.w.nextBtn, iconNext, a.cols.primary, "Next track")
-								}),
-							)
-						}),
-						layout.Rigid(spacer(14)),
-						layout.Flexed(1, a.layoutTransportInfo),
-						layout.Rigid(spacer(14)),
-						layout.Rigid(a.layoutTransportMeta),
-						layout.Rigid(spacer(14)),
-						layout.Rigid(a.layoutVolume),
-					)
-				})
-		}),
+	return layout.Stack{Alignment: layout.NW}.Layout(
+		gtx,
+		layout.Expanded(
+			func(gtx layout.Context) layout.Dimensions {
+				return backgroundFill(gtx, a.cols.surface)
+			},
+		),
+		layout.Stacked(
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(10), Left: unit.Dp(12), Right: unit.Dp(16)}.Layout(
+					gtx,
+					func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Alignment: layout.Middle}.Layout(
+							gtx,
+							layout.Rigid(
+								func(gtx layout.Context) layout.Dimensions {
+									return layout.Flex{}.Layout(
+										gtx,
+										layout.Rigid(
+											func(gtx layout.Context) layout.Dimensions {
+												if !s.playerReady || !hasProgramme(s.ps) {
+													gtx = gtx.Disabled()
+												}
+												return a.iconButton(gtx, &a.w.prevBtn, iconPrev, a.cols.primary, "Previous track")
+											},
+										),
+										layout.Rigid(spacer(2)),
+										layout.Rigid(
+											func(gtx layout.Context) layout.Dimensions {
+												if !s.playerReady || !hasProgramme(s.ps) {
+													gtx = gtx.Disabled()
+												}
+												kind := iconPlay
+												if s.ps.Playing && !s.ps.Paused {
+													kind = iconPause
+												}
+												return a.iconButton(gtx, &a.w.pauseBtn, kind, a.cols.accent, "Play or pause")
+											},
+										),
+										layout.Rigid(spacer(2)),
+										layout.Rigid(
+											func(gtx layout.Context) layout.Dimensions {
+												if !s.playerReady || !hasProgramme(s.ps) {
+													gtx = gtx.Disabled()
+												}
+												return a.iconButton(gtx, &a.w.nextBtn, iconNext, a.cols.primary, "Next track")
+											},
+										),
+									)
+								},
+							),
+							layout.Rigid(spacer(14)),
+							layout.Flexed(1, a.layoutTransportInfo),
+							layout.Rigid(spacer(14)),
+							layout.Rigid(a.layoutTransportMeta),
+							layout.Rigid(spacer(14)),
+							layout.Rigid(a.layoutVolume),
+						)
+					},
+				)
+			},
+		),
 	)
 }
 
@@ -925,29 +1097,44 @@ func (a *App) layoutTransportMeta(gtx layout.Context) layout.Dimensions {
 	if a.snap.curMeta.IsStarred() {
 		heartCol = a.cols.love
 	}
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.editControl(gtx, &a.w.loveBtn, iconHeart, editHeartDp, heartCol, "Toggle loved")
-		}),
+	return layout.Flex{Alignment: layout.Middle}.Layout(
+		gtx,
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				return a.editControl(gtx, &a.w.loveBtn, iconHeart, editHeartDp, heartCol, "Toggle loved")
+			},
+		),
 		layout.Rigid(spacer(4)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			children := make([]layout.FlexChild, 0, 9)
-			for k := 0; k < 5; k++ {
-				k := k
-				col := a.cols.divider
-				if k < a.snap.curMeta.Rating {
-					col = a.cols.accent
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				children := make([]layout.FlexChild, 0, 9)
+				for k := range 5 {
+					col := a.cols.divider
+					if k < a.snap.curMeta.Rating {
+						col = a.cols.accent
+					}
+					if k > 0 {
+						children = append(children, layout.Rigid(spacer(2)))
+					}
+					children = append(
+						children,
+						layout.Rigid(
+							func(gtx layout.Context) layout.Dimensions {
+								return a.editControl(
+									gtx,
+									&a.w.ratingBtns[k],
+									iconStar,
+									editStarDp,
+									col,
+									"Rate "+itoa(k+1)+" of 5 stars",
+								)
+							},
+						),
+					)
 				}
-				if k > 0 {
-					children = append(children, layout.Rigid(spacer(2)))
-				}
-				children = append(children, layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					return a.editControl(gtx, &a.w.ratingBtns[k], iconStar, editStarDp, col,
-						"Rate "+itoa(k+1)+" of 5 stars")
-				}))
-			}
-			return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
-		}),
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx, children...)
+			},
+		),
 	)
 }
 
@@ -958,23 +1145,36 @@ func (a *App) layoutTransportMeta(gtx layout.Context) layout.Dimensions {
 // so a clip or fill derived from them collapses to a zero rect, the bug
 // that left these controls invisible. The description is published as a
 // semantic description for screen readers.
-func (a *App) editControl(gtx layout.Context, cl *widget.Clickable, kind iconKind, iconDp int, col color.NRGBA, description string) layout.Dimensions {
+func (a *App) editControl(
+	gtx layout.Context,
+	cl *widget.Clickable,
+	kind iconKind,
+	iconDp int,
+	col color.NRGBA,
+	description string,
+) layout.Dimensions {
 	sz := gtx.Dp(editTargetDp)
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = sz, sz
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = sz, sz
-	return cl.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		bg := color.NRGBA{}
-		if cl.Hovered() {
-			bg = a.cols.hoverBg
-		}
-		defer clip.UniformRRect(image.Rectangle{Max: image.Pt(sz, sz)}, gtx.Dp(5)).Push(gtx.Ops).Pop()
-		semantic.DescriptionOp(description).Add(gtx.Ops)
-		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
-		paint.Fill(gtx.Ops, bg)
-		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return paintIcon(gtx, col, unit.Dp(iconDp), kind)
-		})
-	})
+	return cl.Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			bg := color.NRGBA{}
+			if cl.Hovered() {
+				bg = a.cols.hoverBg
+			}
+			defer clip.UniformRRect(image.Rectangle{Max: image.Pt(sz, sz)}, gtx.Dp(5)).Push(gtx.Ops).Pop()
+			semantic.DescriptionOp(description).Add(gtx.Ops)
+			semantic.Button.Add(gtx.Ops)
+			paint.Fill(gtx.Ops, bg)
+			return layout.Center.Layout(
+				gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					return paintIcon(gtx, col, unit.Dp(iconDp), kind)
+				},
+			)
+		},
+	)
 }
 
 // tableEditControl is a track row's editable heart or star, the table
@@ -982,131 +1182,178 @@ func (a *App) editControl(gtx layout.Context, cl *widget.Clickable, kind iconKin
 // grid hands it (never wider — the row's columns must stay aligned with
 // the header), is hover-lit, and centres the icon. The description is
 // published as a semantic description for screen readers.
-func (a *App) tableEditControl(gtx layout.Context, cl *widget.Clickable, kind iconKind, iconDp int, col color.NRGBA, description string) layout.Dimensions {
+func (a *App) tableEditControl(
+	gtx layout.Context,
+	cl *widget.Clickable,
+	kind iconKind,
+	iconDp int,
+	col color.NRGBA,
+	description string,
+) layout.Dimensions {
 	h := gtx.Dp(rowEditTargetDp)
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
-	return cl.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		bg := color.NRGBA{}
-		if cl.Hovered() {
-			bg = a.cols.hoverBg
-		}
-		defer clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(4)).Push(gtx.Ops).Pop()
-		semantic.DescriptionOp(description).Add(gtx.Ops)
-		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
-		paint.Fill(gtx.Ops, bg)
-		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return paintIcon(gtx, col, unit.Dp(iconDp), kind)
-		})
-	})
+	return cl.Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			bg := color.NRGBA{}
+			if cl.Hovered() {
+				bg = a.cols.hoverBg
+			}
+			defer clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(4)).Push(gtx.Ops).Pop()
+			semantic.DescriptionOp(description).Add(gtx.Ops)
+			semantic.Button.Add(gtx.Ops)
+			paint.Fill(gtx.Ops, bg)
+			return layout.Center.Layout(
+				gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					return paintIcon(gtx, col, unit.Dp(iconDp), kind)
+				},
+			)
+		},
+	)
 }
 
 // layoutTransportInfo shows the current track, the position, or — taking
 // precedence — whatever went wrong, so failures are always readable.
 func (a *App) layoutTransportInfo(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if msg := s.transportErr(); msg != "" {
-				t := material.Caption(a.theme, msg)
-				t.Color = a.cols.danger
-				t.MaxLines = 1
-				t.Truncator = "…"
-				return t.Layout(gtx)
-			}
-			return layout.Flex{}.Layout(gtx,
-				layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-					t := material.Body2(a.theme, nowPlayingText(s.ps))
-					t.Color = a.cols.primary
+	return layout.Flex{Axis: layout.Vertical}.Layout(
+		gtx,
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				if msg := s.transportErr(); msg != "" {
+					t := material.Caption(a.theme, msg)
+					t.Color = a.cols.danger
 					t.MaxLines = 1
 					t.Truncator = "…"
 					return t.Layout(gtx)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					if _, ok := currentOrParkedTrack(s.ps); !ok {
-						return layout.Dimensions{}
-					}
-					t := material.Caption(a.theme,
-						formatDuration(int(s.ps.Position))+" / "+formatDuration(int(s.ps.Duration)))
-					t.Color = a.cols.secondary
-					return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, t.Layout)
-				}),
-			)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			if _, ok := currentOrParkedTrack(s.ps); !ok {
-				return layout.Dimensions{}
-			}
-			return layout.Inset{Top: unit.Dp(6)}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				bar := material.ProgressBar(a.theme, progressRatio(s.ps))
-				bar.Color = a.cols.accent
-				return bar.Layout(gtx)
-			})
-		}),
+				}
+				return layout.Flex{}.Layout(
+					gtx,
+					layout.Flexed(
+						1,
+						func(gtx layout.Context) layout.Dimensions {
+							t := material.Body2(a.theme, nowPlayingText(s.ps))
+							t.Color = a.cols.primary
+							t.MaxLines = 1
+							t.Truncator = "…"
+							return t.Layout(gtx)
+						},
+					),
+					layout.Rigid(
+						func(gtx layout.Context) layout.Dimensions {
+							if _, ok := currentOrParkedTrack(s.ps); !ok {
+								return layout.Dimensions{}
+							}
+							t := material.Caption(
+								a.theme,
+								formatDuration(int(s.ps.Position))+" / "+formatDuration(int(s.ps.Duration)),
+							)
+							t.Color = a.cols.secondary
+							return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, t.Layout)
+						},
+					),
+				)
+			},
+		),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				if _, ok := currentOrParkedTrack(s.ps); !ok {
+					return layout.Dimensions{}
+				}
+				return layout.Inset{Top: unit.Dp(6)}.Layout(
+					gtx,
+					func(gtx layout.Context) layout.Dimensions {
+						bar := material.ProgressBar(a.theme, progressRatio(s.ps))
+						bar.Color = a.cols.accent
+						return bar.Layout(gtx)
+					},
+				)
+			},
+		),
 	)
 }
 
 func (a *App) layoutVolume(gtx layout.Context) layout.Dimensions {
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			t := material.Caption(a.theme, "Vol")
-			t.Color = a.cols.secondary
-			return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, t.Layout)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			w, h := gtx.Dp(150), gtx.Dp(26)
-			gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-			gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
-			slider := material.Slider(a.theme, &a.w.volume)
-			slider.Color = a.cols.accent
-			return slider.Layout(gtx)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			w := gtx.Dp(38)
-			gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-			t := material.Caption(a.theme, itoa(volumePercent(a.snap.creds.Volume))+"%")
-			t.Color = a.cols.secondary
-			t.Alignment = text.End
-			return t.Layout(gtx)
-		}),
+	return layout.Flex{Alignment: layout.Middle}.Layout(
+		gtx,
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				t := material.Caption(a.theme, "Vol")
+				t.Color = a.cols.secondary
+				return layout.Inset{Right: unit.Dp(6)}.Layout(gtx, t.Layout)
+			},
+		),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				w, h := gtx.Dp(150), gtx.Dp(26)
+				gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+				gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
+				slider := material.Slider(a.theme, &a.w.volume)
+				slider.Color = a.cols.accent
+				return slider.Layout(gtx)
+			},
+		),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				w := gtx.Dp(38)
+				gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
+				t := material.Caption(a.theme, itoa(volumePercent(a.snap.creds.Volume))+"%")
+				t.Color = a.cols.secondary
+				t.Alignment = text.End
+				return t.Layout(gtx)
+			},
+		),
 	)
 }
-
-// ---------------------------------------------------------------------------
-// Small shared pieces
-// ---------------------------------------------------------------------------
 
 // iconButton is a square hover-highlighted button around a vector icon.
 // The square is sized explicitly — inherited constraints are not relied
 // on for clips or fills (see editControl) — and the description is
 // published as a semantic description for screen readers.
-func (a *App) iconButton(gtx layout.Context, cl *widget.Clickable, kind iconKind, col color.NRGBA, description string) layout.Dimensions {
+func (a *App) iconButton(
+	gtx layout.Context,
+	cl *widget.Clickable,
+	kind iconKind,
+	col color.NRGBA,
+	description string,
+) layout.Dimensions {
 	size := gtx.Dp(iconButtonSizeDp)
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = size, size
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = size, size
-	return cl.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		bg := color.NRGBA{}
-		if cl.Hovered() {
-			bg = a.cols.hoverBg
-		}
-		defer clip.UniformRRect(image.Rectangle{Max: image.Pt(size, size)}, gtx.Dp(6)).Push(gtx.Ops).Pop()
-		semantic.DescriptionOp(description).Add(gtx.Ops)
-		semantic.ClassOp(semantic.Button).Add(gtx.Ops)
-		paint.Fill(gtx.Ops, bg)
-		if !gtx.Enabled() {
-			col = a.cols.secondary
-		}
-		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			return paintIcon(gtx, col, unit.Dp(iconSizeDp), kind)
-		})
-	})
+	return cl.Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			bg := color.NRGBA{}
+			if cl.Hovered() {
+				bg = a.cols.hoverBg
+			}
+			defer clip.UniformRRect(image.Rectangle{Max: image.Pt(size, size)}, gtx.Dp(6)).Push(gtx.Ops).Pop()
+			semantic.DescriptionOp(description).Add(gtx.Ops)
+			semantic.Button.Add(gtx.Ops)
+			paint.Fill(gtx.Ops, bg)
+			if !gtx.Enabled() {
+				col = a.cols.secondary
+			}
+			return layout.Center.Layout(
+				gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					return paintIcon(gtx, col, unit.Dp(iconSizeDp), kind)
+				},
+			)
+		},
+	)
 }
 
 // fillRow paints bg across the full available width behind a row widget.
 func fillRow(gtx layout.Context, bg color.NRGBA, w layout.Widget) layout.Dimensions {
-	return layout.Stack{Alignment: layout.NW}.Layout(gtx,
-		layout.Expanded(func(gtx layout.Context) layout.Dimensions {
-			return backgroundFill(gtx, bg)
-		}),
+	return layout.Stack{Alignment: layout.NW}.Layout(
+		gtx,
+		layout.Expanded(
+			func(gtx layout.Context) layout.Dimensions {
+				return backgroundFill(gtx, bg)
+			},
+		),
 		layout.Stacked(w),
 	)
 }
@@ -1117,10 +1364,6 @@ func spacer(dp unit.Dp) layout.Widget {
 		return layout.Dimensions{Size: image.Pt(w, w)}
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Search overlay
-// ---------------------------------------------------------------------------
 
 const (
 	// Size of the overlay panel; both clamp to the window in narrow lays.
@@ -1157,66 +1400,92 @@ func (a *App) layoutSearchPanel(gtx layout.Context) layout.Dimensions {
 		Color:        a.cols.divider,
 		Width:        unit.Dp(1),
 		CornerRadius: unit.Dp(8),
-	}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-		defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-		paint.Fill(gtx.Ops, a.cols.surface)
-		return layout.UniformInset(unit.Dp(12)).Layout(gtx, a.layoutSearchBody)
-	})
+	}.Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+			paint.Fill(gtx.Ops, a.cols.surface)
+			return layout.UniformInset(unit.Dp(12)).Layout(gtx, a.layoutSearchBody)
+		},
+	)
 }
 
 // layoutSearchBody is the panel's content: heading, query editor, status
 // line and the scrolling result list.
 func (a *App) layoutSearchBody(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
-	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			t := material.H6(a.theme, "Search tracks")
-			t.Color = a.cols.primary
-			return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, t.Layout)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return widget.Border{
-				Color:        a.cols.divider,
-				Width:        unit.Dp(1),
-				CornerRadius: unit.Dp(4),
-			}.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-				return layout.UniformInset(unit.Dp(8)).Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-					e := material.Editor(a.theme, &a.w.searchEd, "Title, artist or album…")
-					e.Color = a.cols.primary
-					return e.Layout(gtx)
-				})
-			})
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(2)}.Layout(gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-						layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-							t := material.Caption(a.theme, "Enter to search · Esc to close")
-							t.Color = a.cols.muted
-							return t.Layout(gtx)
-						}),
-						layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-							switch {
-							case s.searchLoading:
-								return material.Loader(a.theme).Layout(gtx)
-							case s.searchErr != "":
-								t := material.Caption(a.theme, s.searchErr)
-								t.Color = a.cols.danger
-								t.MaxLines = 2
-								return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, t.Layout)
-							case len(s.searchResults) > 0:
-								t := material.Caption(a.theme,
-									itoa(len(s.searchResults))+" results")
-								t.Color = a.cols.secondary
-								return t.Layout(gtx)
-							default:
-								return layout.Dimensions{}
-							}
-						}),
-					)
-				})
-		}),
+	return layout.Flex{Axis: layout.Vertical}.Layout(
+		gtx,
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				t := material.H6(a.theme, "Search tracks")
+				t.Color = a.cols.primary
+				return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, t.Layout)
+			},
+		),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				return widget.Border{
+					Color:        a.cols.divider,
+					Width:        unit.Dp(1),
+					CornerRadius: unit.Dp(4),
+				}.Layout(
+					gtx,
+					func(gtx layout.Context) layout.Dimensions {
+						return layout.UniformInset(unit.Dp(8)).Layout(
+							gtx,
+							func(gtx layout.Context) layout.Dimensions {
+								e := material.Editor(a.theme, &a.w.searchEd, "Title, artist or album…")
+								e.Color = a.cols.primary
+								return e.Layout(gtx)
+							},
+						)
+					},
+				)
+			},
+		),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(2)}.Layout(
+					gtx,
+					func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Alignment: layout.Middle}.Layout(
+							gtx,
+							layout.Flexed(
+								1,
+								func(gtx layout.Context) layout.Dimensions {
+									t := material.Caption(a.theme, "Enter to search · Esc to close")
+									t.Color = a.cols.muted
+									return t.Layout(gtx)
+								},
+							),
+							layout.Rigid(
+								func(gtx layout.Context) layout.Dimensions {
+									switch {
+									case s.searchLoading:
+										return material.Loader(a.theme).Layout(gtx)
+									case s.searchErr != "":
+										t := material.Caption(a.theme, s.searchErr)
+										t.Color = a.cols.danger
+										t.MaxLines = 2
+										return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, t.Layout)
+									case len(s.searchResults) > 0:
+										t := material.Caption(
+											a.theme,
+											itoa(len(s.searchResults))+" results",
+										)
+										t.Color = a.cols.secondary
+										return t.Layout(gtx)
+									default:
+										return layout.Dimensions{}
+									}
+								},
+							),
+						)
+					},
+				)
+			},
+		),
 		layout.Rigid(a.hDivider),
 		layout.Flexed(1, a.layoutSearchResults),
 	)
@@ -1228,53 +1497,82 @@ func (a *App) layoutSearchBody(gtx layout.Context) layout.Dimensions {
 func (a *App) layoutSearchResults(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
 	if len(s.searchResults) == 0 {
-		return layout.Center.Layout(gtx, func(gtx layout.Context) layout.Dimensions {
-			msg := "Type to search the library"
-			if strings.TrimSpace(a.w.searchEd.Text()) != "" && !s.searchLoading && s.searchErr == "" {
-				msg = "No results"
-			}
-			t := material.Body2(a.theme, msg)
-			t.Color = a.cols.secondary
-			return t.Layout(gtx)
-		})
+		return layout.Center.Layout(
+			gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				msg := "Type to search the library"
+				if strings.TrimSpace(a.w.searchEd.Text()) != "" && !s.searchLoading && s.searchErr == "" {
+					msg = "No results"
+				}
+				t := material.Body2(a.theme, msg)
+				t.Color = a.cols.secondary
+				return t.Layout(gtx)
+			},
+		)
 	}
-	return material.List(a.theme, &a.w.searchList).Layout(gtx, len(s.searchResults),
+	return material.List(a.theme, &a.w.searchList).Layout(
+		gtx,
+		len(s.searchResults),
 		func(gtx layout.Context, i int) layout.Dimensions {
 			return a.layoutSearchResult(gtx, i, s.searchResults[i])
-		})
+		},
+	)
 }
 
 // layoutSearchResult renders one result row: title over its secondary
 // line, then the explicit Play and Queue actions.
 func (a *App) layoutSearchResult(gtx layout.Context, i int, tr navidrome.Track) layout.Dimensions {
-	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
-		layout.Flexed(1, func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					t := material.Body2(a.theme, tr.Title)
-					t.Color = a.cols.primary
-					t.MaxLines = 1
-					t.Truncator = "…"
-					return t.Layout(gtx)
-				}),
-				layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-					t := material.Caption(a.theme, searchResultSub(tr))
-					t.Color = a.cols.secondary
-					t.MaxLines = 1
-					t.Truncator = "…"
-					return t.Layout(gtx)
-				}),
-			)
-		}),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.iconButton(gtx, &a.w.searchPlayBtns[i], iconPlay, a.cols.accent,
-				"Play this track, replacing the queue")
-		}),
+	return layout.Flex{Alignment: layout.Middle}.Layout(
+		gtx,
+		layout.Flexed(
+			1,
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Flex{Axis: layout.Vertical}.Layout(
+					gtx,
+					layout.Rigid(
+						func(gtx layout.Context) layout.Dimensions {
+							t := material.Body2(a.theme, tr.Title)
+							t.Color = a.cols.primary
+							t.MaxLines = 1
+							t.Truncator = "…"
+							return t.Layout(gtx)
+						},
+					),
+					layout.Rigid(
+						func(gtx layout.Context) layout.Dimensions {
+							t := material.Caption(a.theme, searchResultSub(tr))
+							t.Color = a.cols.secondary
+							t.MaxLines = 1
+							t.Truncator = "…"
+							return t.Layout(gtx)
+						},
+					),
+				)
+			},
+		),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				return a.iconButton(
+					gtx,
+					&a.w.searchPlayBtns[i],
+					iconPlay,
+					a.cols.accent,
+					"Play this track, replacing the queue",
+				)
+			},
+		),
 		layout.Rigid(spacer(2)),
-		layout.Rigid(func(gtx layout.Context) layout.Dimensions {
-			return a.iconButton(gtx, &a.w.searchQueueBtns[i], iconPlus, a.cols.secondary,
-				"Queue this track to play next")
-		}),
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				return a.iconButton(
+					gtx,
+					&a.w.searchQueueBtns[i],
+					iconPlus,
+					a.cols.secondary,
+					"Queue this track to play next",
+				)
+			},
+		),
 	)
 }
 
@@ -1295,11 +1593,8 @@ func trackLine(title, artist string) string {
 	return title + " — " + artist
 }
 
-// nowPlayingTrack returns the track the player is positioned on: the
-// loaded, paused or loading entry of the effective programme — a temporary
-// play-next track when one is current — or, while the player is stopped,
-// the interrupted temporary track or the parked source entry. nil when the
-// player holds nothing at all.
+// nowPlayingTrack is currentOrParkedTrack as a pointer, nil when the player
+// holds nothing.
 func nowPlayingTrack(ps player.State) *player.Track {
 	if t, ok := currentOrParkedTrack(ps); ok {
 		return &t
@@ -1307,21 +1602,13 @@ func nowPlayingTrack(ps player.State) *player.Track {
 	return nil
 }
 
-// hasProgramme reports whether the player holds anything skippable: a
-// source queue or a temporary play-next run (which arms the transport even
-// before the user has played anything).
+// hasProgramme reports whether the player holds a source queue or a
+// play-next run.
 func hasProgramme(ps player.State) bool {
 	return len(ps.Queue) > 0 || len(ps.PlayNext) > 0
 }
 
 // volumePercent rounds a 0..100 volume for display.
 func volumePercent(v float64) int {
-	p := int(math.Round(v))
-	if p < 0 {
-		p = 0
-	}
-	if p > 100 {
-		p = 100
-	}
-	return p
+	return min(max(int(math.Round(v)), 0), 100)
 }

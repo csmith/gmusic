@@ -9,29 +9,6 @@ import (
 	"chameth.com/gmusic/internal/player"
 )
 
-// Playback position persistence ("resume") remembers where the user stood
-// when the app last closed and — after the next startup's automatic
-// connect — opens that playlist and cues the same track and position,
-// paused. Nothing ever auto-plays: the restored queue waits for the user.
-//
-// The record is scoped to the server and account it was made under: it is
-// restored only when the freshly connected credentials match, so one
-// account's position can never surface in another's session, and it is
-// updated only while the live session's own queue is playing.
-//
-// The restore rule is strict so a server-side playlist reorder can never
-// resume a different song at a stale position: the saved track must still
-// sit at the saved index in the freshly fetched playlist. Anything else —
-// a moved, replaced or vanished track — resets the restore to the playlist
-// start. A vanished playlist skips the restore entirely.
-//
-// Recording follows the player's snapshots (like scrobbling). Saves are
-// throttled while only the seconds advance (at most one position write per
-// resume interval); every change of the restore point itself — playlist or
-// track — is flushed immediately, and shutdown folds the player's freshest
-// snapshot into the final config flush, so closing the window loses at
-// most one position interval.
-
 // defaultResumeSaveInterval bounds how often a moving playback position is
 // written to the config file. New copies it into the App so tests can
 // shrink it.
@@ -128,11 +105,8 @@ func (a *App) resumeSaveFlush() {
 	a.saveConfig()
 }
 
-// foldFinalResumeLocked captures the player's freshest position into the
-// resume record for shutdown's final config flush. The player is still
-// alive at this point (shutdown closes it afterwards), so its last
-// snapshot is at most one snapshot interval behind the moment the window
-// closed. Call with a.mu held.
+// foldFinalResumeLocked records the still-running player's freshest position
+// for shutdown's final flush. Call with a.mu held.
 func (a *App) foldFinalResumeLocked(p *player.Player) {
 	if p == nil || !a.st.playerReady {
 		return
@@ -141,14 +115,9 @@ func (a *App) foldFinalResumeLocked(p *player.Player) {
 }
 
 // resumeSelectionLocked picks the sidebar index a pending resume record
-// restores into, right after a fresh session's playlist list has landed.
-// It reports ok=false — leaving the default selection — when there is
-// nothing to restore: no pending record, a record for another server or
-// account, a player that already carries a queue this run (a reconnect
-// must never interrupt running playback to re-cue — a temporary play-next
-// run the user armed is playback in progress too), or a playlist that no
-// longer exists (which also consumes the stale record). Call with a.mu
-// held.
+// restores into. It declines when the record is for another account, when the
+// player already has a queue or play-next run, or when the playlist is gone
+// (which also drops the record). Call with a.mu held.
 func (a *App) resumeSelectionLocked(pls []navidrome.Playlist) (index int, ok bool) {
 	r := a.resumePending
 	if r == nil || !sameAccount(r, a.st.creds) ||

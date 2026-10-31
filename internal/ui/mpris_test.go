@@ -64,11 +64,15 @@ func TestMediaStatusMapsPlaybackStates(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
 
-	setPS(a, true, player.State{
-		Queue: queue(), Index: 1,
-		Playing: true, Paused: true,
-		Position: 12.5, Duration: 180.25, Volume: 40,
-	})
+	setPS(
+		a,
+		true,
+		player.State{
+			Queue: queue(), Index: 1,
+			Playing: true, Paused: true,
+			Position: 12.5, Duration: 180.25, Volume: 40,
+		},
+	)
 	st := adapt.Status()
 	if st.State != media.Paused {
 		t.Errorf("paused map = %v, want Paused", st.State)
@@ -81,11 +85,15 @@ func TestMediaStatusMapsPlaybackStates(t *testing.T) {
 		t.Errorf("buffering map = %v, want Playing", st.State)
 	}
 
-	setPS(a, true, player.State{
-		Queue: queue(), Index: 1,
-		Playing:  true,
-		Position: 12.5, Duration: 180.25, Volume: 40,
-	})
+	setPS(
+		a,
+		true,
+		player.State{
+			Queue: queue(), Index: 1,
+			Playing:  true,
+			Position: 12.5, Duration: 180.25, Volume: 40,
+		},
+	)
 	st = adapt.Status()
 	if st.State != media.Playing {
 		t.Errorf("playing map = %v, want Playing", st.State)
@@ -103,10 +111,14 @@ func TestMediaStatusMapsPlaybackStates(t *testing.T) {
 	// Track metadata comes from the queue entry the player sits on, with
 	// mpv's real duration preferred over the table metadata — and never
 	// any stream URL.
-	setPS(a, true, player.State{
-		Queue: queue(), Index: 1, Playing: true,
-		Position: 5, Duration: 200.75, Volume: 40,
-	})
+	setPS(
+		a,
+		true,
+		player.State{
+			Queue: queue(), Index: 1, Playing: true,
+			Position: 5, Duration: 200.75, Volume: 40,
+		},
+	)
 	st = adapt.Status()
 	if st.Track.ID != "tr-1" || st.Track.Title != "One" || st.Track.Artist != "Artist" || st.Track.Album != "Album" {
 		t.Errorf("track = %+v, want the queue entry at index 1", st.Track)
@@ -181,12 +193,9 @@ func TestMediaPlayKeysDoNotRestartTheQueue(t *testing.T) {
 	}
 }
 
-// After Stop the queue is retained: the play key must restart the player
-// queue at the stopped track instead of replaying the selected playlist.
-// The decision matrix is pure (no player invocation — the ui test double is
-// never meant to have its methods called); the execution path re-reads the
-// state under the lock and hands the snapshot back to player.Play.
 func TestMediaPlayActionMatrix(t *testing.T) {
+	// After Stop the queue is retained, so Play restarts it at the stopped track
+	// instead of replaying the selected playlist.
 	queue := player.State{Queue: queue(), Index: 1}
 	cases := []struct {
 		name string
@@ -214,8 +223,6 @@ func dup(ps player.State, f func(*player.State)) player.State {
 	return ps
 }
 
-// ---- media-key execution paths ----
-
 // handover is what a recorded playQueue call received.
 type handover struct {
 	queue []player.Track
@@ -241,7 +248,7 @@ type recordedCmd struct {
 	op   func(*player.Player, context.Context) error
 }
 
-func sinkCommands(a *App, m *mediaAdapter) func() []recordedCmd {
+func sinkCommands(m *mediaAdapter) func() []recordedCmd {
 	var cmds []recordedCmd
 	m.transport = func(name string, op func(*player.Player, context.Context) error) {
 		cmds = append(cmds, recordedCmd{name: name, op: op})
@@ -256,14 +263,12 @@ func playSeqOf(a *App) int {
 	return a.playSeq
 }
 
-// TestMediaPauseAndResumeUseSetPaused pins the review contract: media keys
-// must be idempotent, so Pause and the resume side of Play/PlayPause map onto
-// the engine's definite SetPaused — never the transport's Pause toggle, which
-// a stale-snapshot double press would invert.
 func TestMediaPauseAndResumeUseSetPaused(t *testing.T) {
+	// Media keys must be idempotent. The transport's Pause toggle would invert on
+	// a stale-snapshot double press.
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
-	commands := sinkCommands(a, adapt)
+	commands := sinkCommands(adapt)
 	setPS(a, true, player.State{Queue: queue(), Index: 0, Playing: true, Paused: true})
 
 	if err := adapt.Pause(t.Context()); err != nil {
@@ -333,9 +338,6 @@ func cmdNames2(want []struct {
 	return names
 }
 
-// PlayPause on a stopped player with a retained queue must start playback
-// again from the stopped track — not replay the selected playlist and not
-// toggle into a resume of nothing.
 func TestMediaPlayPauseStartsStoppedQueue(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
@@ -356,11 +358,9 @@ func TestMediaPlayPauseStartsStoppedQueue(t *testing.T) {
 	}
 }
 
-// Play on a stopped player with a retained queue (after Stop, or at the end
-// of the queue) restarts the player's own queue at the current track, with
-// the same sequencing as the transport's playFrom: playSeq advanced (making
-// any still-in-flight resolution stale) and resolving cleared.
 func TestMediaPlayRestartsRetainedQueueAtCurrentTrack(t *testing.T) {
+	// The restart is sequenced like playFrom: playSeq advances, making in-flight
+	// resolutions stale, and resolving clears.
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
 	handed := recordHandovers(a)
@@ -392,10 +392,8 @@ func TestMediaPlayRestartsRetainedQueueAtCurrentTrack(t *testing.T) {
 	}
 }
 
-// A restart whose request has been superseded — a newer transport play
-// (playSeq moved on) or a reconnect (gen moved on) — must not hand the
-// retained queue over: the newer action owns the player.
 func TestMediaRestartDropsSupersededHandover(t *testing.T) {
+	// A newer transport play (playSeq) or a reconnect (gen) owns the player.
 	a := newTestApp(t, config.Config{})
 	handed := recordHandovers(a)
 	q := queue()
@@ -420,13 +418,12 @@ func TestMediaRestartDropsSupersededHandover(t *testing.T) {
 	}
 }
 
-// Stop must invalidate a play resolution still in flight, even though the
-// player snapshot still looks idle: otherwise the queue the resolver is
-// about to hand over starts right after the user stopped.
 func TestMediaStopInvalidatesInFlightPlay(t *testing.T) {
+	// The player snapshot still looks idle, but the resolver's queue would
+	// otherwise start right after the stop.
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
-	commands := sinkCommands(a, adapt)
+	commands := sinkCommands(adapt)
 	setPS(a, true, player.State{}) // idle-looking: the resolution has not handed over
 	a.mu.Lock()
 	a.st.resolving = true
@@ -453,12 +450,10 @@ func TestMediaStopInvalidatesInFlightPlay(t *testing.T) {
 	}
 }
 
-// Stop while playing must be sequenced too: the playSeq bump drops any play
-// resolution whose handover would otherwise resurrect the stopped playback.
 func TestMediaStopWhilePlayingBumpsPlaySeq(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
-	commands := sinkCommands(a, adapt)
+	commands := sinkCommands(adapt)
 	setPS(a, true, player.State{Queue: queue(), Index: 0, Playing: true})
 	before := playSeqOf(a)
 
@@ -473,12 +468,10 @@ func TestMediaStopWhilePlayingBumpsPlaySeq(t *testing.T) {
 	}
 }
 
-// Stop on a genuinely idle player (nothing playing, nothing resolving) is a
-// no-op: no command, no sequencing churn.
 func TestMediaStopWhenIdleDoesNothing(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
-	commands := sinkCommands(a, adapt)
+	commands := sinkCommands(adapt)
 	setPS(a, true, player.State{Queue: queue(), Index: 0})
 	before := playSeqOf(a)
 
@@ -507,10 +500,6 @@ func equalQueues(a, b []player.Track) bool {
 	return true
 }
 
-// MPRIS capabilities and metadata must follow the effective programme: a
-// pending play-next run offers Next (HasNext) and Previous, a run current
-// with source remaining still offers Next, and the published track is the
-// temporary one while it plays.
 func TestMediaStatusMapsPlayNextRun(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
@@ -532,16 +521,20 @@ func TestMediaStatusMapsPlayNextRun(t *testing.T) {
 
 	// Temp track current with source remaining behind the cursor: Next
 	// moves within the run.
-	setPS(a, true, player.State{
-		Queue:          []player.Track{{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}},
-		Index:          1,
-		PlayNext:       run,
-		PlayNextPos:    0,
-		PlayNextActive: true,
-		Playing:        true,
-		Duration:       42,
-		Position:       7,
-	})
+	setPS(
+		a,
+		true,
+		player.State{
+			Queue:          []player.Track{{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}},
+			Index:          1,
+			PlayNext:       run,
+			PlayNextPos:    0,
+			PlayNextActive: true,
+			Playing:        true,
+			Duration:       42,
+			Position:       7,
+		},
+	)
 	st = adapt.Status()
 	if !st.CanNext {
 		t.Error("run current with pending temp track: CanNext = false")
@@ -555,34 +548,39 @@ func TestMediaStatusMapsPlayNextRun(t *testing.T) {
 
 	// Last temp track current, source cursor past the end (run entered
 	// from the last source track): nothing after the run.
-	setPS(a, true, player.State{
-		Queue:          []player.Track{{ID: "t1"}},
-		Index:          1,
-		PlayNext:       run,
-		PlayNextPos:    1,
-		PlayNextActive: true,
-		Playing:        true,
-	})
+	setPS(
+		a,
+		true,
+		player.State{
+			Queue:          []player.Track{{ID: "t1"}},
+			Index:          1,
+			PlayNext:       run,
+			PlayNextPos:    1,
+			PlayNextActive: true,
+			Playing:        true,
+		},
+	)
 	if st := adapt.Status(); st.CanNext {
 		t.Error("last temp track of an exhausted programme: CanNext = true")
 	}
 }
 
-// Stopping mid-run keeps publishing the interrupted temporary track —
-// PlayNextActive survives the stop even though the strict Current() gate
-// no longer reports it — mirroring how native players keep showing the
-// last track after Stop.
 func TestMediaStatusStoppedMidRunKeepsTempTrack(t *testing.T) {
+	// PlayNextActive survives the stop even though Current() no longer reports
+	// the temporary track.
 	a := newTestApp(t, config.Config{})
-	run := []player.Track{{ID: "x1", Title: "Temp One", Duration: 100}}
-	setPS(a, true, player.State{
-		Queue:          []player.Track{{ID: "t1", Title: "One"}},
-		Index:          0,
-		PlayNext:       run,
-		PlayNextPos:    0,
-		PlayNextActive: true,
-		// stopped
-	})
+	setPS(
+		a,
+		true,
+		player.State{
+			Queue:          []player.Track{{ID: "t1", Title: "One"}},
+			Index:          0,
+			PlayNext:       []player.Track{{ID: "x1", Title: "Temp One", Duration: 100}},
+			PlayNextPos:    0,
+			PlayNextActive: true,
+			// stopped
+		},
+	)
 	st := (&mediaAdapter{app: a}).Status()
 	if st.Track.ID != "x1" {
 		t.Errorf("stopped mid-run published track %q, want the interrupted temp track", st.Track.ID)

@@ -1,13 +1,8 @@
-// Track edits: the transport bar's heart and stars and every track table
-// row's heart and stars are interactive. An edit applies optimistically to
-// the session metadata and the visible table rows, is sent to the server
-// asynchronously, and reverts both when the server rejects it — unless a
-// newer edit or a newer session has since taken over, in which case the
-// stale result is dropped wholesale.
 package ui
 
 import (
 	"context"
+	"maps"
 	"time"
 
 	"chameth.com/gmusic/internal/navidrome"
@@ -54,13 +49,8 @@ func (a *App) editCurrentTrack(kind editKind, value int) {
 	a.editTrack(id, tr, kind, value, client, gen)
 }
 
-// editTableRow changes the track shown in table row i (the loved heart and
-// rating stars are clickable in every row). The optimistic application and
-// sequencing are the transport bar's: applied under the lock, sent
-// asynchronously, reverted on rejection unless a newer edit or a newer
-// session has taken over. Unlike editCurrentTrack there is no playGen gate
-// — the table exists whenever a session is live — but the same generation
-// sequencing drops an in-flight result whose session died.
+// editTableRow edits a table row's track. Unlike editCurrentTrack it has no
+// playGen gate, only the generation check.
 func (a *App) editTableRow(tr navidrome.Track, snapGen int, kind editKind, value int) {
 	a.mu.Lock()
 	client, gen := a.st.client, a.st.gen
@@ -190,9 +180,7 @@ func trackHasEditValue(tr navidrome.Track, kind editKind, value int) bool {
 // lock never observe a half-applied edit. Call with a.mu held.
 func (a *App) applyTrackEditLocked(id string, tr navidrome.Track) {
 	nextMeta := make(map[string]navidrome.Track, len(a.metaByID))
-	for key, v := range a.metaByID {
-		nextMeta[key] = v
-	}
+	maps.Copy(nextMeta, a.metaByID)
 	nextMeta[id] = tr
 	a.metaByID = nextMeta
 

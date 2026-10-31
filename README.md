@@ -7,14 +7,14 @@ browse your playlists and play them through local mpv playback in a single
 ## Features
 
 - Playlist sidebar with refresh, showing track counts and total duration
-- Track table with Title / Artist / Album — the album column folds in the
-  track's position within the album ("Wavetable #3", with a muted number) —
-  plus clickable loved hearts and star ratings, play count and duration;
-  click elsewhere on a row to play it, or hit the "+" at the end of a row
-  to queue that track to play next (a temporary run that plays before the
-  playlist resumes where it left off; listed as "In the queue" above the
-  sidebar's album art, never persisted). Wheel scrolling moves roughly one
-  row per notch. The Play button starts the loaded playlist from the top.
+- Track table with Title / Artist / Album, clickable loved hearts and star
+  ratings, play count and duration. The album column includes the track's
+  position within the album ("Wavetable #3", with a muted number). Click
+  elsewhere on a row to play it, or hit the "+" at the end of a row to
+  queue that track to play next. Queued tracks play before the playlist
+  resumes where it left off; they are listed as "In the queue" above the
+  sidebar's album art and never persisted. Wheel scrolling moves roughly
+  one row per notch. The Play button starts the loaded playlist from the top.
   Metadata comes from the server; explicit love/rating edits appear
   immediately and revert if rejected. Play counts are never bumped locally
 - Search: Ctrl+K opens a search overlay (Escape closes); typing searches
@@ -147,10 +147,9 @@ CI (Forgejo) runs `go build` and `go test` on every push.
 - The stream cache lives in `~/.cache/gmusic` and is capped at 512 MiB with
   least-recently-used eviction (the track currently playing is kept).
 - Playlists are read-only: creating, editing or reordering is left to the
-  Navidrome web UI, as is library search and the queue beyond
-  next/previous.
+  Navidrome web UI.
 - No gapless-crossfade tricks.
-- Media keys ride the session D-Bus (MPRIS); without one gmusic logs a
+- Media keys use the session D-Bus (MPRIS); without one gmusic logs a
   warning and runs without them. MPRIS support is one-way control: no
   seeking (`CanSeek` is false) and volume is published but read-only.
   Stop halts playback and reports Stopped while retaining the queue; the

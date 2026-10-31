@@ -15,11 +15,15 @@ import (
 func TestSearchTracksRequestShape(t *testing.T) {
 	var gotPath, gotMethod string
 	var gotQuery url.Values
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotPath, gotMethod = r.URL.Path, r.Method
-		gotQuery = r.URL.Query()
-		respond(t, w, okPayload())
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				gotPath, gotMethod = r.URL.Path, r.Method
+				gotQuery = r.URL.Query()
+				respond(t, w, okPayload())
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -51,26 +55,34 @@ func TestSearchTracksRequestShape(t *testing.T) {
 }
 
 func TestSearchTracksParsesSongs(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		respond(t, w, map[string]any{
-			"status":  "ok",
-			"version": apiVersion,
-			"searchResult3": map[string]any{
-				"song": []map[string]any{
-					{
-						"id": "tr-1", "title": "Nightnoise", "artist": "Artist A",
-						"album": "Album X", "duration": 201, "track": 3,
-						"playCount": 7, "userRating": 4, "starred": "2024-01-02T03:04:05Z",
-						"coverArt": "tr-1", "albumId": "al-1",
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				respond(
+					t,
+					w,
+					map[string]any{
+						"status":  "ok",
+						"version": apiVersion,
+						"searchResult3": map[string]any{
+							"song": []map[string]any{
+								{
+									"id": "tr-1", "title": "Nightnoise", "artist": "Artist A",
+									"album": "Album X", "duration": 201, "track": 3,
+									"playCount": 7, "userRating": 4, "starred": "2024-01-02T03:04:05Z",
+									"coverArt": "tr-1", "albumId": "al-1",
+								},
+								{
+									"id": "tr-2", "title": "Unrated", "artist": "Artist B",
+									"album": "Album Y", "duration": 100,
+								},
+							},
+						},
 					},
-					{
-						"id": "tr-2", "title": "Unrated", "artist": "Artist B",
-						"album": "Album Y", "duration": 100,
-					},
-				},
+				)
 			},
-		})
-	}))
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -104,32 +116,43 @@ func TestSearchTracksEmptyResults(t *testing.T) {
 		"null songs":    {"status": "ok", "version": apiVersion, "searchResult3": map[string]any{"song": nil}},
 		"empty results": {"status": "ok", "version": apiVersion, "searchResult3": map[string]any{"song": []map[string]any{}}},
 	} {
-		t.Run(name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				respond(t, w, payload)
-			}))
-			defer srv.Close()
+		t.Run(
+			name,
+			func(t *testing.T) {
+				srv := httptest.NewServer(
+					http.HandlerFunc(
+						func(w http.ResponseWriter, r *http.Request) {
+							respond(t, w, payload)
+						},
+					),
+				)
+				defer srv.Close()
 
-			c, err := New(srv.URL, testUser, testPassword)
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
-			got, err := c.SearchTracks(context.Background(), "nothing matches this", 10)
-			if err != nil {
-				t.Fatalf("SearchTracks: %v", err)
-			}
-			if len(got) != 0 {
-				t.Errorf("SearchTracks = %+v, want empty slice", got)
-			}
-		})
+				c, err := New(srv.URL, testUser, testPassword)
+				if err != nil {
+					t.Fatalf("New: %v", err)
+				}
+				got, err := c.SearchTracks(context.Background(), "nothing matches this", 10)
+				if err != nil {
+					t.Fatalf("SearchTracks: %v", err)
+				}
+				if len(got) != 0 {
+					t.Errorf("SearchTracks = %+v, want empty slice", got)
+				}
+			},
+		)
 	}
 }
 
 func TestSearchTracksRequiresQuery(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		t.Error("server must not be contacted for an empty query")
-		respond(t, w, okPayload())
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				t.Error("server must not be contacted for an empty query")
+				respond(t, w, okPayload())
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -145,10 +168,14 @@ func TestSearchTracksRequiresQuery(t *testing.T) {
 
 func TestSearchTracksCountIsBounded(t *testing.T) {
 	var gotCounts []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		gotCounts = append(gotCounts, r.URL.Query().Get("songCount"))
-		respond(t, w, okPayload())
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				gotCounts = append(gotCounts, r.URL.Query().Get("songCount"))
+				respond(t, w, okPayload())
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -167,73 +194,101 @@ func TestSearchTracksCountIsBounded(t *testing.T) {
 }
 
 func TestSearchTracksServerFailures(t *testing.T) {
-	t.Run("subsonic API error", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			respond(t, w, map[string]any{
-				"status": "failed",
-				"error":  map[string]any{"code": 70, "message": testPassword + " not found"},
-			})
-		}))
-		defer srv.Close()
+	t.Run(
+		"subsonic API error",
+		func(t *testing.T) {
+			srv := httptest.NewServer(
+				http.HandlerFunc(
+					func(w http.ResponseWriter, r *http.Request) {
+						respond(
+							t,
+							w,
+							map[string]any{
+								"status": "failed",
+								"error":  map[string]any{"code": 70, "message": testPassword + " not found"},
+							},
+						)
+					},
+				),
+			)
+			defer srv.Close()
 
-		c, err := New(srv.URL, testUser, testPassword)
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		_, err = c.SearchTracks(context.Background(), "q", 10)
-		if err == nil {
-			t.Fatal("SearchTracks against API error: got nil error, want error")
-		}
-		msg := err.Error()
-		if !strings.Contains(msg, "70") || !strings.Contains(msg, "requested data not found") {
-			t.Errorf("error %q does not carry the safe code description", msg)
-		}
-		if strings.Contains(msg, testPassword) || strings.Contains(msg, "not found\n") {
-			t.Errorf("error %q reflects server-supplied message", msg)
-		}
-	})
+			c, err := New(srv.URL, testUser, testPassword)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			_, err = c.SearchTracks(context.Background(), "q", 10)
+			if err == nil {
+				t.Fatal("SearchTracks against API error: got nil error, want error")
+			}
+			msg := err.Error()
+			if !strings.Contains(msg, "70") || !strings.Contains(msg, "requested data not found") {
+				t.Errorf("error %q does not carry the safe code description", msg)
+			}
+			if strings.Contains(msg, testPassword) || strings.Contains(msg, "not found\n") {
+				t.Errorf("error %q reflects server-supplied message", msg)
+			}
+		},
+	)
 
-	t.Run("HTTP 500", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "boom", http.StatusInternalServerError)
-		}))
-		defer srv.Close()
+	t.Run(
+		"HTTP 500",
+		func(t *testing.T) {
+			srv := httptest.NewServer(
+				http.HandlerFunc(
+					func(w http.ResponseWriter, r *http.Request) {
+						http.Error(w, "boom", http.StatusInternalServerError)
+					},
+				),
+			)
+			defer srv.Close()
 
-		c, err := New(srv.URL, testUser, testPassword)
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		_, err = c.SearchTracks(context.Background(), "q", 10)
-		if err == nil || !strings.Contains(err.Error(), "500") {
-			t.Fatalf("SearchTracks against HTTP 500 = %v, want status error", err)
-		}
-	})
+			c, err := New(srv.URL, testUser, testPassword)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			_, err = c.SearchTracks(context.Background(), "q", 10)
+			if err == nil || !strings.Contains(err.Error(), "500") {
+				t.Fatalf("SearchTracks against HTTP 500 = %v, want status error", err)
+			}
+		},
+	)
 
-	t.Run("malformed JSON", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			_, _ = w.Write([]byte("<html>not json</html>"))
-		}))
-		defer srv.Close()
+	t.Run(
+		"malformed JSON",
+		func(t *testing.T) {
+			srv := httptest.NewServer(
+				http.HandlerFunc(
+					func(w http.ResponseWriter, r *http.Request) {
+						_, _ = w.Write([]byte("<html>not json</html>"))
+					},
+				),
+			)
+			defer srv.Close()
 
-		c, err := New(srv.URL, testUser, testPassword)
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		if _, err := c.SearchTracks(context.Background(), "q", 10); err == nil {
-			t.Fatal("SearchTracks against malformed JSON: got nil error, want error")
-		}
-	})
+			c, err := New(srv.URL, testUser, testPassword)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			if _, err := c.SearchTracks(context.Background(), "q", 10); err == nil {
+				t.Fatal("SearchTracks against malformed JSON: got nil error, want error")
+			}
+		},
+	)
 }
 
-// TestSearchTracksTransportErrorHidesURLSecrets: search3 is a GET, so the
-// request URL carries the token; transport errors must never echo it.
 func TestSearchTracksTransportErrorHidesURLSecrets(t *testing.T) {
+	// search3 is a GET, so the request URL carries the token.
 	var salt, tok string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		salt, tok = q.Get("s"), q.Get("t")
-		respond(t, w, okPayload())
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				salt, tok = q.Get("s"), q.Get("t")
+				respond(t, w, okPayload())
+			},
+		),
+	)
 
 	c, err := New(srv.URL, testUser, testPassword)
 	if err != nil {
@@ -260,9 +315,13 @@ func TestSearchTracksTransportErrorHidesURLSecrets(t *testing.T) {
 }
 
 func TestSearchTracksContextCancellation(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done() // hang until the client gives up
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done() // hang until the client gives up
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -290,12 +349,15 @@ func TestSearchTracksResponseSizeLimitShared(t *testing.T) {
 	// Sanity: the search response flows through the same size-limited
 	// decoder as every other endpoint; an oversized body fails instead of
 	// exhausting memory.
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(`{"subsonic-response":{"status":"ok","searchResult3":{"song":[`))
-		pad := strings.Repeat("x", maxResponseBytes)
-		_, _ = w.Write([]byte(`{"id":"` + pad + `"}]}}`))
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"subsonic-response":{"status":"ok","searchResult3":{"song":[`))
+				_, _ = w.Write([]byte(`{"id":"` + strings.Repeat("x", maxResponseBytes) + `"}]}}`))
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -307,8 +369,6 @@ func TestSearchTracksResponseSizeLimitShared(t *testing.T) {
 	}
 }
 
-// TestSearchTracksDecodesFromRealEnvelope guards against a searchResult3
-// shape mismatch by decoding through the production envelope struct.
 func TestSearchTracksDecodesFromRealEnvelope(t *testing.T) {
 	body := `{"subsonic-response":{"status":"ok","searchResult3":{"song":[{"id":"tr-9","title":"T"}]}}}`
 	var envelope struct {

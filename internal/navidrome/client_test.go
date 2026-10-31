@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -64,16 +65,20 @@ func requireAuth(t *testing.T, q url.Values) {
 }
 
 func TestPingOK(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/rest/ping" {
-			t.Errorf("path = %q, want /rest/ping", r.URL.Path)
-		}
-		if r.Method != http.MethodGet {
-			t.Errorf("method = %q, want GET", r.Method)
-		}
-		requireAuth(t, r.URL.Query())
-		respond(t, w, okPayload())
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/rest/ping" {
+					t.Errorf("path = %q, want /rest/ping", r.URL.Path)
+				}
+				if r.Method != http.MethodGet {
+					t.Errorf("method = %q, want GET", r.Method)
+				}
+				requireAuth(t, r.URL.Query())
+				respond(t, w, okPayload())
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -87,10 +92,14 @@ func TestPingOK(t *testing.T) {
 
 func TestFreshSaltPerRequest(t *testing.T) {
 	var salts []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		salts = append(salts, r.URL.Query().Get("s"))
-		respond(t, w, okPayload())
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				salts = append(salts, r.URL.Query().Get("s"))
+				respond(t, w, okPayload())
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -113,12 +122,16 @@ func TestFreshSaltPerRequest(t *testing.T) {
 }
 
 func TestBasePathSupported(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/navidrome/rest/ping" {
-			t.Errorf("path = %q, want /navidrome/rest/ping", r.URL.Path)
-		}
-		respond(t, w, okPayload())
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/navidrome/rest/ping" {
+					t.Errorf("path = %q, want /navidrome/rest/ping", r.URL.Path)
+				}
+				respond(t, w, okPayload())
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL+"/navidrome", testUser, testPassword)
@@ -131,21 +144,29 @@ func TestBasePathSupported(t *testing.T) {
 }
 
 func TestPlaylistsSingleton(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/rest/getPlaylists" {
-			t.Errorf("path = %q, want /rest/getPlaylists", r.URL.Path)
-		}
-		requireAuth(t, r.URL.Query())
-		respond(t, w, map[string]any{
-			"status":  "ok",
-			"version": apiVersion,
-			"playlists": map[string]any{
-				"playlist": []map[string]any{
-					{"id": "pl-1", "name": "Favourites", "songCount": 12, "duration": 3600},
-				},
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/rest/getPlaylists" {
+					t.Errorf("path = %q, want /rest/getPlaylists", r.URL.Path)
+				}
+				requireAuth(t, r.URL.Query())
+				respond(
+					t,
+					w,
+					map[string]any{
+						"status":  "ok",
+						"version": apiVersion,
+						"playlists": map[string]any{
+							"playlist": []map[string]any{
+								{"id": "pl-1", "name": "Favourites", "songCount": 12, "duration": 3600},
+							},
+						},
+					},
+				)
 			},
-		})
-	}))
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -163,10 +184,14 @@ func TestPlaylistsSingleton(t *testing.T) {
 }
 
 func TestPlaylistsEmpty(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		// Server omits the playlists key entirely when there are none.
-		respond(t, w, okPayload())
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				// Server omits the playlists key entirely when there are none.
+				respond(t, w, okPayload())
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -196,37 +221,44 @@ func TestPlaylistTracksSingletonAndEmpty(t *testing.T) {
 			"playlist": map[string]any{"id": "pl-1", "name": "Empty"},
 		},
 	} {
-		t.Run(name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/rest/getPlaylist" {
-					t.Errorf("path = %q, want /rest/getPlaylist", r.URL.Path)
-				}
-				q := r.URL.Query()
-				requireAuth(t, q)
-				if got, want := q.Get("id"), "pl-1"; got != want {
-					t.Errorf("id = %q, want %q", got, want)
-				}
-				respond(t, w, payload)
-			}))
-			defer srv.Close()
+		t.Run(
+			name,
+			func(t *testing.T) {
+				srv := httptest.NewServer(
+					http.HandlerFunc(
+						func(w http.ResponseWriter, r *http.Request) {
+							if r.URL.Path != "/rest/getPlaylist" {
+								t.Errorf("path = %q, want /rest/getPlaylist", r.URL.Path)
+							}
+							q := r.URL.Query()
+							requireAuth(t, q)
+							if got, want := q.Get("id"), "pl-1"; got != want {
+								t.Errorf("id = %q, want %q", got, want)
+							}
+							respond(t, w, payload)
+						},
+					),
+				)
+				defer srv.Close()
 
-			c, err := New(srv.URL, testUser, testPassword)
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
-			got, err := c.Playlist(context.Background(), "pl-1")
-			if err != nil {
-				t.Fatalf("Playlist: %v", err)
-			}
-			if name == "singleton" {
-				want := Track{ID: "tr-1", Title: "Song B", Artist: "Artist A", Album: "Album X", Duration: 201}
-				if len(got) != 1 || got[0] != want {
-					t.Errorf("Playlist = %+v, want [%+v]", got, want)
+				c, err := New(srv.URL, testUser, testPassword)
+				if err != nil {
+					t.Fatalf("New: %v", err)
 				}
-			} else if len(got) != 0 {
-				t.Errorf("Playlist = %+v, want empty slice", got)
-			}
-		})
+				got, err := c.Playlist(context.Background(), "pl-1")
+				if err != nil {
+					t.Fatalf("Playlist: %v", err)
+				}
+				if name == "singleton" {
+					want := Track{ID: "tr-1", Title: "Song B", Artist: "Artist A", Album: "Album X", Duration: 201}
+					if len(got) != 1 || got[0] != want {
+						t.Errorf("Playlist = %+v, want [%+v]", got, want)
+					}
+				} else if len(got) != 0 {
+					t.Errorf("Playlist = %+v, want empty slice", got)
+				}
+			},
+		)
 	}
 }
 
@@ -301,22 +333,25 @@ func TestNewRejectsBadURLs(t *testing.T) {
 		{"bare host", "music.example.com", "scheme"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			c, err := New(tc.serverURL, testUser, testPassword)
-			if err == nil {
-				t.Fatalf("New(%q): got nil error, want error", tc.serverURL)
-			}
-			if c != nil {
-				t.Error("New returned non-nil client alongside error")
-			}
-			if !strings.Contains(err.Error(), tc.wantErr) {
-				t.Errorf("error %q does not mention %q", err.Error(), tc.wantErr)
-			}
-			// Secrets must never leak through construction errors.
-			if strings.Contains(err.Error(), testPassword) {
-				t.Errorf("error %q contains password", err.Error())
-			}
-		})
+		t.Run(
+			tc.name,
+			func(t *testing.T) {
+				c, err := New(tc.serverURL, testUser, testPassword)
+				if err == nil {
+					t.Fatalf("New(%q): got nil error, want error", tc.serverURL)
+				}
+				if c != nil {
+					t.Error("New returned non-nil client alongside error")
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("error %q does not mention %q", err.Error(), tc.wantErr)
+				}
+				// Secrets must never leak through construction errors.
+				if strings.Contains(err.Error(), testPassword) {
+					t.Errorf("error %q contains password", err.Error())
+				}
+			},
+		)
 	}
 }
 
@@ -335,88 +370,124 @@ func TestNewStripsEmbeddedCredentials(t *testing.T) {
 }
 
 func TestServerFailures(t *testing.T) {
-	t.Run("HTTP 500", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			http.Error(w, "boom", http.StatusInternalServerError)
-		}))
-		defer srv.Close()
+	t.Run(
+		"HTTP 500",
+		func(t *testing.T) {
+			srv := httptest.NewServer(
+				http.HandlerFunc(
+					func(w http.ResponseWriter, r *http.Request) {
+						http.Error(w, "boom", http.StatusInternalServerError)
+					},
+				),
+			)
+			defer srv.Close()
 
-		c, err := New(srv.URL, testUser, testPassword)
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		err = c.Ping(context.Background())
-		if err == nil {
-			t.Fatal("Ping against HTTP 500: got nil error, want error")
-		}
-		if !strings.Contains(err.Error(), "500") {
-			t.Errorf("error %q does not mention status 500", err.Error())
-		}
-	})
+			c, err := New(srv.URL, testUser, testPassword)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			err = c.Ping(context.Background())
+			if err == nil {
+				t.Fatal("Ping against HTTP 500: got nil error, want error")
+			}
+			if !strings.Contains(err.Error(), "500") {
+				t.Errorf("error %q does not mention status 500", err.Error())
+			}
+		},
+	)
 
-	t.Run("subsonic API error", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			respond(t, w, map[string]any{
-				"status": "failed",
-				"error":  map[string]any{"code": 40, "message": "Wrong credentials"},
-			})
-		}))
-		defer srv.Close()
+	t.Run(
+		"subsonic API error",
+		func(t *testing.T) {
+			srv := httptest.NewServer(
+				http.HandlerFunc(
+					func(w http.ResponseWriter, r *http.Request) {
+						respond(
+							t,
+							w,
+							map[string]any{
+								"status": "failed",
+								"error":  map[string]any{"code": 40, "message": "Wrong credentials"},
+							},
+						)
+					},
+				),
+			)
+			defer srv.Close()
 
-		c, err := New(srv.URL, testUser, testPassword)
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		_, err = c.Playlists(context.Background())
-		if err == nil {
-			t.Fatal("Playlists against API error: got nil error, want error")
-		}
-		if !strings.Contains(err.Error(), "40") || !strings.Contains(err.Error(), "wrong username or password") {
-			t.Errorf("error %q does not mention code 40 with its safe description", err.Error())
-		}
-		if strings.Contains(err.Error(), "Wrong credentials") {
-			t.Errorf("error %q reflects server-supplied message", err.Error())
-		}
-		if strings.Contains(err.Error(), testPassword) {
-			t.Errorf("error %q contains password", err.Error())
-		}
-	})
+			c, err := New(srv.URL, testUser, testPassword)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			_, err = c.Playlists(context.Background())
+			if err == nil {
+				t.Fatal("Playlists against API error: got nil error, want error")
+			}
+			if !strings.Contains(err.Error(), "40") || !strings.Contains(err.Error(), "wrong username or password") {
+				t.Errorf("error %q does not mention code 40 with its safe description", err.Error())
+			}
+			if strings.Contains(err.Error(), "Wrong credentials") {
+				t.Errorf("error %q reflects server-supplied message", err.Error())
+			}
+			if strings.Contains(err.Error(), testPassword) {
+				t.Errorf("error %q contains password", err.Error())
+			}
+		},
+	)
 
-	t.Run("malformed JSON", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Write([]byte("<html>not json</html>"))
-		}))
-		defer srv.Close()
+	t.Run(
+		"malformed JSON",
+		func(t *testing.T) {
+			srv := httptest.NewServer(
+				http.HandlerFunc(
+					func(w http.ResponseWriter, r *http.Request) {
+						w.Write([]byte("<html>not json</html>"))
+					},
+				),
+			)
+			defer srv.Close()
 
-		c, err := New(srv.URL, testUser, testPassword)
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		if _, err := c.Playlist(context.Background(), "pl-1"); err == nil {
-			t.Fatal("Playlist against malformed JSON: got nil error, want error")
-		}
-	})
+			c, err := New(srv.URL, testUser, testPassword)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			if _, err := c.Playlist(context.Background(), "pl-1"); err == nil {
+				t.Fatal("Playlist against malformed JSON: got nil error, want error")
+			}
+		},
+	)
 
-	t.Run("ok status without payload", func(t *testing.T) {
-		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Write([]byte(`{"subsonic-response":{"status":"od"}}`))
-		}))
-		defer srv.Close()
+	t.Run(
+		"ok status without payload",
+		func(t *testing.T) {
+			srv := httptest.NewServer(
+				http.HandlerFunc(
+					func(w http.ResponseWriter, r *http.Request) {
+						w.Write([]byte(`{"subsonic-response":{"status":"od"}}`))
+					},
+				),
+			)
+			defer srv.Close()
 
-		c, err := New(srv.URL, testUser, testPassword)
-		if err != nil {
-			t.Fatalf("New: %v", err)
-		}
-		if _, err := c.Playlists(context.Background()); err == nil {
-			t.Fatal("Playlists with unexpected status: got nil error, want error")
-		}
-	})
+			c, err := New(srv.URL, testUser, testPassword)
+			if err != nil {
+				t.Fatalf("New: %v", err)
+			}
+			if _, err := c.Playlists(context.Background()); err == nil {
+				t.Fatal("Playlists with unexpected status: got nil error, want error")
+			}
+		},
+	)
 }
 
 func TestContextCancellation(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done() // hang until the client gives up
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done() // hang until the client gives up
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -440,17 +511,18 @@ func TestContextCancellation(t *testing.T) {
 	}
 }
 
-// TestNetworkErrorHidesURLSecrets is a regression test: http.Client.Do
-// returns *url.Error values whose message embeds the full request URL,
-// including the u, t and s auth parameters. The client must not pass that
-// error text through to callers.
 func TestNetworkErrorHidesURLSecrets(t *testing.T) {
+	// http.Client.Do errors embed the full request URL, auth parameters included.
 	var salt, tok string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		q := r.URL.Query()
-		salt, tok = q.Get("s"), q.Get("t")
-		respond(t, w, okPayload())
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				salt, tok = q.Get("s"), q.Get("t")
+				respond(t, w, okPayload())
+			},
+		),
+	)
 
 	c, err := New(srv.URL, testUser, testPassword)
 	if err != nil {
@@ -477,9 +549,13 @@ func TestNetworkErrorHidesURLSecrets(t *testing.T) {
 }
 
 func TestContextTimeoutPreservesDeadlineExceeded(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done() // hang until the client gives up
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done() // hang until the client gives up
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -500,12 +576,15 @@ func TestContextTimeoutPreservesDeadlineExceeded(t *testing.T) {
 	}
 }
 
-// TestClientTimeoutPreservesDeadlineExceeded exercises the http.Client
-// timeout path (a net.Error timeout rather than an expired context).
 func TestClientTimeoutPreservesDeadlineExceeded(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		<-r.Context().Done() // hang until the client gives up
-	}))
+	// A client timeout is a net.Error, not an expired context.
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				<-r.Context().Done() // hang until the client gives up
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -525,23 +604,25 @@ func TestClientTimeoutPreservesDeadlineExceeded(t *testing.T) {
 	}
 }
 
-// TestHTTPStatusReasonPhraseDropped checks that the server-controlled reason
-// phrase is not copied into errors — a hostile server could reflect the
-// request credentials back through it.
 func TestHTTPStatusReasonPhraseDropped(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hj, ok := w.(http.Hijacker)
-		if !ok {
-			t.Fatal("response does not support hijacking")
-		}
-		conn, _, err := hj.Hijack()
-		if err != nil {
-			t.Fatalf("hijack: %v", err)
-		}
-		defer conn.Close()
-		// Raw status line carrying a hostile reason phrase.
-		fmt.Fprintf(conn, "HTTP/1.1 500 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", testPassword)
-	}))
+	// A hostile server could reflect credentials back through the reason phrase.
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				hj, ok := w.(http.Hijacker)
+				if !ok {
+					t.Fatal("response does not support hijacking")
+				}
+				conn, _, err := hj.Hijack()
+				if err != nil {
+					t.Fatalf("hijack: %v", err)
+				}
+				defer conn.Close()
+				// Raw status line with a hostile reason phrase.
+				fmt.Fprintf(conn, "HTTP/1.1 500 %s\r\nContent-Length: 0\r\nConnection: close\r\n\r\n", testPassword)
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -560,52 +641,58 @@ func TestHTTPStatusReasonPhraseDropped(t *testing.T) {
 	}
 }
 
-// TestServerErrorDoesNotReflectServerText checks that Subsonic error
-// messages — arbitrary server-controlled text — never reach the error
-// returned to callers, whether or not the code is a known one.
 func TestServerErrorDoesNotReflectServerText(t *testing.T) {
 	malicious := testPassword + ` <script>alert(1)</script>`
 	for name, code := range map[string]int{"mapped": 40, "unmapped": 12345} {
-		t.Run(name, func(t *testing.T) {
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				respond(t, w, map[string]any{
-					"status": "failed",
-					"error":  map[string]any{"code": code, "message": malicious},
-				})
-			}))
-			defer srv.Close()
+		t.Run(
+			name,
+			func(t *testing.T) {
+				srv := httptest.NewServer(
+					http.HandlerFunc(
+						func(w http.ResponseWriter, r *http.Request) {
+							respond(
+								t,
+								w,
+								map[string]any{
+									"status": "failed",
+									"error":  map[string]any{"code": code, "message": malicious},
+								},
+							)
+						},
+					),
+				)
+				defer srv.Close()
 
-			c, err := New(srv.URL, testUser, testPassword)
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
-			_, err = c.Playlists(context.Background())
-			if err == nil {
-				t.Fatal("Playlists against hostile API error: got nil error, want error")
-			}
-			msg := err.Error()
-			if strings.Contains(msg, testPassword) || strings.Contains(msg, "script") {
-				t.Errorf("error %q reflects server-supplied message", msg)
-			}
-			if !strings.Contains(msg, fmt.Sprintf("%d", code)) {
-				t.Errorf("error %q does not mention numeric code %d", msg, code)
-			}
-			switch name {
-			case "mapped":
-				if !strings.Contains(msg, "wrong username or password") {
-					t.Errorf("error %q missing safe mapping for code 40", msg)
+				c, err := New(srv.URL, testUser, testPassword)
+				if err != nil {
+					t.Fatalf("New: %v", err)
 				}
-			case "unmapped":
-				if !strings.Contains(msg, "unknown error") {
-					t.Errorf("error %q missing generic description for unmapped code", msg)
+				_, err = c.Playlists(context.Background())
+				if err == nil {
+					t.Fatal("Playlists against hostile API error: got nil error, want error")
 				}
-			}
-		})
+				msg := err.Error()
+				if strings.Contains(msg, testPassword) || strings.Contains(msg, "script") {
+					t.Errorf("error %q reflects server-supplied message", msg)
+				}
+				if !strings.Contains(msg, strconv.Itoa(code)) {
+					t.Errorf("error %q does not mention numeric code %d", msg, code)
+				}
+				switch name {
+				case "mapped":
+					if !strings.Contains(msg, "wrong username or password") {
+						t.Errorf("error %q missing safe mapping for code 40", msg)
+					}
+				case "unmapped":
+					if !strings.Contains(msg, "unknown error") {
+						t.Errorf("error %q missing generic description for unmapped code", msg)
+					}
+				}
+			},
+		)
 	}
 }
 
-// TestSubsonicErrorNameMapping locks in the safe descriptions for every
-// code defined by the Subsonic API so a scrambled table cannot slip through.
 func TestSubsonicErrorNameMapping(t *testing.T) {
 	cases := map[int]string{
 		0:  "generic error",
@@ -627,9 +714,13 @@ func TestSubsonicErrorNameMapping(t *testing.T) {
 }
 
 func TestFailureStatusNotEchoed(t *testing.T) {
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		respond(t, w, map[string]any{"status": "bogus " + testPassword})
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				respond(t, w, map[string]any{"status": "bogus " + testPassword})
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)

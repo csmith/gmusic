@@ -1,10 +1,3 @@
-// Window title: a play/pause marker plus the current track's name and
-// artist while the player has a current track — a temporary play-next
-// track when that is what plays — and the plain app name when the player
-// is idle or stopped. Titles are computed from player snapshots in
-// watchPlayer and applied through app.Window.Option, which is safe from
-// any goroutine (like Invalidate); the last applied title is remembered so
-// the window manager is not repainted at snapshot rate.
 package ui
 
 import (
@@ -16,7 +9,6 @@ import (
 // windowTitleDefault is the idle title: just the app.
 const windowTitleDefault = "gmusic"
 
-// Title markers are the play/pause emoji, spaced from the track name.
 const (
 	titleMarkPlay  = "\u25B6 " // ▶
 	titleMarkPause = "\u23F8 " // ⏸

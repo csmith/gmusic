@@ -20,16 +20,20 @@ func TestTrackListPreservesHeaderWidth(t *testing.T) {
 			t.Fatalf("scrollbar width %d exceeds table gutter %d", got, gutter)
 		}
 		rows := 0
-		list.Layout(gtx, 50, func(row layout.Context, _ int) layout.Dimensions {
-			rows++
-			// The header receives the full width from layoutTracks. Check
-			// the actual material.List wrapper, which normally reserves a
-			// scrollbar strip before invoking the row widget.
-			if row.Constraints.Max.X != width {
-				t.Errorf("row width = %d, header width = %d", row.Constraints.Max.X, width)
-			}
-			return layout.Dimensions{Size: image.Pt(row.Constraints.Max.X, 40)}
-		})
+		list.Layout(
+			gtx,
+			50,
+			func(row layout.Context, _ int) layout.Dimensions {
+				rows++
+				// The header receives the full width from layoutTracks. Check
+				// the actual material.List wrapper, which normally reserves a
+				// scrollbar strip before invoking the row widget.
+				if row.Constraints.Max.X != width {
+					t.Errorf("row width = %d, header width = %d", row.Constraints.Max.X, width)
+				}
+				return layout.Dimensions{Size: image.Pt(row.Constraints.Max.X, 40)}
+			},
+		)
 		if rows == 0 {
 			t.Fatal("list did not lay out any rows")
 		}

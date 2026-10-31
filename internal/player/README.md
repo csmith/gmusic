@@ -80,20 +80,18 @@ exactly like `SetVolume` — 0 means muted and survives restarts.
   playback and `--cache-secs` defaults to ~100 hours, so the effective target
   is the max of the two) and memory-capped at 64MiB fwd / 32MiB back; 64MiB
   holds 300s of even lossless audio, so the byte bound stays the cap.
-- **Privacy**: mpv stdout/stderr discarded; IPC socket lives in
-  `XDG_RUNTIME_DIR` (fallback: private 0700 temp dir) and is chmod 0600;
-  errors sanitized everywhere (no `%w` of `*url.Error` or raw mpv strings);
-  transport and resolver errors (`dial tcp: lookup host: …`) are redacted
-  too.
+- **Privacy**: mpv stdout/stderr are discarded. The IPC socket lives in
+  `XDG_RUNTIME_DIR` (fallback: private 0700 temp dir) and is chmod 0600.
+  Errors are sanitized everywhere: no `%w` of `*url.Error` or raw mpv
+  strings, and transport/resolver errors (`dial tcp: lookup host: …`) are
+  redacted too.
 
 ## Tests
 
 - `go test -race ./internal/player` — unit tests use a fake mpv (in-memory
-  `net.Pipe` IPC + scripted events) plus httptest servers: lifecycle, pause
-  toggle, volume clamp, EOF/stop/error semantics, duplicate-eof and
-  eof-during-load guards, sanitization, coalesced updates, crash handling,
-  close cleanup, concurrent API stress under `-race`, cache keys, eviction
-  bounds, retries, size bound, cancellation, cache-hit transitions.
+  `net.Pipe` IPC + scripted events) plus httptest servers. They cover
+  playback semantics (e.g. EOF/stop/error handling), sanitization, crash
+  handling, concurrent API stress and the prefetch cache.
 - Real-mpv integration smoke tests (`integration_test.go`, auto-skip when no
   mpv; `GMUSIC_TEST_MPV` overrides binary, `-short` skips): generated WAVs
   served over httptest with `--ao=null` injected through the seams.

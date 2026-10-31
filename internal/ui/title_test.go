@@ -10,7 +10,7 @@ import (
 // tempRunState builds a snapshot-shaped state: a two-track source queue
 // parked at index 1 with a two-track play-next run whose first track is
 // current.
-func tempRunState(playing, paused bool) player.State {
+func tempRunState(playing bool) player.State {
 	return player.State{
 		Queue: []player.Track{
 			{ID: "t1", Title: "One", Artist: "Duo"},
@@ -24,7 +24,6 @@ func tempRunState(playing, paused bool) player.State {
 		PlayNextPos:    0,
 		PlayNextActive: true,
 		Playing:        playing,
-		Paused:         paused,
 	}
 }
 
@@ -68,11 +67,11 @@ func TestWindowTitle(t *testing.T) {
 	}
 
 	// While a temporary play-next track is current, it is the one named.
-	if got := windowTitle(tempRunState(true, false)); got != "▶ Temp One — Guest" {
+	if got := windowTitle(tempRunState(true)); got != "▶ Temp One — Guest" {
 		t.Errorf("windowTitle(temp current) = %q, want %q", got, "▶ Temp One — Guest")
 	}
 	// A stopped mid-run state has no current track: plain name.
-	if got := windowTitle(tempRunState(false, false)); got != "gmusic" {
+	if got := windowTitle(tempRunState(false)); got != "gmusic" {
 		t.Errorf("windowTitle(stopped mid-run) = %q, want %q", got, "gmusic")
 	}
 
@@ -89,14 +88,14 @@ func TestApplyTitleRecordsAndSkipsUnchanged(t *testing.T) {
 		t.Fatal("test apps must not own a window")
 	}
 
-	a.applyTitle(tempRunState(true, false))
+	a.applyTitle(tempRunState(true))
 	if got := a.windowTitle; got != "▶ Temp One — Guest" {
 		t.Fatalf("windowTitle after apply = %q, want the temp track title", got)
 	}
 
 	// The same state again: the title is unchanged, and (with no window)
 	// applying it stays a harmless no-op.
-	a.applyTitle(tempRunState(true, false))
+	a.applyTitle(tempRunState(true))
 	if got := a.windowTitle; got != "▶ Temp One — Guest" {
 		t.Errorf("windowTitle after repeat = %q, want unchanged", got)
 	}

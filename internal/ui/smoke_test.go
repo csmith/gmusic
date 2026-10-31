@@ -15,20 +15,18 @@ import (
 	"chameth.com/gmusic/internal/navidrome"
 )
 
-// TestXvfbVisualSmoke renders the real window against a real display so the
-// actual painted result — not just layout math — can be inspected. It is a
-// no-op in CI: it only runs when both a display is reachable and
-// GMUSIC_XVFB_SMOKE holds the number of seconds to stay open, e.g.
-//
-//	Xvfb :77 -screen 0 1280x800x24 &
-//	DISPLAY=:77 GMUSIC_XVFB_SMOKE=10 go test ./internal/ui -run TestXvfbVisualSmoke &
-//	sleep 2; DISPLAY=:77 import -window root /tmp/shot-form.png
-//	sleep 6; DISPLAY=:77 import -window root /tmp/shot-online.png
-//
-// The first seconds show the first-run form; the remainder shows the online
-// browser with a populated table, sidebar art placeholder and a playing
-// track whose loved/rating metadata lights up the transport controls.
 func TestXvfbVisualSmoke(t *testing.T) {
+	// Renders the real window on a real display so the painted result can be
+	// inspected. It runs only with a display and GMUSIC_XVFB_SMOKE set to the
+	// seconds to stay open, e.g.
+	//
+	//	Xvfb :77 -screen 0 1280x800x24 &
+	//	DISPLAY=:77 GMUSIC_XVFB_SMOKE=10 go test ./internal/ui -run TestXvfbVisualSmoke &
+	//	sleep 2; DISPLAY=:77 import -window root /tmp/shot-form.png
+	//	sleep 6; DISPLAY=:77 import -window root /tmp/shot-online.png
+	//
+	// The first seconds show the first-run form, then the online browser with
+	// a playing track.
 	secs, err := strconv.Atoi(os.Getenv("GMUSIC_XVFB_SMOKE"))
 	if err != nil || secs < 4 || os.Getenv("DISPLAY") == "" {
 		t.Skip("set GMUSIC_XVFB_SMOKE=<seconds> plus DISPLAY to run the visual smoke")

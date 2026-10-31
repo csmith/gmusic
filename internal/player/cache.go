@@ -128,10 +128,9 @@ func (c *audioCache) setActive(key string) {
 	c.mu.Unlock()
 }
 
-// newTmpFile creates a unique temporary file for an in-progress download.
-func (c *audioCache) newTmpFile(key string) (string, error) {
-	name := key + ".part-" + randHex(6)
-	return filepath.Join(c.tmpDir, name), nil
+// newTmpFile returns a unique temporary path for an in-progress download.
+func (c *audioCache) newTmpFile(key string) string {
+	return filepath.Join(c.tmpDir, key+".part-"+randHex(6))
 }
 
 // finalize atomically moves a fully downloaded temporary file into the cache
@@ -175,12 +174,15 @@ func (c *audioCache) evictLocked() {
 		if err != nil {
 			continue
 		}
-		items = append(items, item{
-			path: filepath.Join(c.filesDir, e.Name()),
-			key:  e.Name(),
-			size: info.Size(),
-			mod:  info.ModTime(),
-		})
+		items = append(
+			items,
+			item{
+				path: filepath.Join(c.filesDir, e.Name()),
+				key:  e.Name(),
+				size: info.Size(),
+				mod:  info.ModTime(),
+			},
+		)
 		total += info.Size()
 	}
 	if total <= c.maxTotal {

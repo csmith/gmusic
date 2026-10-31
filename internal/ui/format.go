@@ -62,9 +62,8 @@ func clamp01(v float64) float64 {
 	return v
 }
 
-// sliderToVolume maps the volume slider's 0..1 value onto the 0..100 scale
-// shared by the config, the player and mpv itself, rounded to a tenth so a
-// float32 slider step never persists as 69.9999988079071.
+// sliderToVolume maps the slider's 0..1 onto 0..100, rounded to a tenth so
+// float32 noise never persists.
 func sliderToVolume(v float32) float64 {
 	return math.Round(clamp01(float64(v))*1000) / 10
 }

@@ -1,32 +1,9 @@
 //go:build linux
 
-// Package singleinstance keeps one gmusic window alive per OS user. The
-// first launch claims an exclusive file lock and listens on a private unix
-// socket; later launches detect the held lock, ask the running window to
-// raise itself over that socket and exit — before any config is read or
-// playback is set up.
-//
-// Ownership rests entirely on a kernel flock (LOCK_EX|LOCK_NB) on a lock
-// file in the user's runtime directory ($XDG_RUNTIME_DIR/gmusic, falling
-// back to the private config directory). The kernel releases the lock when
-// the owning process exits for any reason — clean shutdown, os.Exit or a
-// crash — so a dead instance can never keep the next launch out, and two
-// simultaneous launches resolve atomically to exactly one owner.
-//
-// Activation rides a unix socket next to the lock file. The socket file can
-// outlive a crash, but only the lock owner ever listens on or unlinks it,
-// so any file found after the lock was taken is provably stale and safe to
-// remove. A second launch holding no lock never touches the filesystem: it
-// only connects, with a bounded wait, and treats a connect failure as
-// "could not signal the running instance".
-//
-// The lock file itself is deliberately never removed. Unlinking a lock
-// file races with flocks held on the original inode (another process could
-// end up owning the lock on a file that no longer names this session); a
-// leftover zero-byte file is harmless.
 package singleinstance
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -63,9 +40,10 @@ const (
 	activationQueue = 8
 )
 
-// Instance is the session owned by the first launch. Keep it for the
-// process lifetime: the kernel releases the lock when the process exits,
-// however it exits. Close is optional and idempotent.
+// Instance is the session owned by the first launch: an exclusive flock on
+// a lock file, plus a unix socket later launches use to request a raise.
+// Keep it for the process lifetime; the kernel releases the lock however
+// the process exits. Close is optional and idempotent.
 type Instance struct {
 	// lock is held open with an exclusive flock for the process lifetime.
 	lock *os.File
@@ -74,10 +52,8 @@ type Instance struct {
 	activations chan struct{}
 }
 
-// Acquire claims the per-user single-instance session. It returns
-// (instance, nil) for the owner, or (nil, ErrActive) when another live
-// instance already owns it. Any other error means the session could not be
-// established at all.
+// Acquire claims the per-user session, returning ErrActive when another
+// live instance owns it.
 func Acquire() (*Instance, error) {
 	dir, err := sessionDir()
 	if err != nil {
@@ -86,10 +62,8 @@ func Acquire() (*Instance, error) {
 	return acquireAt(dir)
 }
 
-// Notify asks a running instance to raise its window and waits at most
-// wait for the request to be delivered and acknowledged. It reports an
-// error when there is nothing to notify, or the running instance could not
-// be reached in time.
+// Notify asks the running instance to raise its window, waiting at most
+// wait for an acknowledgement.
 func Notify(wait time.Duration) error {
 	dir, err := sessionDir()
 	if err != nil {
@@ -98,10 +72,8 @@ func Notify(wait time.Duration) error {
 	return notifyAt(dir, wait)
 }
 
-// Activations receives one value per activation request accepted from
-// second launches. Requests arriving before the consumer starts (or after
-// it stops) coalesce into the buffered channel; the channel is never
-// closed. It returns nil on platforms without activation support.
+// Activations receives one value per accepted raise request. Unconsumed
+// requests coalesce; the channel is never closed.
 func (i *Instance) Activations() <-chan struct{} {
 	if i == nil {
 		return nil
@@ -109,10 +81,10 @@ func (i *Instance) Activations() <-chan struct{} {
 	return i.activations
 }
 
-// Close stops serving activation requests, removes the socket and releases
-// the lock. It never runs on the app's normal exit path (the UI exits via
-// os.Exit), which is safe: the kernel drops the lock on any exit and the
-// next owner reclaims a leftover socket under the lock.
+// Close stops serving, removes the socket and releases the lock. The app
+// normally exits without calling it, which is safe: the kernel drops the
+// lock and the next owner reclaims the socket. The lock file is never
+// removed, as unlinking it races with flocks held on the old inode.
 func (i *Instance) Close() {
 	if i == nil {
 		return
@@ -186,7 +158,7 @@ func (i *Instance) listenAt(dir string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return fmt.Errorf("singleinstance: remove stale socket: %w", err)
 	}
-	ln, err := net.Listen("unix", path)
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", path)
 	if err != nil {
 		return fmt.Errorf("singleinstance: listen: %w", err)
 	}
@@ -215,8 +187,7 @@ func (i *Instance) serve() {
 // under a deadline so a silent peer cannot hold resources.
 func (i *Instance) handle(conn net.Conn) {
 	defer conn.Close()
-	deadline := time.Now().Add(commandTimeout)
-	conn.SetDeadline(deadline)
+	conn.SetDeadline(time.Now().Add(commandTimeout))
 
 	cmd, err := readCommand(conn)
 	if err != nil {
@@ -268,7 +239,7 @@ func notifyAt(dir string, wait time.Duration) error {
 		return fmt.Errorf("singleinstance: read reply: %w", err)
 	}
 	if reply != replyOK {
-		return fmt.Errorf("singleinstance: running instance rejected the request")
+		return errors.New("singleinstance: running instance rejected the request")
 	}
 	return nil
 }

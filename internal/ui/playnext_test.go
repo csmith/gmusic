@@ -1,9 +1,3 @@
-// Play-next regression tests: the handover-time guards in applyPlayNext —
-// a queued append is rejected after an intervening Play/Cue, a new session
-// never extends a programme it does not own, a queued-only programme is
-// established as the live session's own, and shutdown stops the pump — plus
-// the metadata rule that ad-hoc session inserts never overwrite authoritative
-// entries the session already holds.
 package ui
 
 import (
@@ -85,14 +79,18 @@ func TestQueueNextRejectedAfterInterveningPlay(t *testing.T) {
 	// parked append had just extended — and the second append must then be
 	// rejected as stale rather than landing on the new programme.
 	close(gate)
-	waitFor(t, "play handover landed", func() bool {
-		select {
-		case <-playHands:
-			return true
-		default:
-			return false
-		}
-	})
+	waitFor(
+		t,
+		"play handover landed",
+		func() bool {
+			select {
+			case <-playHands:
+				return true
+			default:
+				return false
+			}
+		},
+	)
 	// The pump decides the second append right after the parked one
 	// returns; a rejected append never reaches the handover seam, so only
 	// a settle wait can prove the negative.
@@ -107,7 +105,10 @@ func TestQueueNextRejectedAfterInterveningPlay(t *testing.T) {
 		return append([]string(nil), log...)
 	}()
 	if len(got) != 2 || got[0] != "pn1" || got[1] != "play" {
-		t.Fatalf("handover order = %v, want [pn1 play] (play serialized behind the parked append, stale append never handed over)", got)
+		t.Fatalf(
+			"handover order = %v, want [pn1 play] (play serialized behind the parked append, stale append never handed over)",
+			got,
+		)
 	}
 	a.mu.Lock()
 	playGen, playPlaylist, playSeq := a.st.playGen, a.st.playPlaylist, a.playSeq
@@ -255,10 +256,13 @@ func TestQueueNextPreservesKnownMetadata(t *testing.T) {
 		close(done)
 		return nil
 	}
-	a.queueTracksNext([]navidrome.Track{
-		{ID: "t1", Title: "One", Rating: 0}, // stale search snapshot
-		{ID: "t2", Title: "Two"},            // unknown to the session
-	}, 1)
+	a.queueTracksNext(
+		[]navidrome.Track{
+			{ID: "t1", Title: "One", Rating: 0}, // stale search snapshot
+			{ID: "t2", Title: "Two"},            // unknown to the session
+		},
+		1,
+	)
 	<-done
 
 	a.mu.Lock()

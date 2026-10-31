@@ -40,7 +40,7 @@ func (c *Client) CoverArt(ctx context.Context, id string, size int) (image.Image
 	if err != nil {
 		// Unreachable for the URLs built here; never wrap the *url.Error,
 		// which embeds the authenticated URL.
-		return nil, fmt.Errorf("navidrome: build getCoverArt request")
+		return nil, errors.New("navidrome: build getCoverArt request")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {

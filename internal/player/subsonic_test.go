@@ -14,9 +14,13 @@ import (
 	"time"
 )
 
+const navidromeMissingFileMessage = "Internal Server Error: " +
+	"open /music/music/3OH!3/Streets of Gold/13 See You Go.flac: no such file or directory"
+
 // navidromeMissingFileEnvelope is the real-world shape the server returns
 // for a track whose file vanished from disk.
-const navidromeMissingFileEnvelope = `{"subsonic-response":{"status":"failed","error":{"code":0,"message":"Internal Server Error: open /music/music/3OH!3/Streets of Gold/13 See You Go.flac: no such file or directory"}}}`
+const navidromeMissingFileEnvelope = `{"subsonic-response":{"status":"failed","error":{"code":0,"message":"` +
+	navidromeMissingFileMessage + `"}}}`
 
 func TestSubsonicFailureMessageParsing(t *testing.T) {
 	tests := []struct {
@@ -28,7 +32,7 @@ func TestSubsonicFailureMessageParsing(t *testing.T) {
 		{
 			name:    "navidrome missing file",
 			body:    navidromeMissingFileEnvelope,
-			wantMsg: "Internal Server Error: open /music/music/3OH!3/Streets of Gold/13 See You Go.flac: no such file or directory",
+			wantMsg: navidromeMissingFileMessage,
 			wantOK:  true,
 		},
 		{
@@ -88,15 +92,18 @@ func TestSubsonicFailureMessageParsing(t *testing.T) {
 		},
 	}
 	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			msg, ok := subsonicFailureMessage([]byte(tt.body))
-			if ok != tt.wantOK {
-				t.Fatalf("ok = %v, want %v (msg=%q)", ok, tt.wantOK, msg)
-			}
-			if ok && msg != tt.wantMsg {
-				t.Errorf("msg = %q, want %q", msg, tt.wantMsg)
-			}
-		})
+		t.Run(
+			tt.name,
+			func(t *testing.T) {
+				msg, ok := subsonicFailureMessage([]byte(tt.body))
+				if ok != tt.wantOK {
+					t.Fatalf("ok = %v, want %v (msg=%q)", ok, tt.wantOK, msg)
+				}
+				if ok && msg != tt.wantMsg {
+					t.Errorf("msg = %q, want %q", msg, tt.wantMsg)
+				}
+			},
+		)
 	}
 }
 
@@ -120,16 +127,18 @@ func TestIsJSONHead(t *testing.T) {
 	}
 }
 
-// ---- prefetch path: JSON failures are never cached ----
-
 func jsonFailureServer(t *testing.T, status int, contentType, body string, hits *atomic.Int64) *httptest.Server {
 	t.Helper()
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		w.Header().Set("Content-Type", contentType)
-		w.WriteHeader(status)
-		_, _ = w.Write([]byte(body))
-	}))
+	ts := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				w.Header().Set("Content-Type", contentType)
+				w.WriteHeader(status)
+				_, _ = w.Write([]byte(body))
+			},
+		),
+	)
 	t.Cleanup(ts.Close)
 	return ts
 }
@@ -140,14 +149,13 @@ func TestDownloaderRefusesToCacheSubsonicJSONFailure(t *testing.T) {
 	var hits atomic.Int64
 	ts := jsonFailureServer(t, http.StatusOK, "application/json", body, &hits)
 
-	d, c := newTestDownloader(t, ts.Client(), 1<<20, 1<<20)
+	d, c := newTestDownloader(t, ts.Client(), 1<<20)
 	url := ts.URL + "/song"
 	err := d.fetch(context.Background(), url, cacheKey(url))
 	if err == nil || !strings.Contains(err.Error(), inner) {
 		t.Fatalf("err = %v, want inner server error containing %q", err, inner)
 	}
-	var perm permanentError
-	if !errors.As(err, &perm) {
+	if _, ok := errors.AsType[permanentError](err); !ok {
 		t.Errorf("JSON failure must be permanent (no retry); got %T", err)
 	}
 	if n := hits.Load(); n != 1 {
@@ -168,7 +176,7 @@ func TestDownloaderSniffsJSONDespiteAudioContentType(t *testing.T) {
 	// A lying content type: the body sniff must still catch the envelope.
 	ts := jsonFailureServer(t, http.StatusOK, "audio/mpeg", body, &hits)
 
-	d, c := newTestDownloader(t, ts.Client(), 1<<20, 1<<20)
+	d, c := newTestDownloader(t, ts.Client(), 1<<20)
 	url := ts.URL + "/song"
 	err := d.fetch(context.Background(), url, cacheKey(url))
 	if err == nil || !strings.Contains(err.Error(), inner) {
@@ -183,7 +191,7 @@ func TestDownloaderRejectsNonEnvelopeJSONWithoutEchoingIt(t *testing.T) {
 	var hits atomic.Int64
 	ts := jsonFailureServer(t, http.StatusOK, "application/json", `{"secretGatewayField":"TOPSECRETBODY"}`, &hits)
 
-	d, c := newTestDownloader(t, ts.Client(), 1<<20, 1<<20)
+	d, c := newTestDownloader(t, ts.Client(), 1<<20)
 	url := ts.URL + "/song"
 	err := d.fetch(context.Background(), url, cacheKey(url))
 	if err == nil || !strings.Contains(err.Error(), "JSON instead of audio") {
@@ -203,7 +211,7 @@ func TestDownloaderSurfacesInnerErrorOnNon200JSON(t *testing.T) {
 	var hits atomic.Int64
 	ts := jsonFailureServer(t, http.StatusInternalServerError, "application/json", body, &hits)
 
-	d, c := newTestDownloader(t, ts.Client(), 1<<20, 1<<20)
+	d, c := newTestDownloader(t, ts.Client(), 1<<20)
 	url := ts.URL + "/song"
 	err := d.fetch(context.Background(), url, cacheKey(url))
 	if err == nil || !strings.Contains(err.Error(), inner) {
@@ -212,8 +220,7 @@ func TestDownloaderSurfacesInnerErrorOnNon200JSON(t *testing.T) {
 	if !strings.Contains(err.Error(), "500") {
 		t.Errorf("err = %v, want HTTP status in message", err)
 	}
-	var trans transientError
-	if !errors.As(err, &trans) {
+	if _, ok := errors.AsType[transientError](err); !ok {
 		t.Errorf("500 with JSON body must stay transient (retryable); got %T", err)
 	}
 	if n := hits.Load(); n != int64(d.attempts) {
@@ -227,12 +234,16 @@ func TestDownloaderSurfacesInnerErrorOnNon200JSON(t *testing.T) {
 func TestDownloaderRedactsSecretsInServerFailureMessage(t *testing.T) {
 	// A hostile or sloppy server message that echoes the authenticated
 	// request URL: tokens must never reach the error text.
-	inner := "Internal Server Error: Get \"https://music.example.com/rest/stream?id=3&t=SECRETTOKEN&s=SECRETALT\": open /music/x.flac: no such file or directory"
-	body := fmt.Sprintf(`{"subsonic-response":{"status":"failed","error":{"code":0,"message":%q}}}`, inner)
+	body := fmt.Sprintf(
+		`{"subsonic-response":{"status":"failed","error":{"code":0,"message":%q}}}`,
+		"Internal Server Error: "+
+			`Get "https://music.example.com/rest/stream?id=3&t=SECRETTOKEN&s=SECRETALT": `+
+			"open /music/x.flac: no such file or directory",
+	)
 	var hits atomic.Int64
 	ts := jsonFailureServer(t, http.StatusOK, "application/json", body, &hits)
 
-	d, _ := newTestDownloader(t, ts.Client(), 1<<20, 1<<20)
+	d, _ := newTestDownloader(t, ts.Client(), 1<<20)
 	url := ts.URL + "/song"
 	err := d.fetch(context.Background(), url, cacheKey(url))
 	if err == nil {
@@ -254,7 +265,7 @@ func TestDownloaderStreamsBodyLargerThanSniffBuffer(t *testing.T) {
 	var hits atomic.Int64
 	ts := jsonFailureServer(t, http.StatusOK, "audio/mpeg", audio, &hits)
 
-	d, c := newTestDownloader(t, ts.Client(), 1<<20, 1<<20)
+	d, c := newTestDownloader(t, ts.Client(), 1<<20)
 	url := ts.URL + "/song"
 	if err := d.fetch(context.Background(), url, cacheKey(url)); err != nil {
 		t.Fatalf("fetch: %v", err)
@@ -265,28 +276,34 @@ func TestDownloaderStreamsBodyLargerThanSniffBuffer(t *testing.T) {
 	}
 }
 
-// ---- player path: a failed direct stream is diagnosed in the background ----
-
 func newJSONFailureEnv(t *testing.T, handler http.HandlerFunc) (*testEnv, *httptest.Server) {
 	t.Helper()
 	ts := httptest.NewServer(handler)
 	t.Cleanup(ts.Close)
-	env := newTestPlayer(t, func(cfg *testConfig) {
-		cfg.Opts.CacheDir = t.TempDir()
-		cfg.Seams.client = ts.Client()
-	})
-	return env, ts
+	return newTestPlayer(
+		t,
+		func(cfg *testConfig) {
+			cfg.Opts.CacheDir = t.TempDir()
+			cfg.Seams.client = ts.Client()
+		},
+	), ts
 }
 
 func TestStreamFailureSurfacesInnerServerError(t *testing.T) {
-	inner := `Internal Server Error: open /music/music/3OH!3/Streets of Gold/13 See You Go.flac: no such file or directory`
 	// The message embeds a token-bearing URL: the surfaced error must keep
 	// the cause but drop the credentials.
-	served := fmt.Sprintf(`{"subsonic-response":{"status":"failed","error":{"code":0,"message":"%s (GET https://music.example.com/rest/stream?id=3&t=SECRETTOKEN&s=SECRETALT)"}}}`, inner)
-	env, ts := newJSONFailureEnv(t, func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(served))
-	})
+	served := fmt.Sprintf(
+		`{"subsonic-response":{"status":"failed","error":{"code":0,"message":"%s (GET %s)"}}}`,
+		navidromeMissingFileMessage,
+		"https://music.example.com/rest/stream?id=3&t=SECRETTOKEN&s=SECRETALT",
+	)
+	env, ts := newJSONFailureEnv(
+		t,
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(served))
+		},
+	)
 
 	if err := env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/x"}}, 0); err != nil {
 		t.Fatalf("Play: %v", err)
@@ -294,9 +311,14 @@ func TestStreamFailureSurfacesInnerServerError(t *testing.T) {
 	waitFor(t, env.p, "playback started", func(s State) bool { return s.Playing })
 
 	env.mpv.EndFile("error")
-	st := waitFor(t, env.p, "inner server error", func(s State) bool {
-		return strings.Contains(s.Error, "no such file or directory")
-	})
+	st := waitFor(
+		t,
+		env.p,
+		"inner server error",
+		func(s State) bool {
+			return strings.Contains(s.Error, "no such file or directory")
+		},
+	)
 	for _, secret := range []string{"SECRETTOKEN", "SECRETALT", "https://", "music.example.com"} {
 		if strings.Contains(st.Error, secret) {
 			t.Errorf("State.Error leaks %q: %q", secret, st.Error)
@@ -314,25 +336,37 @@ func TestFailureProbeCannotOverwriteNewerState(t *testing.T) {
 	mux := http.NewServeMux()
 	// Only the failing track is gated; queue-mates must serve instantly so
 	// background prefetches never block on (or consume) the gate signal.
-	mux.HandleFunc("/bad", func(w http.ResponseWriter, r *http.Request) {
-		badHits.Add(1)
-		entered <- struct{}{}
-		<-release
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(navidromeMissingFileEnvelope))
-	})
-	mux.HandleFunc("/t1", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("AUDIO1"))
-	})
-	mux.HandleFunc("/t2", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("AUDIO2"))
-	})
+	mux.HandleFunc(
+		"/bad",
+		func(w http.ResponseWriter, r *http.Request) {
+			badHits.Add(1)
+			entered <- struct{}{}
+			<-release
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(navidromeMissingFileEnvelope))
+		},
+	)
+	mux.HandleFunc(
+		"/t1",
+		func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("AUDIO1"))
+		},
+	)
+	mux.HandleFunc(
+		"/t2",
+		func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("AUDIO2"))
+		},
+	)
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
-	env := newTestPlayer(t, func(cfg *testConfig) {
-		cfg.Opts.CacheDir = t.TempDir()
-		cfg.Seams.client = ts.Client()
-	})
+	env := newTestPlayer(
+		t,
+		func(cfg *testConfig) {
+			cfg.Opts.CacheDir = t.TempDir()
+			cfg.Seams.client = ts.Client()
+		},
+	)
 
 	// Track 0 fails; the diagnosis probe hangs on the gated server.
 	tracks := []Track{
@@ -355,9 +389,14 @@ func TestFailureProbeCannotOverwriteNewerState(t *testing.T) {
 	if err := env.p.Next(context.Background()); err != nil {
 		t.Fatalf("Next: %v", err)
 	}
-	waitFor(t, env.p, "track 1 playing", func(s State) bool {
-		return s.Index == 1 && s.Playing && !s.Loading
-	})
+	waitFor(
+		t,
+		env.p,
+		"track 1 playing",
+		func(s State) bool {
+			return s.Index == 1 && s.Playing && !s.Loading
+		},
+	)
 
 	// Releasing the probe must not overwrite the successful newer state.
 	close(release)
@@ -380,21 +419,30 @@ func TestFailureProbeCannotOverwriteNewerQueueReplacement(t *testing.T) {
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	mux := http.NewServeMux()
-	mux.HandleFunc("/bad", func(w http.ResponseWriter, r *http.Request) {
-		entered <- struct{}{}
-		<-release
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(navidromeMissingFileEnvelope))
-	})
-	mux.HandleFunc("/fresh.mp3", func(w http.ResponseWriter, r *http.Request) {
-		_, _ = w.Write([]byte("FRESH"))
-	})
+	mux.HandleFunc(
+		"/bad",
+		func(w http.ResponseWriter, r *http.Request) {
+			entered <- struct{}{}
+			<-release
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(navidromeMissingFileEnvelope))
+		},
+	)
+	mux.HandleFunc(
+		"/fresh.mp3",
+		func(w http.ResponseWriter, r *http.Request) {
+			_, _ = w.Write([]byte("FRESH"))
+		},
+	)
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
-	env := newTestPlayer(t, func(cfg *testConfig) {
-		cfg.Opts.CacheDir = t.TempDir()
-		cfg.Seams.client = ts.Client()
-	})
+	env := newTestPlayer(
+		t,
+		func(cfg *testConfig) {
+			cfg.Opts.CacheDir = t.TempDir()
+			cfg.Seams.client = ts.Client()
+		},
+	)
 
 	if err := env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/bad"}}, 0); err != nil {
 		t.Fatalf("Play: %v", err)
@@ -426,25 +474,29 @@ func TestFailureProbeCannotOverwriteNewerQueueReplacement(t *testing.T) {
 	}
 }
 
-// TestFailureProbeCancelledByStopEvent pins the contract a queue-retaining
-// Stop relies on: once mpv reports end-file "stop", an in-flight failure
-// diagnosis is cancelled and must never refine the displayed error.
 func TestFailureProbeCancelledByStopEvent(t *testing.T) {
+	// A queue-retaining Stop relies on end-file "stop" cancelling the probe.
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	mux := http.NewServeMux()
-	mux.HandleFunc("/bad", func(w http.ResponseWriter, r *http.Request) {
-		entered <- struct{}{}
-		<-release
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(navidromeMissingFileEnvelope))
-	})
+	mux.HandleFunc(
+		"/bad",
+		func(w http.ResponseWriter, r *http.Request) {
+			entered <- struct{}{}
+			<-release
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(navidromeMissingFileEnvelope))
+		},
+	)
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
-	env := newTestPlayer(t, func(cfg *testConfig) {
-		cfg.Opts.CacheDir = t.TempDir()
-		cfg.Seams.client = ts.Client()
-	})
+	env := newTestPlayer(
+		t,
+		func(cfg *testConfig) {
+			cfg.Opts.CacheDir = t.TempDir()
+			cfg.Seams.client = ts.Client()
+		},
+	)
 
 	if err := env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/bad"}}, 0); err != nil {
 		t.Fatalf("Play: %v", err)
@@ -474,27 +526,30 @@ func TestFailureProbeCancelledByStopEvent(t *testing.T) {
 	}
 }
 
-// TestFailureProbeCancelledByPlayerStop covers what the end-file event
-// cannot: stopping an already-idle player (mpv parks there after a failed
-// load) never produces an end-file "stop", so Player.Stop itself must cancel
-// the in-flight diagnosis and invalidate its sequence — a result that already
-// raced past cancellation must not refine the error of a stopped session.
 func TestFailureProbeCancelledByPlayerStop(t *testing.T) {
+	// An idle player (where mpv parks after a failed load) gets no end-file
+	// "stop", so Player.Stop itself must cancel and invalidate the probe.
 	entered := make(chan struct{}, 1)
 	release := make(chan struct{})
 	mux := http.NewServeMux()
-	mux.HandleFunc("/bad", func(w http.ResponseWriter, r *http.Request) {
-		entered <- struct{}{}
-		<-release
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(navidromeMissingFileEnvelope))
-	})
+	mux.HandleFunc(
+		"/bad",
+		func(w http.ResponseWriter, r *http.Request) {
+			entered <- struct{}{}
+			<-release
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(navidromeMissingFileEnvelope))
+		},
+	)
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
-	env := newTestPlayer(t, func(cfg *testConfig) {
-		cfg.Opts.CacheDir = t.TempDir()
-		cfg.Seams.client = ts.Client()
-	})
+	env := newTestPlayer(
+		t,
+		func(cfg *testConfig) {
+			cfg.Opts.CacheDir = t.TempDir()
+			cfg.Seams.client = ts.Client()
+		},
+	)
 
 	if err := env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/bad"}}, 0); err != nil {
 		t.Fatalf("Play: %v", err)
@@ -529,10 +584,14 @@ func TestFailureProbeCancelledByPlayerStop(t *testing.T) {
 
 func TestFailureProbeNotStartedForCachedFile(t *testing.T) {
 	var hits atomic.Int64
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		_, _ = w.Write([]byte("CACHEDAUDIO"))
-	}))
+	ts := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				_, _ = w.Write([]byte("CACHEDAUDIO"))
+			},
+		),
+	)
 	t.Cleanup(ts.Close)
 
 	// Pre-populate the cache so the transition uses the local file.
@@ -543,19 +602,19 @@ func TestFailureProbeNotStartedForCachedFile(t *testing.T) {
 	}
 	url := ts.URL + "/x"
 	key := cacheKey(url)
-	tmp, err := c.newTmpFile(key)
-	if err != nil {
-		t.Fatalf("newTmpFile: %v", err)
-	}
+	tmp := c.newTmpFile(key)
 	writeFile(t, tmp, "CACHEDAUDIO")
 	if err := c.finalize(key, tmp); err != nil {
 		t.Fatalf("finalize: %v", err)
 	}
 
-	env := newTestPlayer(t, func(cfg *testConfig) {
-		cfg.Opts.CacheDir = cacheDir
-		cfg.Seams.client = ts.Client()
-	})
+	env := newTestPlayer(
+		t,
+		func(cfg *testConfig) {
+			cfg.Opts.CacheDir = cacheDir
+			cfg.Seams.client = ts.Client()
+		},
+	)
 	if err := env.p.Play(context.Background(), []Track{{ID: "x", URL: url}}, 0); err != nil {
 		t.Fatalf("Play: %v", err)
 	}
@@ -580,10 +639,14 @@ func TestCachedJSONEntryIsPurgedAndStreamsRemotely(t *testing.T) {
 	// were audio. Loading such a track must drop the poisoned entry and
 	// stream the remote URL instead (where a failure is properly diagnosed).
 	var hits atomic.Int64
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		hits.Add(1)
-		_, _ = w.Write([]byte("FRESHAUDIO"))
-	}))
+	ts := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				hits.Add(1)
+				_, _ = w.Write([]byte("FRESHAUDIO"))
+			},
+		),
+	)
 	t.Cleanup(ts.Close)
 
 	cacheDir := t.TempDir()
@@ -593,19 +656,19 @@ func TestCachedJSONEntryIsPurgedAndStreamsRemotely(t *testing.T) {
 	}
 	url := ts.URL + "/x"
 	key := cacheKey(url)
-	tmp, err := c.newTmpFile(key)
-	if err != nil {
-		t.Fatalf("newTmpFile: %v", err)
-	}
+	tmp := c.newTmpFile(key)
 	writeFile(t, tmp, navidromeMissingFileEnvelope)
 	if err := c.finalize(key, tmp); err != nil {
 		t.Fatalf("finalize: %v", err)
 	}
 
-	env := newTestPlayer(t, func(cfg *testConfig) {
-		cfg.Opts.CacheDir = cacheDir
-		cfg.Seams.client = ts.Client()
-	})
+	env := newTestPlayer(
+		t,
+		func(cfg *testConfig) {
+			cfg.Opts.CacheDir = cacheDir
+			cfg.Seams.client = ts.Client()
+		},
+	)
 	if err := env.p.Play(context.Background(), []Track{{ID: "x", URL: url}}, 0); err != nil {
 		t.Fatalf("Play: %v", err)
 	}
@@ -626,7 +689,11 @@ func TestIsJSONFile(t *testing.T) {
 		t.Fatal(err)
 	}
 	audioPath := filepath.Join(dir, "a")
-	if err := os.WriteFile(audioPath, append([]byte("RIFF\x24\x00\x00\x00WAVEfmt "), make([]byte, sniffLen)...), 0o600); err != nil {
+	if err := os.WriteFile(
+		audioPath,
+		append([]byte("RIFF\x24\x00\x00\x00WAVEfmt "), make([]byte, sniffLen)...),
+		0o600,
+	); err != nil {
 		t.Fatal(err)
 	}
 	if !isJSONFile(jsonPath) {

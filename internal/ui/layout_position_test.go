@@ -1,11 +1,3 @@
-// Position and constraint regression tests for the sidebar's section
-// rules, the centred album art and the centred search dialog. These go
-// beyond reporting dimensions: the art tests pin the actual constraints
-// layout.Center receives (its centring bounds — Direction.Center centres
-// within the minimum constraints, so the bounds decide the position), the
-// sidebar tests record every section slot's constraints and geometry
-// through the layoutSidebarContent seam, and the search-dialog test
-// hit-tests a result button's real position through a Gio input router.
 package ui
 
 import (
@@ -82,12 +74,10 @@ func laySidebarContent(a *App, h int) (*sidebarRecorder, layout.Dimensions) {
 	return rec, a.layoutSidebarContent(gtx, rec.wrap)
 }
 
-// TestAlbumArtCenteredWithinSidebar pins the actual constraints behind the
-// art's horizontal centring. Direction.Center centres a child within its
-// *minimum* constraints; the old code clamped minimum and maximum both to
-// the art square, so the centring bounds equalled the art itself and it
-// stayed pinned at the left edge despite the layout.Center call.
 func TestAlbumArtCenteredWithinSidebar(t *testing.T) {
+	// Direction.Center centres a child within its minimum constraints. The old
+	// code clamped both bounds to the art square, pinning the art to the left
+	// edge.
 	a := newTestApp(t, config.Config{})
 	goOnline(a) // placeholder art (no cover fetched)
 
@@ -125,19 +115,17 @@ func TestAlbumArtCenteredWithinSidebar(t *testing.T) {
 	var imgOps op.Ops
 	gtx = headlessContext(&imgOps, sidebarWidthDp, windowHeightDp)
 	gtx.Constraints = layout.Constraints{Max: image.Pt(innerW, side)}
-	assert.Equal(t, image.Pt(side, side), a.layoutArtSquare(gtx, side).Size,
-		"decoded cover must fill the same square")
+	assert.Equal(
+		t,
+		image.Pt(side, side),
+		a.layoutArtSquare(gtx, side).Size,
+		"decoded cover must fill the same square",
+	)
 }
 
-// TestSidebarSectionRulesPositionAndDoNotDouble pins the sidebar's faint
-// section dividers through the recorded slot geometry: a rule under the
-// heading, one between the playlist list and the queue area, and — only
-// while a queue section is actually shown — one between the queue section
-// and the album art. With the queue idle the collapsed slot must not leave
-// two rules stacked. Each rule is one pixel thin and spans the full
-// sidebar width, and the recorded geometry puts every rule exactly on the
-// boundary it separates.
 func TestSidebarSectionRulesPositionAndDoNotDouble(t *testing.T) {
+	// The rule between the queue section and the art exists only while a queue is
+	// shown; an idle queue must not leave two rules stacked.
 	a := newTestApp(t, config.Config{})
 	goOnline(a)
 
@@ -149,12 +137,22 @@ func TestSidebarSectionRulesPositionAndDoNotDouble(t *testing.T) {
 	// the fill and origin checks below pin its visual position.)
 	rec, d := laySidebarContent(a, windowHeightDp)
 	assert.Equal(t, sidebarWidthDp, d.Size.X)
-	assert.Equal(t, []string{
-		"header", "rule-heading", "playlists-error", "rule-queue", "art", "playlists",
-	}, rec.order, "idle sidebar: queue slot and its closing rule must be absent")
+	assert.Equal(
+		t,
+		[]string{
+			"header", "rule-heading", "playlists-error", "rule-queue", "art", "playlists",
+		},
+		rec.order,
+		"idle sidebar: queue slot and its closing rule must be absent",
+	)
 	for _, name := range []string{"rule-heading", "rule-queue"} {
-		require.Equal(t, image.Pt(sidebarWidthDp, 1), rec.dims[name].Size,
-			"%s must span the sidebar, one pixel thin", name)
+		require.Equal(
+			t,
+			image.Pt(sidebarWidthDp, 1),
+			rec.dims[name].Size,
+			"%s must span the sidebar, one pixel thin",
+			name,
+		)
 	}
 
 	headerH := rec.dims["header"].Size.Y
@@ -167,62 +165,109 @@ func TestSidebarSectionRulesPositionAndDoNotDouble(t *testing.T) {
 	flexSize := rec.cons["playlists"].Max.Y
 	require.Equal(t, flexSize, rec.cons["playlists"].Min.Y, "flexed slot has an exact main-axis size")
 	assert.Equal(t, flexSize, rec.dims["playlists"].Size.Y, "playlist list must fill its flexed slot")
-	assert.Equal(t, windowHeightDp, headerH+1+errH+flexSize+1+artH,
-		"sections must stack without gaps to exactly the offered height")
+	assert.Equal(
+		t,
+		windowHeightDp,
+		headerH+1+errH+flexSize+1+artH,
+		"sections must stack without gaps to the offered height",
+	)
 
-	// Gio-derived ordering: every rigid slot is offered exactly the space
+	// Gio-derived ordering: every rigid slot is offered the space
 	// still remaining after the rigid slots laid out before it, so the
 	// recorded maxima pin each rule and the art to their boundaries.
-	assert.Equal(t, windowHeightDp-headerH, rec.cons["rule-heading"].Max.Y,
-		"rule-heading directly follows the heading")
-	assert.Equal(t, windowHeightDp-headerH-1-errH, rec.cons["rule-queue"].Max.Y,
-		"rule-queue follows heading, its rule and the error line")
-	assert.Equal(t, windowHeightDp-headerH-1-errH-1, rec.cons["art"].Max.Y,
-		"art is the last rigid slot of the idle sidebar")
+	assert.Equal(
+		t,
+		windowHeightDp-headerH,
+		rec.cons["rule-heading"].Max.Y,
+		"rule-heading directly follows the heading",
+	)
+	assert.Equal(
+		t,
+		windowHeightDp-headerH-1-errH,
+		rec.cons["rule-queue"].Max.Y,
+		"rule-queue follows heading, its rule and the error line",
+	)
+	assert.Equal(
+		t,
+		windowHeightDp-headerH-1-errH-1,
+		rec.cons["art"].Max.Y,
+		"art is the last rigid slot of the idle sidebar",
+	)
 	// On-screen origins: the flexed list renders between the error line
 	// and rule-queue, so rule-queue sits exactly one rule above the art's
 	// top edge.
-	assert.Equal(t, windowHeightDp-artH, headerH+1+errH+flexSize+1,
-		"rule-queue origin is exactly one rule above the art")
+	assert.Equal(
+		t,
+		windowHeightDp-artH,
+		headerH+1+errH+flexSize+1,
+		"rule-queue origin is exactly one rule above the art",
+	)
 
 	// With a run pending, the queue section appears and its closing rule
 	// separates it from the album art.
 	queuePendingRun(a, 2)
 	rec, _ = laySidebarContent(a, windowHeightDp)
-	assert.Equal(t, []string{
-		"header", "rule-heading", "playlists-error", "rule-queue", "queue", "rule-art", "art", "playlists",
-	}, rec.order, "queued sidebar: three rules around the three sections")
+	assert.Equal(
+		t,
+		[]string{
+			"header", "rule-heading", "playlists-error", "rule-queue", "queue", "rule-art", "art", "playlists",
+		},
+		rec.order,
+		"queued sidebar: three rules around the three sections",
+	)
 	for _, name := range []string{"rule-heading", "rule-queue", "rule-art"} {
-		require.Equal(t, image.Pt(sidebarWidthDp, 1), rec.dims[name].Size,
-			"%s must span the sidebar, one pixel thin", name)
+		require.Equal(
+			t,
+			image.Pt(sidebarWidthDp, 1),
+			rec.dims[name].Size,
+			"%s must span the sidebar, one pixel thin",
+			name,
+		)
 	}
 
 	queueH := rec.dims["queue"].Size.Y
-	require.Greater(t, queueH, 0)
+	require.Positive(t, queueH)
 	headerH = rec.dims["header"].Size.Y
 	errH = rec.dims["playlists-error"].Size.Y
 	artH = rec.dims["art"].Size.Y
 	flexSize = rec.cons["playlists"].Max.Y
-	assert.Equal(t, flexSize, rec.dims["playlists"].Size.Y,
-		"playlist list must still fill its flexed slot")
-	assert.Equal(t, windowHeightDp, headerH+1+errH+flexSize+1+queueH+1+artH,
-		"queued sections must stack without gaps to exactly the offered height")
+	assert.Equal(
+		t,
+		flexSize,
+		rec.dims["playlists"].Size.Y,
+		"playlist list must still fill its flexed slot",
+	)
+	assert.Equal(
+		t,
+		windowHeightDp,
+		headerH+1+errH+flexSize+1+queueH+1+artH,
+		"queued sections must stack without gaps to the offered height",
+	)
 	// Boundaries: the queue section is the rigid slot between rule-queue
 	// and rule-art, which sits exactly one rule above the art.
-	assert.Equal(t, windowHeightDp-headerH-1-errH-1, rec.cons["queue"].Max.Y,
-		"queue section directly follows rule-queue")
-	assert.Equal(t, windowHeightDp-headerH-1-errH-1-queueH-1, rec.cons["art"].Max.Y,
-		"art directly follows rule-art")
-	assert.Equal(t, windowHeightDp-artH, headerH+1+errH+flexSize+1+queueH+1,
-		"rule-art origin is exactly one rule above the art")
+	assert.Equal(
+		t,
+		windowHeightDp-headerH-1-errH-1,
+		rec.cons["queue"].Max.Y,
+		"queue section directly follows rule-queue",
+	)
+	assert.Equal(
+		t,
+		windowHeightDp-headerH-1-errH-1-queueH-1,
+		rec.cons["art"].Max.Y,
+		"art directly follows rule-art",
+	)
+	assert.Equal(
+		t,
+		windowHeightDp-artH,
+		headerH+1+errH+flexSize+1+queueH+1,
+		"rule-art origin is exactly one rule above the art",
+	)
 }
 
-// TestSidebarDegradesGracefullyAtSmallHeights covers short windows with an
-// idle and a populated queue: the sidebar never reports more than it is
-// offered, the album art shrinks to the height actually left (vanishing
-// entirely when even its insets no longer fit), the rules stay one-pixel
-// separators, and full frames at small sizes still fill the window exactly.
 func TestSidebarDegradesGracefullyAtSmallHeights(t *testing.T) {
+	// The art shrinks to the height left, vanishing when even its insets no
+	// longer fit.
 	a := newTestApp(t, config.Config{})
 	goOnline(a)
 	queuePendingRun(a, 2)
@@ -233,15 +278,28 @@ func TestSidebarDegradesGracefullyAtSmallHeights(t *testing.T) {
 	for _, h := range []int{windowHeightDp, 300, 200, 120, 24, 0} {
 		rec, _ := laySidebarContent(a, h)
 		for _, name := range []string{"rule-heading", "rule-queue"} {
-			require.Equal(t, image.Pt(sidebarWidthDp, 1), rec.dims[name].Size,
-				"%s at height %d", name, h)
+			require.Equal(
+				t,
+				image.Pt(sidebarWidthDp, 1),
+				rec.dims[name].Size,
+				"%s at height %d",
+				name,
+				h,
+			)
 		}
 		rigidPrefix := rec.dims["header"].Size.Y + 1 + rec.dims["playlists-error"].Size.Y + 1 +
 			rec.dims["queue"].Size.Y + 1
 		avail := max(h-rigidPrefix, 0)
 		art := rec.dims["art"]
-		assert.LessOrEqual(t, art.Size.Y, avail,
-			"art height %d at offered %d (rigid prefix %d)", art.Size.Y, h, rigidPrefix)
+		assert.LessOrEqual(
+			t,
+			art.Size.Y,
+			avail,
+			"art height %d at offered %d (rigid prefix %d)",
+			art.Size.Y,
+			h,
+			rigidPrefix,
+		)
 		if avail == 0 {
 			assert.Equal(t, image.Point{}, art.Size, "art must vanish at height %d", h)
 		}
@@ -272,16 +330,11 @@ func TestSidebarDegradesGracefullyAtSmallHeights(t *testing.T) {
 	}
 }
 
-// TestSearchDialogCentredOverWholeWindow pins the dialog's real position:
-// the panel is centred horizontally and vertically across the full window,
-// transport bar included. It hit-tests the first result's action button
-// through a real input router: first with the panel laid out alone at the
-// origin (learning the button's offset within the panel), then in a full
-// app frame, where the same offset lands on the button only if the panel
-// sits at ((W-w)/2, (H-h)/2) — the whole-window centre. The old code's
-// Stacked-child constraints zeroed Direction.Center's centring bounds and
-// pinned the panel to the window's top-left corner.
 func TestSearchDialogCentredOverWholeWindow(t *testing.T) {
+	// The panel is laid out alone first to learn the button's offset. In a full
+	// frame that offset hits the button only if the panel sits at the window
+	// centre, transport bar included. The old Stacked-child constraints pinned
+	// the panel to the top-left corner.
 	a := newTestApp(t, config.Config{})
 	goOnline(a)
 	a.searchOpen = true
@@ -315,8 +368,7 @@ func TestSearchDialogCentredOverWholeWindow(t *testing.T) {
 	var m unit.Metric
 	// The action buttons sit at the row's right edge, inside the border
 	// and the 12 dp inset: queue rightmost, then a 2 dp gap, then play.
-	bodyRight := float32(searchPanelWidthDp) - float32(m.Dp(12)) - 1
-	queueX := bodyRight - float32(m.Dp(iconButtonSizeDp))/2
+	queueX := float32(searchPanelWidthDp) - float32(m.Dp(12)) - 1 - float32(m.Dp(iconButtonSizeDp))/2
 	playX := queueX - float32(m.Dp(iconButtonSizeDp)) - 2 - float32(m.Dp(iconButtonSizeDp))/2
 scan:
 	for y := 40; y <= 320; y += 2 {
@@ -330,8 +382,12 @@ scan:
 			}
 		}
 	}
-	require.NotEqual(t, f32.Point{}, inPanel,
-		"first result's action button not found inside the panel")
+	require.NotEqual(
+		t,
+		f32.Point{},
+		inPanel,
+		"first result's action button not found inside the panel",
+	)
 
 	// Pass 2: the full frame. Hover is edge-triggered (gio fires Enter
 	// only when the pointer moves into an area), so first park the pointer
@@ -346,15 +402,23 @@ scan:
 	et.frame()
 	et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: at})
 	et.frame()
-	assert.True(t, hovered(),
+	assert.True(
+		t,
+		hovered(),
 		"search dialog is not centred over the whole window: no result action under %v (expected panel origin %v)",
-		at, origin)
+		at,
+		origin,
+	)
 
 	// The old top-left placement stays dead: at the bare in-panel offset
 	// — where the button would sit with the panel pinned to the origin —
 	// nothing may hover.
 	et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: inPanel})
 	et.frame()
-	assert.False(t, hovered(),
-		"a result action hovers at the un-centred panel offset %v", inPanel)
+	assert.False(
+		t,
+		hovered(),
+		"a result action hovers at the un-centred panel offset %v",
+		inPanel,
+	)
 }

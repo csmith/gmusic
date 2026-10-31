@@ -1,142 +1,3 @@
-// Package player provides audio playback for the gmusic MVP by driving an
-// mpv subprocess over its JSON IPC unix socket, combined with a hybrid disk
-// prefetch cache: the current track streams straight from its source URL
-// and, once mpv has buffered it, the next two queue tracks download one at a
-// time to a size-bounded local cache in the background; track transitions
-// then prefer the cached file.
-//
-// # Public API (fixed contract for the future GUI)
-//
-//	type Track   struct{ ID, Title, Artist, Album string; Duration int; URL string }
-//	type State   struct{ Queue []Track; Index int; Playing, Paused, Loading bool;
-//	                     Position, Duration, Volume float64; Error string;
-//	                     PlaySeq uint64 }
-//	type Options struct{ CacheDir, MPVPath string; Volume float64 }
-//
-//	New(ctx, Options) (*Player, error)
-//	(*Player) Play(ctx, []Track, int) error // replace queue, start at index
-//	(*Player) Cue(ctx, []Track, int, float64) error // replace queue, load index paused, seek to seconds
-//	(*Player) PlayNext(ctx, []Track) error  // queue temporary tracks to play before the source resumes
-//	(*Player) Pause(ctx) error              // toggle pause
-//	(*Player) SetPaused(ctx, bool) error    // set pause to a definite value
-//	(*Player) Stop(ctx) error               // halt playback, keep the queue
-//	(*Player) Next(ctx) error
-//	(*Player) Previous(ctx) error           // back one track, or restart current
-//	(*Player) SetVolume(ctx, float64) error // clamped to [0, 100]
-//	(*Player) Snapshot() State
-//	(*Player) Updates() <-chan struct{}     // coalesced change notifications
-//	(*Player) Close() error
-//
-// # State semantics
-//
-//   - Loading: true from Play/track transition until mpv reports the file
-//     loaded; the GUI should show a spinner.
-//   - Playing: true from file-loaded until the track ends or is replaced;
-//     Playing stays true while Paused. False when idle (end of queue).
-//   - Position/Duration: seconds within the current track; 0 when idle.
-//   - Volume: 0-100, as reported by mpv.
-//   - Error: sanitized description of the last playback failure — never a
-//     URL, token, credential or known client-local path; cleared on the next successful
-//     load. When a server answers a track URL with a Subsonic JSON failure
-//     envelope (e.g. the file is missing server-side), the sanitized inner
-//     server error is shown instead of mpv's generic decode failure. Server-side
-//     paths are retained to explain missing-file failures.
-//     Prefetch failures are intentionally not surfaced there.
-//   - PlaySeq: bumped once per file load the player actually starts (a play
-//     occurrence). It never changes on seeks, pauses or repeated snapshots,
-//     so consumers can treat any change as a coalescing-proof signal that
-//     a genuine new play began. A load that fails before starting never
-//     announces a new sequence. A Cue'd restore load counts as a play
-//     occurrence, but the file comes up paused and earns no announcement
-//     or listening time until it is actually resumed.
-//
-// # Play-Next queue (temporary arbitrary tracks)
-//
-// PlayNext appends tracks to a temporary FIFO queue that plays before the
-// source queue resumes — the classic "play this next" without disturbing
-// the playlist. The run is engine state only: it is never persisted and
-// never mutates State.Queue.
-//
-//   - State.Queue always stays the source queue (what Play/Cue installed);
-//   - State.Index is the source cursor: the Queue entry that is loaded while
-//     no Play-Next track is current, and otherwise the Queue entry the
-//     source resumes at when the run drains. At a run entered from the last
-//     source track (or with no source at all) the cursor rests at
-//     Index == len(Queue) and the run drains to idle;
-//   - while a Play-Next track is loaded, State.PlayNextActive is true and
-//     the current track is State.PlayNext[State.PlayNextPos] — NOT
-//     Queue[Index]. Consumers must read the current track through
-//     State.Current, which mirrors the classical Queue[Index] lookup and
-//     extends it to temporary tracks. In particular position persistence
-//     (resume) must be suspended while a temporary track is current:
-//     Queue[Index] is not loaded then, and Index is not a playlist row that
-//     has started playing. Scrobbling treats temporary tracks as ordinary
-//     plays (their IDs are ordinary server track IDs);
-//   - the run advances on natural end-of-file and on Next: after the last
-//     temporary track the source resumes at Queue[Index], or, when the
-//     source is exhausted or empty, the player stops into idle exactly
-//     like end-of-queue — a still-playing last temporary track is really
-//     stopped (stop IPC, like Stop), never left playing without current
-//     track metadata;
-//   - Next on a run stopped mid-track (Stop keeps it) restarts the
-//     interrupted track — the one PlayNextPending still reports — instead
-//     of advancing to its successor, so Next and the pending list always
-//     agree on what plays next;
-//   - Previous walks back through the run (PlayNextPos decreases), then
-//     returns to Queue[Index-1] — the source track the run displaced. The
-//     run stays armed while the source plays and resumes at its cursor on
-//     the next natural end-of-file or Next. At the run's start with no
-//     earlier source track (cursor at 0, or no source queue) Previous
-//     restarts the current temporary track;
-//   - an armed run with nothing loaded (idle or stopped player) starts on
-//     the next Next or natural end-of-file; with an empty or ended source
-//     queue it is the whole remaining programme and drains to idle;
-//   - Play and Cue replace the whole programme — source queue, cursor and
-//     any pending run — so a stale temporary track can never follow a new
-//     queue. Stop keeps everything, like the source queue;
-//   - prefetch follows the effective play order: the run's upcoming tracks
-//     first, then the source around the cursor.
-//
-// # Prefetch priority
-//
-// The playing track always has the link to itself: while a remote stream is
-// still filling mpv's demuxer cache, no prefetch runs (an in-flight one is
-// cancelled by the load). Prefetching starts once mpv reports the demuxer
-// idle (the file is fully buffered, or the readahead target is reached), and
-// downloads the upcoming tracks sequentially rather than in parallel, so on
-// a constrained link background downloads never starve playback.
-//
-// # Concurrency and responsiveness
-//
-// All mutating methods take a context and are bounded by it: the request is
-// serialized onto a single engine goroutine, so a slow mpv round-trip never
-// blocks the GUI for longer than the caller's context allows (returns
-// context.DeadlineExceeded; the action still applies once issued). Snapshot
-// and Updates are wait-free. Updates delivers coalesced change tokens
-// (capacity 1): after each token, re-read Snapshot. The channel is closed
-// when Close completes.
-//
-// # Robustness
-//
-// Only end-file events with reason "eof" advance the queue; stop/redirect/
-// error reasons and replacement loads never skip tracks. EOF during an
-// in-flight command is deferred, so a natural end and a user Next can never
-// double-advance. Every IPC request carries a request_id; replies are
-// correlated and stale replies dropped. All player-issued errors are
-// sanitized (URLs, credentials and known client-local paths redacted) before they are
-// stored or returned. Subsonic JSON failure envelopes returned instead of
-// audio are detected: the prefetcher refuses to cache them, and when a
-// direct stream fails the player probes the URL once (byte- and time-
-// bounded, cancelled by shutdown or any newer load) to show the server's
-// own sanitized error message in State.Error — streaming startup itself is
-// never delayed. ReplayGain track tags are honoured when present; files
-// without tags play at unity gain (0 dB fallback), and mpv prevents
-// clipping by lowering the gain instead of distorting. Close terminates
-// mpv gracefully (SIGTERM → SIGKILL),
-// cancels prefetches and removes temporary state. A crashed mpv surfaces as
-// a sanitized State.Error; there is no auto-restart (MVP caveat).
-//
-// Linux only (unix socket IPC). Requires the mpv executable at runtime.
 package player
 
 import (
@@ -202,13 +63,8 @@ type State struct {
 	PlaySeq uint64
 }
 
-// Current returns the track the player is positioned on — the loaded,
-// paused or loading one — and whether any track is current at all. A
-// temporary Play-Next track is returned (with temp true) whenever one is
-// current; otherwise the source queue entry at Index is. This is the
-// supported replacement for the raw Queue[Index] lookup, which misses
-// temporary tracks entirely. ok mirrors the classic gate: a track counts as
-// current only while it is playing, paused or loading.
+// Current returns the playing, paused or loading track, including temporary
+// Play-Next tracks (temp true) that a raw Queue[Index] lookup would miss.
 func (s State) Current() (t Track, temp bool, ok bool) {
 	if t, temp := s.PlayNextCurrent(); temp {
 		return t, true, true
@@ -267,15 +123,13 @@ func (s State) HasNext() bool {
 	return s.Index+1 >= 0 && s.Index+1 < len(s.Queue)
 }
 
-// Options configures New. Zero values select defaults: CacheDir falls back
-// to os.UserCacheDir()/gmusic/audio and MPVPath to "mpv" (resolved via
-// $PATH). Volume is clamped to [0, 100] exactly like SetVolume: 0 means
-// muted and survives restarts. Callers wanting a non-zero default must pass
-// one (the config layer supplies an explicit default of 70).
+// Options configures New.
 type Options struct {
-	CacheDir string
-	MPVPath  string
-	Volume   float64
+	CacheDir string // defaults to os.UserCacheDir()/gmusic/audio
+	MPVPath  string // defaults to "mpv", resolved via $PATH
+	// Volume is clamped like SetVolume. Zero is a real value (muted), not a
+	// request for a default.
+	Volume float64
 }
 
 // Player plays a queue of remote audio tracks through an mpv subprocess with
@@ -466,9 +320,7 @@ func defaultSeams(t tuning) seams {
 	return seams{tune: t}
 }
 
-// New starts an mpv subprocess in idle mode and returns a ready player.
-// The context bounds startup only; after New returns, the player's lifetime
-// is governed by Close, not by the context.
+// New starts an idle mpv subprocess. ctx bounds startup only; Close ends it.
 func New(ctx context.Context, opts Options) (*Player, error) {
 	return newPlayer(ctx, opts, defaultSeams(defaultTuning()))
 }
@@ -509,7 +361,8 @@ func newPlayer(ctx context.Context, opts Options, s seams) (*Player, error) {
 	}
 
 	// Private IPC socket location.
-	sockDir, sockName, created, err := "", "", false, error(nil)
+	var sockDir, sockName string
+	var created bool
 	if s.socketPath != "" {
 		sockDir, sockName = filepath.Dir(s.socketPath), filepath.Base(s.socketPath)
 	} else {
@@ -643,6 +496,376 @@ func newPlayer(ctx context.Context, opts Options, s seams) (*Player, error) {
 	return p, nil
 }
 
+// Play replaces the queue with tracks and starts playing tracks[index]. The
+// error return covers invalid arguments and IPC failures; playback errors
+// that occur later surface via State.Error / Updates.
+func (p *Player) Play(ctx context.Context, tracks []Track, index int) error {
+	if len(tracks) == 0 {
+		return errors.New("player: empty queue")
+	}
+	if index < 0 || index >= len(tracks) {
+		return fmt.Errorf("player: index %d out of range (queue has %d tracks)", index, len(tracks))
+	}
+	q := make([]Track, len(tracks))
+	copy(q, tracks)
+	return p.call(
+		ctx,
+		func() error {
+			p.cancelPrefetch()
+			// Play replaces the whole programme: the previous queue, cursor and
+			// any pending Play-Next run are dropped together.
+			p.pnRun, p.pnPos, p.pnActive = nil, -1, false
+			// mpv keeps its pause property across loadfile; make sure the new
+			// queue actually starts playing.
+			_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
+			p.mutate(
+				func(st *State) {
+					st.Queue = q
+					st.Index = index
+					st.Playing = false
+					st.Paused = false
+					st.Position = 0
+					st.Duration = 0
+					p.publishPN(st)
+				},
+			)
+			return p.loadCurrent()
+		},
+	)
+}
+
+// Cue replaces the queue with tracks and loads tracks[index] paused at
+// position seconds: the startup restore hands the queue over ready, shows
+// the saved position, but nothing plays until the user resumes — no auto
+// playback. The pause property is set BEFORE the load; if mpv rejects it,
+// Cue fails without loading anything, so the no-auto-playback guarantee
+// never rests on a pause that was not confirmed. The position is applied
+// once mpv reports the file loaded, clamped to the file's real duration (a
+// position at or past the end cues just before it, so resuming cannot
+// instantly roll into the next track); when no valid duration can be
+// determined the seek is skipped and the file cues at its start, as it does
+// for position 0 or a failed seek. Like Play, the error return covers
+// invalid arguments and IPC failures. The cued load counts as a play
+// occurrence (PlaySeq bumps), but a paused player neither announces
+// now-playing nor earns listening time until resumed.
+func (p *Player) Cue(ctx context.Context, tracks []Track, index int, position float64) error {
+	if len(tracks) == 0 {
+		return errors.New("player: empty queue")
+	}
+	if index < 0 || index >= len(tracks) {
+		return fmt.Errorf("player: index %d out of range (queue has %d tracks)", index, len(tracks))
+	}
+	if position < 0 || math.IsNaN(position) || math.IsInf(position, 0) {
+		// A saved position that is negative or not a usable finite number
+		// cues at the start; it must never arm an unbounded seek.
+		position = 0
+	}
+	q := make([]Track, len(tracks))
+	copy(q, tracks)
+	return p.call(
+		ctx,
+		func() error {
+			// mpv keeps its pause property across loadfile; make sure the cued
+			// file really comes up paused, whatever played before. Checked
+			// before anything else changes: if the pause cannot be set, the
+			// load must not happen — the file would start playing outright.
+			if err := p.setProperty(p.tune.cmdTimeout, "pause", true); err != nil {
+				return fmt.Errorf("player: cue paused: %w", err)
+			}
+			p.cancelPrefetch()
+			// Like Play, Cue replaces the whole programme: a stale Play-Next run
+			// must never follow a freshly restored queue.
+			p.pnRun, p.pnPos, p.pnActive = nil, -1, false
+			p.mutate(
+				func(st *State) {
+					st.Queue = q
+					st.Index = index
+					st.Playing = false
+					st.Paused = true
+					st.Position = position
+					st.Duration = 0
+					p.publishPN(st)
+				},
+			)
+			if err := p.loadCurrent(); err != nil {
+				return err
+			}
+			if position > 0 {
+				// Armed only once the load was accepted, and cleared by any newer
+				// loadCurrent, so it can never attach to a replacement file.
+				p.pendingSeek = position
+			}
+			return nil
+		},
+	)
+}
+
+// Pause toggles pause on the current track. It is a no-op when nothing is
+// loaded or loading.
+func (p *Player) Pause(ctx context.Context) error {
+	return p.call(
+		ctx,
+		func() error {
+			p.mu.RLock()
+			playing, loading, paused := p.st.Playing, p.st.Loading, p.st.Paused
+			p.mu.RUnlock()
+			if !playing && !loading {
+				return nil
+			}
+			target := !paused
+			if _, err := p.command(p.tune.cmdTimeout, "set_property", "pause", target); err != nil {
+				return err
+			}
+			p.mutate(func(st *State) { st.Paused = target })
+			return nil
+		},
+	)
+}
+
+// SetPaused sets the pause state to a definite value: true pauses, false
+// resumes. Unlike Pause it never toggles, so a caller that decides from a
+// snapshot which may have gone stale (media keys deciding "this must end
+// up paused" or "this must end up playing") cannot invert the state
+// between its decision and the command. It is a no-op when nothing is
+// loaded or loading, or when the engine already reports the requested
+// state.
+func (p *Player) SetPaused(ctx context.Context, paused bool) error {
+	return p.call(
+		ctx,
+		func() error {
+			p.mu.RLock()
+			playing, loading, current := p.st.Playing, p.st.Loading, p.st.Paused
+			p.mu.RUnlock()
+			if (!playing && !loading) || current == paused {
+				return nil
+			}
+			if _, err := p.command(p.tune.cmdTimeout, "set_property", "pause", paused); err != nil {
+				return err
+			}
+			p.mutate(func(st *State) { st.Paused = paused })
+			return nil
+		},
+	)
+}
+
+// Stop halts playback and returns mpv to idle, keeping the queue and the
+// current index so a later Play/Next can resume from there. Position and
+// duration reset and State reports stopped; the track metadata stays
+// published. It is a no-op when nothing is loaded or loading — except that
+// a stream-failure diagnosis still in flight is always cancelled, so a
+// stopped session can never gain a late refined error.
+func (p *Player) Stop(ctx context.Context) error {
+	return p.call(
+		ctx,
+		func() error {
+			// Kill any stream-failure diagnosis still in flight, even when the
+			// guard below returns early: an already-idle player (mpv parks there
+			// after a failed load) gets no end-file "stop" event from the stop
+			// command, so without this a late probe result could refine the
+			// error text of a session the user just stopped. Cancelling alone
+			// can lose the race against a result already queued; the loadSeq
+			// bump makes dispatch drop it. (stopIntoIdle invalidates again for
+			// the sessions that reach it; a double bump is harmless — loadSeq is
+			// an opaque generation.)
+			p.cancelProbe()
+			p.loadSeq++
+			p.mu.RLock()
+			playing, loading := p.st.Playing, p.st.Loading
+			p.mu.RUnlock()
+			if !playing && !loading {
+				return nil
+			}
+			return p.stopIntoIdle()
+		},
+	)
+}
+
+// Next skips to the following track in play order: the next Play-Next track
+// while a run exists, otherwise the next source track. Once the run drains,
+// the source resumes at its cursor, or the player stops if nothing is left.
+// At the end of the source queue with no run, Next is a no-op.
+func (p *Player) Next(ctx context.Context) error {
+	return p.call(
+		ctx,
+		func() error {
+			p.mu.RLock()
+			index, n := p.st.Index, len(p.st.Queue)
+			playing, paused, loading := p.st.Playing, p.st.Paused, p.st.Loading
+			p.mu.RUnlock()
+			if p.pnRun != nil {
+				return p.nextInRun(index, n, !playing && !paused && !loading)
+			}
+			if n == 0 {
+				return errors.New("player: queue is empty")
+			}
+			if index+1 >= n {
+				return nil
+			}
+			p.mutate(
+				func(st *State) {
+					st.Index = index + 1
+					st.Position = 0
+					st.Duration = 0
+				},
+			)
+			return p.loadCurrent()
+		},
+	)
+}
+
+// Previous goes back one track in effective play order; at the first track
+// it restarts it. While a Play-Next run is active it first walks back
+// through the run itself, then — at the run's first track — returns to the
+// source track the run displaced (Queue[Index-1]), leaving the run armed so
+// it resumes at its cursor on the next natural end-of-file or Next. At the
+// run's start with no earlier source track (no source queue, or cursor at
+// 0) the current Play-Next track restarts.
+func (p *Player) Previous(ctx context.Context) error {
+	return p.call(
+		ctx,
+		func() error {
+			p.mu.RLock()
+			index, n := p.st.Index, len(p.st.Queue)
+			p.mu.RUnlock()
+			if p.pnRun != nil && p.pnPos > 0 {
+				p.pnPos--
+				p.mutate(
+					func(st *State) {
+						p.publishPN(st)
+						st.Position = 0
+						st.Duration = 0
+					},
+				)
+				return p.loadTemp()
+			}
+			if p.pnRun != nil && p.pnActive {
+				if index > 0 {
+					// Back into the source; the run stays armed at its start and
+					// resumes after the source track now loading ends.
+					p.pnActive = false
+					p.mutate(
+						func(st *State) {
+							p.publishPN(st)
+							st.Index = index - 1
+							st.Position = 0
+							st.Duration = 0
+						},
+					)
+					return p.loadCurrent()
+				}
+				// No earlier source track exists: restart the run's first track.
+				p.mutate(
+					func(st *State) {
+						p.publishPN(st)
+						st.Position = 0
+						st.Duration = 0
+					},
+				)
+				return p.loadTemp()
+			}
+			if n == 0 {
+				return errors.New("player: queue is empty")
+			}
+			if index > 0 {
+				p.mutate(
+					func(st *State) {
+						st.Index = index - 1
+						st.Position = 0
+						st.Duration = 0
+					},
+				)
+			} else {
+				p.mutate(
+					func(st *State) {
+						st.Position = 0
+						st.Duration = 0
+					},
+				)
+			}
+			return p.loadCurrent()
+		},
+	)
+}
+
+// PlayNext appends tracks to a temporary FIFO run that plays before the
+// source queue resumes at its cursor. It never interrupts the loaded track:
+// the run starts at the next natural end-of-file or Next, so an idle player
+// waits for Next. Play and Cue discard the run; Stop keeps it.
+func (p *Player) PlayNext(ctx context.Context, tracks []Track) error {
+	if len(tracks) == 0 {
+		return errors.New("player: no tracks to queue")
+	}
+	q := make([]Track, len(tracks))
+	copy(q, tracks)
+	return p.call(
+		ctx,
+		func() error {
+			if p.pnRun == nil {
+				p.pnRun, p.pnPos = q, 0
+			} else {
+				p.pnRun = append(p.pnRun, q...)
+			}
+			p.mutate(p.publishPN)
+			// The effective upcoming tracks changed, so the prefetch generation
+			// restarts around the run.
+			p.startPrefetch()
+			return nil
+		},
+	)
+}
+
+// SetVolume sets the output volume, clamped to [0, 100].
+func (p *Player) SetVolume(ctx context.Context, volume float64) error {
+	return p.call(
+		ctx,
+		func() error {
+			v := clampVolume(volume)
+			if _, err := p.command(p.tune.cmdTimeout, "set_property", "volume", v); err != nil {
+				return err
+			}
+			p.mutate(func(st *State) { st.Volume = v })
+			return nil
+		},
+	)
+}
+
+// Snapshot returns the current state. Safe from any goroutine, wait-free.
+func (p *Player) Snapshot() State {
+	p.mu.RLock()
+	defer p.mu.RUnlock()
+	s := p.st
+	s.Queue = make([]Track, len(p.st.Queue))
+	copy(s.Queue, p.st.Queue)
+	if len(p.st.PlayNext) > 0 {
+		s.PlayNext = make([]Track, len(p.st.PlayNext))
+		copy(s.PlayNext, p.st.PlayNext)
+	}
+	return s
+}
+
+// Updates returns a single-consumer channel of coalesced change tokens; read
+// Snapshot after each one. It closes when Close completes.
+func (p *Player) Updates() <-chan struct{} {
+	return p.updates
+}
+
+// Close stops playback, terminates mpv (SIGTERM, then SIGKILL after a grace
+// period), cancels prefetches and removes temporary state (IPC socket, temp
+// directories). Idempotent; the Updates channel is closed.
+func (p *Player) Close() error {
+	p.closeOnce.Do(
+		func() {
+			p.closedCancel()
+			select {
+			case <-p.done:
+			case <-time.After(4 * time.Second):
+				p.closeErr = errors.New("player: engine did not shut down cleanly")
+			}
+		},
+	)
+	return p.closeErr
+}
+
 func (p *Player) abortInit(proc mpvProcess, cause error) (*Player, error) {
 	_ = proc.Stop()
 	if p.conn != nil {
@@ -660,7 +883,6 @@ func (p *Player) removeTempState() {
 	_ = os.Remove(p.socketPath)
 }
 
-// observed property ids
 const (
 	obsPause     uint64 = 1
 	obsTimePos   uint64 = 2
@@ -769,18 +991,22 @@ func (p *Player) dispatch(ev event) {
 		if ev.diag.seq != p.loadSeq {
 			break
 		}
-		p.mutate(func(st *State) {
-			if st.Error != "" {
-				st.Error = ev.diag.msg
-			}
-		})
+		p.mutate(
+			func(st *State) {
+				if st.Error != "" {
+					st.Error = ev.diag.msg
+				}
+			},
+		)
 	case evDead:
 		if p.closedCtx.Err() == nil {
-			p.mutate(func(st *State) {
-				st.Playing = false
-				st.Loading = false
-				st.Error = "lost connection to audio engine"
-			})
+			p.mutate(
+				func(st *State) {
+					st.Playing = false
+					st.Loading = false
+					st.Error = "lost connection to audio engine"
+				},
+			)
 		}
 	}
 }
@@ -790,11 +1016,13 @@ func (p *Player) onProcExit() {
 		return
 	}
 	p.loadPending = false
-	p.mutate(func(st *State) {
-		st.Playing = false
-		st.Loading = false
-		st.Error = "audio engine exited unexpectedly"
-	})
+	p.mutate(
+		func(st *State) {
+			st.Playing = false
+			st.Loading = false
+			st.Error = "audio engine exited unexpectedly"
+		},
+	)
 }
 
 // handleIPC correlates replies (by request_id) and applies events. Called on
@@ -828,11 +1056,13 @@ func (p *Player) handleIPC(b []byte) {
 			seek = p.pendingSeek
 			p.pendingSeek = -1
 		}
-		p.mutate(func(st *State) {
-			st.Loading = false
-			st.Playing = true
-			st.Error = ""
-		})
+		p.mutate(
+			func(st *State) {
+				st.Loading = false
+				st.Playing = true
+				st.Error = ""
+			},
+		)
 		// A cued restore parks the freshly loaded file at its saved position.
 		// The seek runs as its own deferred engine event — it must not nest
 		// inside this dispatch, and it is guarded by the load sequence so a
@@ -849,12 +1079,14 @@ func (p *Player) handleIPC(b []byte) {
 		if deferredEOF(p.deferred) {
 			break // a natural EOF is parked ahead: its advance owns the transition
 		}
-		p.mutate(func(st *State) {
-			st.Playing = false
-			st.Loading = false
-			st.Position = 0
-			st.Duration = 0
-		})
+		p.mutate(
+			func(st *State) {
+				st.Playing = false
+				st.Loading = false
+				st.Position = 0
+				st.Duration = 0
+			},
+		)
 	case "end-file":
 		switch m.Reason {
 		case "eof":
@@ -870,10 +1102,12 @@ func (p *Player) handleIPC(b []byte) {
 			if m.FileError != "" {
 				msg = "playback failed: " + p.sanitize(m.FileError)
 			}
-			p.mutate(func(st *State) {
-				st.Loading = false
-				st.Error = msg
-			})
+			p.mutate(
+				func(st *State) {
+					st.Loading = false
+					st.Error = msg
+				},
+			)
 			p.releasePrefetchHold() // a failed stream no longer uses the link
 			// mpv cannot demux the JSON error envelope Subsonic servers
 			// return in place of audio, so its message is usually useless.
@@ -978,79 +1212,127 @@ func (p *Player) advanceEOF() {
 		// the cursor (or everything stops when there is nothing left).
 		if p.pnPos+1 < len(p.pnRun) {
 			p.pnPos++
-			p.mutate(func(st *State) {
-				p.publishPN(st)
-				st.Position = 0
-				st.Duration = 0
-			})
+			p.mutate(
+				func(st *State) {
+					p.publishPN(st)
+					st.Position = 0
+					st.Duration = 0
+				},
+			)
 			_ = p.loadTemp()
 			return
 		}
 		p.pnRun, p.pnPos, p.pnActive = nil, -1, false
 		if index >= 0 && index < n {
-			p.mutate(func(st *State) {
-				p.publishPN(st)
-				st.Position = 0
-				st.Duration = 0
-			})
+			p.mutate(
+				func(st *State) {
+					p.publishPN(st)
+					st.Position = 0
+					st.Duration = 0
+				},
+			)
 			_ = p.loadCurrent()
 			return
 		}
-		p.mutate(func(st *State) {
-			p.publishPN(st)
-			st.Playing = false
-			st.Position = 0
-			st.Duration = 0
-		})
-	case p.pnRun != nil:
-		// The source track that was playing ended with a run armed: the run
-		// plays next. The cursor moves past the finished track (or rests one
-		// past the end when it was the last) so the run drains into the
-		// source's true successor.
-		p.pnActive = true
-		if next := min(index+1, n); next != index {
-			index = next
-			p.mutate(func(st *State) {
-				st.Index = index
-				st.Position = 0
-				st.Duration = 0
+		p.mutate(
+			func(st *State) {
 				p.publishPN(st)
-			})
-		} else {
-			p.mutate(func(st *State) {
-				st.Position = 0
-				st.Duration = 0
-				p.publishPN(st)
-			})
-		}
-		_ = p.loadTemp()
-	default:
-		if index+1 >= n {
-			p.mutate(func(st *State) {
 				st.Playing = false
 				st.Position = 0
 				st.Duration = 0
-			})
+			},
+		)
+	case p.pnRun != nil:
+		// The source track ended with a run armed: the run plays next.
+		p.startRun(index, n)
+		_ = p.loadTemp()
+	default:
+		if index+1 >= n {
+			p.mutate(
+				func(st *State) {
+					st.Playing = false
+					st.Position = 0
+					st.Duration = 0
+				},
+			)
 			return
 		}
-		p.mutate(func(st *State) {
-			st.Index = index + 1
-			st.Position = 0
-			st.Duration = 0
-		})
+		p.mutate(
+			func(st *State) {
+				st.Index = index + 1
+				st.Position = 0
+				st.Duration = 0
+			},
+		)
 		_ = p.loadCurrent()
 	}
 }
 
-// applyCueSeek seeks the freshly cued file to its saved position — but only
-// when that is provably safe. The position is clamped against the file's real
-// duration: a saved position at or past the end must never park mpv at EOF,
-// where the next resume would instantly advance the queue without any user
-// action. When no valid, finite duration can be determined, the seek is
-// skipped entirely — seeking to an unverifiable position is unbounded and
-// could land at or past the end just the same. A skipped or failed seek
-// leaves the file cued at its start (published as such) rather than failing
-// the whole restore. Engine goroutine only.
+// nextInRun is Next while a Play-Next run exists. stopped reports that
+// nothing is playing, paused or loading.
+func (p *Player) nextInRun(index, n int, stopped bool) error {
+	if !p.pnActive {
+		p.startRun(index, n)
+		return p.loadTemp()
+	}
+	// A run stopped mid-track still lists its interrupted track as pending,
+	// so Next plays that track rather than skipping past it.
+	if stopped {
+		p.mutate(
+			func(st *State) {
+				p.publishPN(st)
+				st.Position = 0
+				st.Duration = 0
+			},
+		)
+		return p.loadTemp()
+	}
+	if p.pnPos+1 < len(p.pnRun) {
+		p.pnPos++
+		p.mutate(
+			func(st *State) {
+				p.publishPN(st)
+				st.Position = 0
+				st.Duration = 0
+			},
+		)
+		return p.loadTemp()
+	}
+	// Skipping the last Play-Next track consumes the run. The source resumes
+	// at the cursor; with nothing left, stop rather than leave the temporary
+	// track playing with no current track.
+	p.pnRun, p.pnPos, p.pnActive = nil, -1, false
+	if index >= 0 && index < n {
+		p.mutate(
+			func(st *State) {
+				p.publishPN(st)
+				st.Position = 0
+				st.Duration = 0
+			},
+		)
+		return p.loadCurrent()
+	}
+	return p.stopIntoIdle()
+}
+
+// startRun activates an armed Play-Next run. The source cursor moves past
+// the track the run displaces (or one past the end), where the source
+// resumes once the run drains.
+func (p *Player) startRun(index, n int) {
+	p.pnActive = true
+	p.mutate(
+		func(st *State) {
+			st.Index = min(index+1, n)
+			st.Position = 0
+			st.Duration = 0
+			p.publishPN(st)
+		},
+	)
+}
+
+// applyCueSeek seeks a cued file to its saved position, kept inside the
+// file's real duration so a resume never lands at EOF and skips the track.
+// Without a usable duration it does not seek, and the file stays at its start.
 func (p *Player) applyCueSeek(pos float64) {
 	if !(pos > 0) || p.closedCtx.Err() != nil {
 		return // NaN, non-positive and shutdown never seek
@@ -1085,6 +1367,37 @@ func (p *Player) cueSeekTarget(pos float64) float64 {
 		return d - 1 // at/past the end: park just inside so resume cannot skip
 	}
 	return pos
+}
+
+// stopIntoIdle halts mpv and publishes the stopped state. It is shared by
+// Stop and by a Next past the last track of everything.
+func (p *Player) stopIntoIdle() error {
+	// Any parked or late natural EOF belongs to the track being stopped.
+	p.dropDeferredEOF()
+	p.eofConsumed = true
+	// Invalidate the sequence too, in case a probe result already raced
+	// past cancellation.
+	p.cancelProbe()
+	p.loadSeq++
+	if _, err := p.command(p.tune.cmdTimeout, "stop"); err != nil {
+		return err
+	}
+	// A load aborted by the stop never lands; its end-file "stop" is ignored.
+	p.loadPending = false
+	p.releasePrefetchHold() // nothing streams any more
+	p.mutate(
+		func(st *State) {
+			p.publishPN(st)
+			st.Playing = false
+			st.Paused = false
+			st.Loading = false
+			st.Position = 0
+			st.Duration = 0
+		},
+	)
+	// A later load must not come back silently paused.
+	_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
+	return nil
 }
 
 // loadCurrent loads the track at the current index, preferring a cached file
@@ -1132,10 +1445,12 @@ func (p *Player) loadTrack(t Track) error {
 	if _, err := p.command(p.tune.cmdTimeout, "loadfile", target); err != nil {
 		p.loadPending = false
 		errText := p.sanitize(err.Error())
-		p.mutate(func(st *State) {
-			st.Loading = false
-			st.Error = errText
-		})
+		p.mutate(
+			func(st *State) {
+				st.Loading = false
+				st.Error = errText
+			},
+		)
 		return errors.New(errText)
 	}
 	p.loadPending = true
@@ -1154,10 +1469,12 @@ func (p *Player) loadTrack(t Track) error {
 	// The load was accepted: a play occurrence begins. Bumping PlaySeq in
 	// the same mutation as Loading keeps the two atomically ordered for
 	// consumers, and a failed load (the error branch above) never bumps.
-	p.mutate(func(st *State) {
-		st.Loading = true
-		st.PlaySeq++
-	})
+	p.mutate(
+		func(st *State) {
+			st.Loading = true
+			st.PlaySeq++
+		},
+	)
 	p.startPrefetch()
 	return nil
 }
@@ -1180,10 +1497,12 @@ func (p *Player) command(timeout time.Duration, args ...any) (json.RawMessage, e
 	}
 	p.reqID++
 	id := p.reqID
-	payload, err := json.Marshal(struct {
-		Command   []any  `json:"command"`
-		RequestID uint64 `json:"request_id"`
-	}{args, id})
+	payload, err := json.Marshal(
+		struct {
+			Command   []any  `json:"command"`
+			RequestID uint64 `json:"request_id"`
+		}{args, id},
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -1231,6 +1550,11 @@ func (p *Player) command(timeout time.Duration, args ...any) (json.RawMessage, e
 			}
 		}
 	}
+}
+
+func (p *Player) setProperty(timeout time.Duration, name string, value any) error {
+	_, err := p.command(timeout, "set_property", name, value)
+	return err
 }
 
 // startPrefetch (re)starts background downloads for the next tracks in
@@ -1292,21 +1616,21 @@ func (p *Player) startPrefetch() {
 	}
 	// One download at a time, in play order: parallel transfers only split
 	// the link and delay the track that plays soonest.
-	p.prefetchWG.Add(1) // engine goroutine only: cannot race shutdown's Wait
-	go func() {
-		defer p.prefetchWG.Done()
-		for _, j := range jobs {
-			err := p.dl.fetch(ctx, j.url, j.key)
-			select {
-			case p.events <- event{kind: evPrefetch, pref: prefetchResult{gen: gen, key: j.key, err: err}}:
-			case <-p.closedCtx.Done():
-				return
+	p.prefetchWG.Go(
+		func() {
+			for _, j := range jobs {
+				err := p.dl.fetch(ctx, j.url, j.key)
+				select {
+				case p.events <- event{kind: evPrefetch, pref: prefetchResult{gen: gen, key: j.key, err: err}}:
+				case <-p.closedCtx.Done():
+					return
+				}
+				if ctx.Err() != nil {
+					return
+				}
 			}
-			if ctx.Err() != nil {
-				return
-			}
-		}
-	}()
+		},
+	)
 }
 
 // releasePrefetchHold starts the prefetch a buffering stream deferred, if
@@ -1416,402 +1740,6 @@ func (p *Player) call(ctx context.Context, fn func() error) error {
 	}
 }
 
-// ---- public API ----
-
-// Play replaces the queue with tracks and starts playing tracks[index]. The
-// error return covers invalid arguments and IPC failures; playback errors
-// that occur later surface via State.Error / Updates.
-func (p *Player) Play(ctx context.Context, tracks []Track, index int) error {
-	if len(tracks) == 0 {
-		return errors.New("player: empty queue")
-	}
-	if index < 0 || index >= len(tracks) {
-		return fmt.Errorf("player: index %d out of range (queue has %d tracks)", index, len(tracks))
-	}
-	q := make([]Track, len(tracks))
-	copy(q, tracks)
-	return p.call(ctx, func() error {
-		p.cancelPrefetch()
-		// Play replaces the whole programme: the previous queue, cursor and
-		// any pending Play-Next run are dropped together.
-		p.pnRun, p.pnPos, p.pnActive = nil, -1, false
-		// mpv keeps its pause property across loadfile; make sure the new
-		// queue actually starts playing.
-		_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
-		p.mutate(func(st *State) {
-			st.Queue = q
-			st.Index = index
-			st.Playing = false
-			st.Paused = false
-			st.Position = 0
-			st.Duration = 0
-			p.publishPN(st)
-		})
-		return p.loadCurrent()
-	})
-}
-
-// Cue replaces the queue with tracks and loads tracks[index] paused at
-// position seconds: the startup restore hands the queue over ready, shows
-// the saved position, but nothing plays until the user resumes — no auto
-// playback. The pause property is set BEFORE the load; if mpv rejects it,
-// Cue fails without loading anything, so the no-auto-playback guarantee
-// never rests on a pause that was not confirmed. The position is applied
-// once mpv reports the file loaded, clamped to the file's real duration (a
-// position at or past the end cues just before it, so resuming cannot
-// instantly roll into the next track); when no valid duration can be
-// determined the seek is skipped and the file cues at its start, as it does
-// for position 0 or a failed seek. Like Play, the error return covers
-// invalid arguments and IPC failures. The cued load counts as a play
-// occurrence (PlaySeq bumps), but a paused player neither announces
-// now-playing nor earns listening time until resumed.
-func (p *Player) Cue(ctx context.Context, tracks []Track, index int, position float64) error {
-	if len(tracks) == 0 {
-		return errors.New("player: empty queue")
-	}
-	if index < 0 || index >= len(tracks) {
-		return fmt.Errorf("player: index %d out of range (queue has %d tracks)", index, len(tracks))
-	}
-	if position < 0 || math.IsNaN(position) || math.IsInf(position, 0) {
-		// A saved position that is negative or not a usable finite number
-		// cues at the start; it must never arm an unbounded seek.
-		position = 0
-	}
-	q := make([]Track, len(tracks))
-	copy(q, tracks)
-	return p.call(ctx, func() error {
-		// mpv keeps its pause property across loadfile; make sure the cued
-		// file really comes up paused, whatever played before. Checked
-		// before anything else changes: if the pause cannot be set, the
-		// load must not happen — the file would start playing outright.
-		if err := p.setProperty(p.tune.cmdTimeout, "pause", true); err != nil {
-			return fmt.Errorf("player: cue paused: %w", err)
-		}
-		p.cancelPrefetch()
-		// Like Play, Cue replaces the whole programme: a stale Play-Next run
-		// must never follow a freshly restored queue.
-		p.pnRun, p.pnPos, p.pnActive = nil, -1, false
-		p.mutate(func(st *State) {
-			st.Queue = q
-			st.Index = index
-			st.Playing = false
-			st.Paused = true
-			st.Position = position
-			st.Duration = 0
-			p.publishPN(st)
-		})
-		if err := p.loadCurrent(); err != nil {
-			return err
-		}
-		if position > 0 {
-			// Armed only once the load was accepted, and cleared by any newer
-			// loadCurrent, so it can never attach to a replacement file.
-			p.pendingSeek = position
-		}
-		return nil
-	})
-}
-
-// Pause toggles pause on the current track. It is a no-op when nothing is
-// loaded or loading.
-func (p *Player) Pause(ctx context.Context) error {
-	return p.call(ctx, func() error {
-		p.mu.RLock()
-		playing, loading, paused := p.st.Playing, p.st.Loading, p.st.Paused
-		p.mu.RUnlock()
-		if !playing && !loading {
-			return nil
-		}
-		target := !paused
-		if _, err := p.command(p.tune.cmdTimeout, "set_property", "pause", target); err != nil {
-			return err
-		}
-		p.mutate(func(st *State) { st.Paused = target })
-		return nil
-	})
-}
-
-// SetPaused sets the pause state to a definite value: true pauses, false
-// resumes. Unlike Pause it never toggles, so a caller that decides from a
-// snapshot which may have gone stale (media keys deciding "this must end
-// up paused" or "this must end up playing") cannot invert the state
-// between its decision and the command. It is a no-op when nothing is
-// loaded or loading, or when the engine already reports the requested
-// state.
-func (p *Player) SetPaused(ctx context.Context, paused bool) error {
-	return p.call(ctx, func() error {
-		p.mu.RLock()
-		playing, loading, current := p.st.Playing, p.st.Loading, p.st.Paused
-		p.mu.RUnlock()
-		if (!playing && !loading) || current == paused {
-			return nil
-		}
-		if _, err := p.command(p.tune.cmdTimeout, "set_property", "pause", paused); err != nil {
-			return err
-		}
-		p.mutate(func(st *State) { st.Paused = paused })
-		return nil
-	})
-}
-
-// Stop halts playback and returns mpv to idle, keeping the queue and the
-// current index so a later Play/Next can resume from there. Position and
-// duration reset and State reports stopped; the track metadata stays
-// published. It is a no-op when nothing is loaded or loading — except that
-// a stream-failure diagnosis still in flight is always cancelled, so a
-// stopped session can never gain a late refined error.
-func (p *Player) Stop(ctx context.Context) error {
-	return p.call(ctx, func() error {
-		// Kill any stream-failure diagnosis still in flight, even when the
-		// guard below returns early: an already-idle player (mpv parks there
-		// after a failed load) gets no end-file "stop" event from the stop
-		// command, so without this a late probe result could refine the
-		// error text of a session the user just stopped. Cancelling alone
-		// can lose the race against a result already queued; the loadSeq
-		// bump makes dispatch drop it. (stopIntoIdle invalidates again for
-		// the sessions that reach it; a double bump is harmless — loadSeq is
-		// an opaque generation.)
-		p.cancelProbe()
-		p.loadSeq++
-		p.mu.RLock()
-		playing, loading := p.st.Playing, p.st.Loading
-		p.mu.RUnlock()
-		if !playing && !loading {
-			return nil
-		}
-		return p.stopIntoIdle()
-	})
-}
-
-// stopIntoIdle halts mpv and publishes the stopped, idle end state: the
-// shared tail of Stop and of a Next that skips the last temporary track at
-// the end of everything. It is authoritative over a parked natural-end
-// advance (the EOF belongs to the track being stopped: drop it, and mark
-// the slot consumed so a late duplicate end-file "eof" is swallowed too),
-// cancels any in-flight stream-failure diagnosis and invalidates its
-// sequence so a result that already raced past cancellation is dropped,
-// clears the in-flight load marker (a load aborted by the stop never lands:
-// its end-file "stop" is deliberately ignored by the event handler) and
-// clears mpv's pause property so a later load never comes back silently
-// paused. Engine goroutine only.
-func (p *Player) stopIntoIdle() error {
-	p.dropDeferredEOF()
-	p.eofConsumed = true
-	p.cancelProbe()
-	p.loadSeq++
-	if _, err := p.command(p.tune.cmdTimeout, "stop"); err != nil {
-		return err
-	}
-	p.loadPending = false
-	p.releasePrefetchHold() // nothing streams any more
-	p.mutate(func(st *State) {
-		p.publishPN(st)
-		st.Playing = false
-		st.Paused = false
-		st.Loading = false
-		st.Position = 0
-		st.Duration = 0
-	})
-	_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
-	return nil
-}
-
-// Next skips to the following track in effective play order: the next
-// Play-Next track while a run exists (starting it when it is only armed),
-// otherwise the next source track. A run stopped mid-track (Stop keeps it)
-// restarts its interrupted track — the one State.PlayNextPending still
-// reports — instead of advancing to its successor, so Next and the pending
-// list always agree on what plays next. Starting or skipping past the run
-// consumes it; afterwards the source resumes at the cursor, or — when the
-// source is exhausted or empty — the player stops into idle: a still
-// playing or loading last temporary track is really stopped (stop IPC,
-// exactly like Stop), never left playing without current-track metadata.
-// Once nothing is loaded and nothing is left anywhere, Next is a no-op
-// (the GUI can detect the position via Snapshot).
-func (p *Player) Next(ctx context.Context) error {
-	return p.call(ctx, func() error {
-		p.mu.RLock()
-		index, n := p.st.Index, len(p.st.Queue)
-		playing, paused, loading := p.st.Playing, p.st.Paused, p.st.Loading
-		p.mu.RUnlock()
-		if p.pnRun != nil {
-			if !p.pnActive {
-				// The run starts now: the cursor moves past the track it
-				// displaces (one past the end when there is no successor),
-				// and the run resumes there when it drains.
-				p.pnActive = true
-				if next := min(index+1, n); next != index {
-					index = next
-					p.mutate(func(st *State) {
-						st.Index = index
-						st.Position = 0
-						st.Duration = 0
-						p.publishPN(st)
-					})
-				} else {
-					p.mutate(func(st *State) {
-						st.Position = 0
-						st.Duration = 0
-						p.publishPN(st)
-					})
-				}
-				return p.loadTemp()
-			}
-			// A run stopped mid-track keeps its interrupted track pending
-			// (State.PlayNextPending reports it as still to come), so Next
-			// starts that track rather than advancing past it — the pending
-			// list and the skip button must agree on what plays next.
-			if !playing && !paused && !loading {
-				p.mutate(func(st *State) {
-					p.publishPN(st)
-					st.Position = 0
-					st.Duration = 0
-				})
-				return p.loadTemp()
-			}
-			if p.pnPos+1 < len(p.pnRun) {
-				p.pnPos++
-				p.mutate(func(st *State) {
-					p.publishPN(st)
-					st.Position = 0
-					st.Duration = 0
-				})
-				return p.loadTemp()
-			}
-			// The last Play-Next track is skipped: the run is consumed and
-			// the source resumes at the cursor — or, with nothing left
-			// anywhere, the player stops into idle instead of leaving the
-			// temporary track's audio playing with no current track.
-			p.pnRun, p.pnPos, p.pnActive = nil, -1, false
-			if index >= 0 && index < n {
-				p.mutate(func(st *State) {
-					p.publishPN(st)
-					st.Position = 0
-					st.Duration = 0
-				})
-				return p.loadCurrent()
-			}
-			return p.stopIntoIdle()
-		}
-		if n == 0 {
-			return errors.New("player: queue is empty")
-		}
-		if index+1 >= n {
-			return nil
-		}
-		p.mutate(func(st *State) {
-			st.Index = index + 1
-			st.Position = 0
-			st.Duration = 0
-		})
-		return p.loadCurrent()
-	})
-}
-
-// Previous goes back one track in effective play order; at the first track
-// it restarts it. While a Play-Next run is active it first walks back
-// through the run itself, then — at the run's first track — returns to the
-// source track the run displaced (Queue[Index-1]), leaving the run armed so
-// it resumes at its cursor on the next natural end-of-file or Next. At the
-// run's start with no earlier source track (no source queue, or cursor at
-// 0) the current Play-Next track restarts.
-func (p *Player) Previous(ctx context.Context) error {
-	return p.call(ctx, func() error {
-		p.mu.RLock()
-		index, n := p.st.Index, len(p.st.Queue)
-		p.mu.RUnlock()
-		if p.pnRun != nil && p.pnPos > 0 {
-			p.pnPos--
-			p.mutate(func(st *State) {
-				p.publishPN(st)
-				st.Position = 0
-				st.Duration = 0
-			})
-			return p.loadTemp()
-		}
-		if p.pnRun != nil && p.pnActive {
-			if index > 0 {
-				// Back into the source; the run stays armed at its start and
-				// resumes after the source track now loading ends.
-				p.pnActive = false
-				p.mutate(func(st *State) {
-					p.publishPN(st)
-					st.Index = index - 1
-					st.Position = 0
-					st.Duration = 0
-				})
-				return p.loadCurrent()
-			}
-			// No earlier source track exists: restart the run's first track.
-			p.mutate(func(st *State) {
-				p.publishPN(st)
-				st.Position = 0
-				st.Duration = 0
-			})
-			return p.loadTemp()
-		}
-		if n == 0 {
-			return errors.New("player: queue is empty")
-		}
-		if index > 0 {
-			p.mutate(func(st *State) {
-				st.Index = index - 1
-				st.Position = 0
-				st.Duration = 0
-			})
-		} else {
-			p.mutate(func(st *State) {
-				st.Position = 0
-				st.Duration = 0
-			})
-		}
-		return p.loadCurrent()
-	})
-}
-
-// PlayNext appends tracks to the temporary play-next run: a FIFO queue that
-// plays — in append order — before the source queue resumes at its cursor.
-// Appending never interrupts the loaded track and never mutates the source
-// queue; the run starts at the next natural end-of-file or Next. It is also
-// accepted with no source queue at all or a fully played one, where the run
-// is the whole remaining programme and the player stays idle until the next
-// Next (a natural end-of-file can only fire while something is loaded).
-// The run lives only in the engine: nothing about it is persisted, and
-// Play/Cue replace it wholesale while Stop keeps it, like the source queue.
-// The error return covers invalid arguments and IPC-adjacent failures;
-// tracks are copied, so later caller mutations are invisible to the player.
-func (p *Player) PlayNext(ctx context.Context, tracks []Track) error {
-	if len(tracks) == 0 {
-		return errors.New("player: no tracks to queue")
-	}
-	q := make([]Track, len(tracks))
-	copy(q, tracks)
-	return p.call(ctx, func() error {
-		if p.pnRun == nil {
-			p.pnRun, p.pnPos = q, 0
-		} else {
-			p.pnRun = append(p.pnRun, q...)
-		}
-		p.mutate(p.publishPN)
-		// The effective upcoming tracks changed, so the prefetch generation
-		// restarts around the run.
-		p.startPrefetch()
-		return nil
-	})
-}
-
-// SetVolume sets the output volume, clamped to [0, 100].
-func (p *Player) SetVolume(ctx context.Context, volume float64) error {
-	return p.call(ctx, func() error {
-		v := clampVolume(volume)
-		if _, err := p.command(p.tune.cmdTimeout, "set_property", "volume", v); err != nil {
-			return err
-		}
-		p.mutate(func(st *State) { st.Volume = v })
-		return nil
-	})
-}
-
 func clampVolume(v float64) float64 {
 	if v < 0 {
 		return 0
@@ -1820,46 +1748,4 @@ func clampVolume(v float64) float64 {
 		return 100
 	}
 	return v
-}
-
-func (p *Player) setProperty(timeout time.Duration, name string, value any) error {
-	_, err := p.command(timeout, "set_property", name, value)
-	return err
-}
-
-// Snapshot returns the current state. Safe from any goroutine, wait-free.
-func (p *Player) Snapshot() State {
-	p.mu.RLock()
-	defer p.mu.RUnlock()
-	s := p.st
-	s.Queue = make([]Track, len(p.st.Queue))
-	copy(s.Queue, p.st.Queue)
-	if len(p.st.PlayNext) > 0 {
-		s.PlayNext = make([]Track, len(p.st.PlayNext))
-		copy(s.PlayNext, p.st.PlayNext)
-	}
-	return s
-}
-
-// Updates returns a channel receiving a token whenever the state may have
-// changed. Tokens are coalesced: at most one is pending at any time, so a
-// burst of position updates never floods the GUI. On a token, call Snapshot.
-// The channel is closed when Close completes; a single consumer is expected.
-func (p *Player) Updates() <-chan struct{} {
-	return p.updates
-}
-
-// Close stops playback, terminates mpv (SIGTERM, then SIGKILL after a grace
-// period), cancels prefetches and removes temporary state (IPC socket, temp
-// directories). Idempotent; the Updates channel is closed.
-func (p *Player) Close() error {
-	p.closeOnce.Do(func() {
-		p.closedCancel()
-		select {
-		case <-p.done:
-		case <-time.After(4 * time.Second):
-			p.closeErr = errors.New("player: engine did not shut down cleanly")
-		}
-	})
-	return p.closeErr
 }

@@ -10,21 +10,6 @@ import (
 	"strconv"
 )
 
-// Subsonic servers answer a failed /stream request with a JSON error
-// envelope instead of audio — typically HTTP 200 with an application/json
-// content type:
-//
-//	{"subsonic-response":{"status":"failed","error":{"code":0,"message":"Internal Server Error: open /music/…/13 See You Go.flac: no such file or directory"}}}
-//
-// mpv cannot demux such a body, so without special handling the user sees
-// only a generic format error, and the prefetcher would happily cache JSON
-// as if it were audio. The helpers in this file recognise the envelope so
-// the player can surface the server's own error message (sanitized) and
-// keep JSON out of the stream cache. Raw response bodies are never copied
-// into errors or logs: only the parsed error message, passed through the
-// caller's sanitizer, is ever used; non-Subsonic response bodies are never
-// echoed at all.
-
 const (
 	// sniffLen bounds how many leading bytes are inspected to classify a
 	// response as JSON. Error envelopes are far smaller; any body starting
@@ -37,9 +22,16 @@ const (
 	probeMaxBytes = 64 << 10
 )
 
-// subsonicEnvelope is the subset of the Subsonic JSON wrapper the player
-// cares about. Response is a pointer so an empty JSON object is not
-// mistaken for a Subsonic envelope.
+// subsonicEnvelope is the part of the Subsonic JSON wrapper the player reads.
+// Servers answer a failed /stream with this envelope instead of audio, often
+// as HTTP 200:
+//
+//	{"subsonic-response":{"status":"failed","error":{"code":0,"message":"…: no such file or directory"}}}
+//
+// mpv cannot demux it, so the player detects it to show the server's message
+// and to keep JSON out of the cache. Raw bodies never reach errors or logs;
+// only the parsed message, sanitized by the caller, is used. Response is a
+// pointer so an empty JSON object is not mistaken for an envelope.
 type subsonicEnvelope struct {
 	Response *struct {
 		Status string `json:"status"`
@@ -50,9 +42,8 @@ type subsonicEnvelope struct {
 	} `json:"subsonic-response"`
 }
 
-// isJSONHead reports whether body looks like the start of a JSON document.
-// Real audio never begins with '{' (RIFF/ID3/fLaC/OggS/MP3 sync…), so this
-// cannot misclassify a playable stream.
+// isJSONHead reports whether body starts like JSON. No audio format starts
+// with '{'.
 func isJSONHead(body []byte) bool {
 	body = bytes.TrimPrefix(bytes.TrimSpace(body), []byte("\xef\xbb\xbf"))
 	return bytes.HasPrefix(body, []byte("{"))
@@ -129,11 +120,9 @@ func (p *Player) probeStreamFailure(ctx context.Context, rawURL string) (string,
 	return subsonicFailureMessage(body)
 }
 
-// startFailureProbe launches the bounded background probe for a just-failed
-// remote track URL. Engine goroutine only: it owns p.probeCancel so any
-// newer load (loadCurrent) cancels the diagnosis immediately. The result is
-// posted as an evDiagnose carrying the load sequence the probe was started
-// for; dispatch drops it once any newer load has superseded the failure.
+// startFailureProbe starts a bounded background probe of a failed remote
+// stream. Any newer load cancels it, and the result is tagged with seq so
+// dispatch drops it once the failure is superseded.
 func (p *Player) startFailureProbe(rawURL string, seq int) {
 	p.cancelProbe()
 	ctx, cancel := context.WithTimeout(p.closedCtx, p.tune.probeTimeout)

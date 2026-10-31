@@ -1,11 +1,3 @@
-// Package navidrome implements a minimal Subsonic REST client for talking to
-// a Navidrome music server.
-//
-// Authentication uses the Subsonic token scheme: every request carries a
-// fresh random salt s and token t = md5(password + s), plus the client name
-// and protocol version (v=1.16.1, c=gmusic, f=json). Secrets never appear in
-// error messages, and neither does server-controlled text or the
-// authenticated request URL.
 package navidrome
 
 import (
@@ -32,10 +24,8 @@ const (
 	maxResponseBytes = 32 << 20
 )
 
-// Search result bounds: count values at or below zero select the default,
-// larger requests are capped, so one search can never pull an unbounded
-// number of entries from the server.
 const (
+	// Counts at or below zero select the default; larger ones are capped.
 	defaultSearchCount = 20
 	maxSearchCount     = 200
 )
@@ -48,15 +38,8 @@ type Playlist struct {
 	Duration  int    `json:"duration"`
 }
 
-// Track is a single song entry within a playlist. PlayCount, Rating,
-// Starred and TrackNum are the server-authoritative metadata shown in the
-// track table; they are never derived locally, so the table only changes
-// through server responses.
-//
-// Rating is the logged-in user's own rating, carried by the userRating
-// JSON field: the Subsonic/OpenSubsonic song schema has no "rating"
-// field at all — the average rating lives in a separate averageRating
-// (float) field that must not be mistaken for the user's own stars.
+// Track is a single song entry within a playlist. Its metadata is
+// server-authoritative and never derived locally.
 type Track struct {
 	ID        string `json:"id"`
 	Title     string `json:"title"`
@@ -65,7 +48,7 @@ type Track struct {
 	Duration  int    `json:"duration"`
 	TrackNum  int    `json:"track"`      // position within its album, 0 when unknown
 	PlayCount int64  `json:"playCount"`  // server-recorded play count
-	Rating    int    `json:"userRating"` // 0–5; absent when unrated, so 0 means unrated
+	Rating    int    `json:"userRating"` // user's own 0–5 stars, 0 when unrated (not averageRating)
 	Starred   string `json:"starred"`    // server timestamp when loved; "" when not
 	CoverArt  string `json:"coverArt"`   // id of the track's cover image, "" when unknown
 	AlbumID   string `json:"albumId"`    // id of the track's album; its cover is a fallback
@@ -150,23 +133,22 @@ func (c *Client) Playlist(ctx context.Context, id string) ([]Track, error) {
 	return r.Playlist.Tracks, nil
 }
 
-// Scrobble registers playback of the track with the given id. With
-// submission false the server marks the track "now playing"; with
-// submission true the play is recorded (play counts and statistics). The
-// submission time is always "now". Both flavours go out as an HTTP POST
-// with every parameter — token auth included — form-encoded in the request
-// body, so the authenticated URL carries no secrets at all and the token
-// never appears in a URL (or therefore in any URL-embedding error or log).
+// Scrobble marks the track "now playing" (submission false) or records a
+// play at the current time (submission true). Auth goes in the POST body,
+// never the URL.
 func (c *Client) Scrobble(ctx context.Context, id string, submission bool) error {
 	if id == "" {
 		return errors.New("navidrome: track id is empty")
 	}
-	_, err := c.post(ctx, "scrobble", url.Values{
-		"id":         []string{id},
-		"time":       []string{strconv.FormatInt(time.Now().UnixMilli(), 10)},
-		"submission": []string{strconv.FormatBool(submission)},
-	})
-	return err
+	return c.post(
+		ctx,
+		"scrobble",
+		url.Values{
+			"id":         []string{id},
+			"time":       []string{strconv.FormatInt(time.Now().UnixMilli(), 10)},
+			"submission": []string{strconv.FormatBool(submission)},
+		},
+	)
 }
 
 // SearchTracks searches the server library for songs matching query and
@@ -189,12 +171,16 @@ func (c *Client) SearchTracks(ctx context.Context, query string, count int) ([]T
 	if count > maxSearchCount {
 		count = maxSearchCount
 	}
-	r, err := c.get(ctx, "search3", url.Values{
-		"query":       []string{query},
-		"songCount":   []string{strconv.Itoa(count)},
-		"artistCount": []string{"0"},
-		"albumCount":  []string{"0"},
-	})
+	r, err := c.get(
+		ctx,
+		"search3",
+		url.Values{
+			"query":       []string{query},
+			"songCount":   []string{strconv.Itoa(count)},
+			"artistCount": []string{"0"},
+			"albumCount":  []string{"0"},
+		},
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -264,19 +250,13 @@ func (c *Client) get(ctx context.Context, endpoint string, extra url.Values) (*s
 	return decodeEnvelope(endpoint, resp)
 }
 
-// post performs an authenticated POST against endpoint: every parameter,
-// token auth included, is form-encoded into the request body
-// (application/x-www-form-urlencoded, as Subsonic/OpenSubsonic servers
-// accept alongside the GET query form), leaving the URL free of secrets.
-// The scrobble endpoints use this: play announcements and submissions are
-// writes, and their credentials therefore have no business riding in a
-// URL. The body — which carries the token — is never echoed into an
-// error. Both the HTTP client timeout and ctx bound the request; the
-// response body is size-limited.
-func (c *Client) post(ctx context.Context, endpoint string, extra url.Values) (*subsonicResponse, error) {
+// post performs an authenticated write. Every parameter, token included,
+// is form-encoded in the body so the URL holds no secrets; the body is
+// never echoed into an error.
+func (c *Client) post(ctx context.Context, endpoint string, extra url.Values) error {
 	form, err := c.authForm()
 	if err != nil {
-		return nil, err
+		return err
 	}
 	for k, vs := range extra {
 		for _, v := range vs {
@@ -289,15 +269,16 @@ func (c *Client) post(ctx context.Context, endpoint string, extra url.Values) (*
 	if err != nil {
 		// *url.Error embeds the URL; unreachable for the URLs built here,
 		// but never wrap it regardless.
-		return nil, fmt.Errorf("navidrome: build %s request", endpoint)
+		return fmt.Errorf("navidrome: build %s request", endpoint)
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.http.Do(req)
 	if err != nil {
-		return nil, transportError(endpoint, err)
+		return transportError(endpoint, err)
 	}
 	defer resp.Body.Close()
-	return decodeEnvelope(endpoint, resp)
+	_, err = decodeEnvelope(endpoint, resp)
+	return err
 }
 
 // authForm returns the form values every authenticated request carries: a
@@ -335,7 +316,12 @@ func decodeEnvelope(endpoint string, resp *http.Response) (*subsonicResponse, er
 	// The server error message and status string are arbitrary server text
 	// that may echo request credentials, so neither is included in errors.
 	if r.Error != nil {
-		return nil, fmt.Errorf("navidrome: %s failed: server error %d (%s)", endpoint, r.Error.Code, subsonicErrorName(r.Error.Code))
+		return nil, fmt.Errorf(
+			"navidrome: %s failed: server error %d (%s)",
+			endpoint,
+			r.Error.Code,
+			subsonicErrorName(r.Error.Code),
+		)
 	}
 	if r.Status != "ok" {
 		return nil, fmt.Errorf("navidrome: %s returned failure status", endpoint)
@@ -425,9 +411,5 @@ func newSalt() (string, error) {
 
 // joinPath appends elems to a base path, tolerating a trailing slash.
 func joinPath(base string, elems ...string) string {
-	p := strings.TrimSuffix(base, "/")
-	for _, e := range elems {
-		p += "/" + e
-	}
-	return p
+	return strings.TrimSuffix(base, "/") + "/" + strings.Join(elems, "/")
 }

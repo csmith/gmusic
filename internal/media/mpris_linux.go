@@ -71,51 +71,53 @@ func (s *dbusService) active() bool {
 // the well-known name. Every failure is logged and leaves the service inert;
 // media keys are a convenience, never a requirement.
 func (s *dbusService) start() {
-	s.startOnce.Do(func() {
-		conn, err := dbus.ConnectSessionBus()
-		if err != nil {
-			s.log.Warn("media keys disabled: session bus unavailable", "err", err)
-			return
-		}
-		path := dbus.ObjectPath(mprisObjectPath)
-		exports := []struct {
-			v    any
-			name string
-		}{
-			{rootIface{}, ifaceRoot},
-			{&playerIface{svc: s}, ifacePlayer},
-			{&propsIface{svc: s}, ifaceProps},
-			{introspect.NewIntrospectable(introspection(mprisObjectPath)), ifaceIntrospectab},
-		}
-		for _, e := range exports {
-			if err := conn.Export(e.v, path, e.name); err != nil {
-				s.log.Warn("media keys disabled: D-Bus export failed", "err", err)
+	s.startOnce.Do(
+		func() {
+			conn, err := dbus.ConnectSessionBus()
+			if err != nil {
+				s.log.Warn("media keys disabled: session bus unavailable", "err", err)
+				return
+			}
+			path := dbus.ObjectPath(mprisObjectPath)
+			exports := []struct {
+				v    any
+				name string
+			}{
+				{rootIface{}, ifaceRoot},
+				{&playerIface{svc: s}, ifacePlayer},
+				{&propsIface{svc: s}, ifaceProps},
+				{introspect.NewIntrospectable(introspection(mprisObjectPath)), ifaceIntrospectab},
+			}
+			for _, e := range exports {
+				if err := conn.Export(e.v, path, e.name); err != nil {
+					s.log.Warn("media keys disabled: D-Bus export failed", "err", err)
+					_ = conn.Close()
+					return
+				}
+			}
+			// Claim the name only once the object is complete, so a client
+			// waking on the name appearing always sees a fully introspectable
+			// player.
+			reply, err := conn.RequestName(s.name, dbus.NameFlagDoNotQueue)
+			if err != nil {
+				s.log.Warn("media keys disabled: D-Bus name request failed", "err", err)
 				_ = conn.Close()
 				return
 			}
-		}
-		// Claim the name only once the object is complete, so a client
-		// waking on the name appearing always sees a fully introspectable
-		// player.
-		reply, err := conn.RequestName(s.name, dbus.NameFlagDoNotQueue)
-		if err != nil {
-			s.log.Warn("media keys disabled: D-Bus name request failed", "err", err)
-			_ = conn.Close()
-			return
-		}
-		if reply != dbus.RequestNameReplyPrimaryOwner {
-			s.log.Warn("media keys disabled: another instance owns " + s.name)
-			_ = conn.Close()
-			return
-		}
-		s.mu.Lock()
-		s.conn = conn
-		// Baseline without a signal: clients that appear later read the
-		// properties directly; nothing has subscribed to a change yet.
-		s.published = statusProps(s.ctrl.Status())
-		s.mu.Unlock()
-		s.log.Info("media keys available over MPRIS", "name", s.name)
-	})
+			if reply != dbus.RequestNameReplyPrimaryOwner {
+				s.log.Warn("media keys disabled: another instance owns " + s.name)
+				_ = conn.Close()
+				return
+			}
+			s.mu.Lock()
+			s.conn = conn
+			// Baseline without a signal: clients that appear later read the
+			// properties directly; nothing has subscribed to a change yet.
+			s.published = statusProps(s.ctrl.Status())
+			s.mu.Unlock()
+			s.log.Info("media keys available over MPRIS", "name", s.name)
+		},
+	)
 }
 
 // update diffs the current status against the last published properties and
@@ -135,8 +137,13 @@ func (s *dbusService) update() {
 		return
 	}
 	s.published = cur
-	err := conn.Emit(dbus.ObjectPath(mprisObjectPath),
-		ifaceProps+".PropertiesChanged", ifacePlayer, changed, []string{})
+	err := conn.Emit(
+		dbus.ObjectPath(mprisObjectPath),
+		ifaceProps+".PropertiesChanged",
+		ifacePlayer,
+		changed,
+		[]string{},
+	)
 	s.mu.Unlock()
 	if err != nil {
 		s.log.Warn("emitting MPRIS change", "err", err)
@@ -161,17 +168,19 @@ func changedProps(published, cur map[string]dbus.Variant) map[string]dbus.Varian
 }
 
 func (s *dbusService) close() {
-	s.closeOnce.Do(func() {
-		s.cancel() // release in-flight command goroutines
-		s.mu.Lock()
-		conn := s.conn
-		s.conn, s.published = nil, nil
-		s.mu.Unlock()
-		if conn != nil {
-			_, _ = conn.ReleaseName(s.name)
-			_ = conn.Close()
-		}
-	})
+	s.closeOnce.Do(
+		func() {
+			s.cancel() // release in-flight command goroutines
+			s.mu.Lock()
+			conn := s.conn
+			s.conn, s.published = nil, nil
+			s.mu.Unlock()
+			if conn != nil {
+				_, _ = conn.ReleaseName(s.name)
+				_ = conn.Close()
+			}
+		},
+	)
 }
 
 // dispatch hands a transport command to the controller on its own goroutine
@@ -186,10 +195,6 @@ func (s *dbusService) dispatch(name string, fn func(context.Context) error) {
 	}()
 }
 
-// ---------------------------------------------------------------------------
-// Exported D-Bus objects
-// ---------------------------------------------------------------------------
-
 // rootIface implements org.mpris.MediaPlayer2. The app can neither raise
 // itself nor quit on request, and advertises both as false; the methods exist
 // so stray calls get a clean reply instead of an error.
@@ -199,13 +204,12 @@ func (rootIface) Raise() *dbus.Error { return nil }
 func (rootIface) Quit() *dbus.Error  { return nil }
 
 // playerIface implements the org.mpris.MediaPlayer2.Player transport methods.
+// Each replies immediately and dispatches the command, so a media key press
+// never waits on a wedged mpv.
 type playerIface struct {
 	svc *dbusService
 }
 
-// The exported methods reply immediately and run the command in the
-// background: the app's transport operations are asynchronous by design, and
-// a media key press must never wait on a wedged mpv.
 func (p *playerIface) Play() *dbus.Error {
 	p.svc.dispatch("play", p.svc.ctrl.Play)
 	return nil
@@ -273,10 +277,6 @@ func (p *propsIface) Set(iface, name string, _ dbus.Variant) *dbus.Error {
 		return unknownInterface(iface)
 	}
 }
-
-// ---------------------------------------------------------------------------
-// Property values and metadata
-// ---------------------------------------------------------------------------
 
 // rootProps is constant for the process lifetime; no change signal is ever
 // emitted for it.
@@ -357,7 +357,7 @@ func trackObjectPath(id string) dbus.ObjectPath {
 	const prefix = mprisObjectPath + "/track/"
 	var b []byte
 	b = append(b, prefix...)
-	for i := 0; i < len(id); i++ {
+	for i := range len(id) {
 		c := id[i]
 		switch {
 		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_':
@@ -371,10 +371,6 @@ func trackObjectPath(id string) dbus.ObjectPath {
 	}
 	return dbus.ObjectPath(b)
 }
-
-// ---------------------------------------------------------------------------
-// Introspection
-// ---------------------------------------------------------------------------
 
 // introspection builds the XML for the exported object. godbus's fallback
 // only lists child nodes, so MPRIS clients are served the full description.
@@ -457,21 +453,23 @@ func introspection(name string) *introspect.Node {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// D-Bus errors
-// ---------------------------------------------------------------------------
-
 func unknownProperty(name string) *dbus.Error {
-	return dbus.NewError("org.freedesktop.DBus.Error.UnknownProperty",
-		[]any{"no such property: " + name})
+	return dbus.NewError(
+		"org.freedesktop.DBus.Error.UnknownProperty",
+		[]any{"no such property: " + name},
+	)
 }
 
 func unknownInterface(name string) *dbus.Error {
-	return dbus.NewError("org.freedesktop.DBus.Error.UnknownInterface",
-		[]any{"no such interface: " + name})
+	return dbus.NewError(
+		"org.freedesktop.DBus.Error.UnknownInterface",
+		[]any{"no such interface: " + name},
+	)
 }
 
 func readOnlyProperty(name string) *dbus.Error {
-	return dbus.NewError("org.freedesktop.DBus.Error.PropertyReadOnly",
-		[]any{"property is read-only: " + name})
+	return dbus.NewError(
+		"org.freedesktop.DBus.Error.PropertyReadOnly",
+		[]any{"property is read-only: " + name},
+	)
 }

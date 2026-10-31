@@ -29,6 +29,13 @@ func (f *fakeController) Status() Status {
 	return f.st
 }
 
+func (f *fakeController) Play(ctx context.Context) error      { return f.record("play") }
+func (f *fakeController) Pause(ctx context.Context) error     { return f.record("pause") }
+func (f *fakeController) PlayPause(ctx context.Context) error { return f.record("playpause") }
+func (f *fakeController) Stop(ctx context.Context) error      { return f.record("stop") }
+func (f *fakeController) Next(ctx context.Context) error      { return f.record("next") }
+func (f *fakeController) Previous(ctx context.Context) error  { return f.record("previous") }
+
 func (f *fakeController) set(st Status) {
 	f.mu.Lock()
 	f.st = st
@@ -39,13 +46,6 @@ func (f *fakeController) record(name string) error {
 	f.calls <- name
 	return nil
 }
-
-func (f *fakeController) Play(ctx context.Context) error      { return f.record("play") }
-func (f *fakeController) Pause(ctx context.Context) error     { return f.record("pause") }
-func (f *fakeController) PlayPause(ctx context.Context) error { return f.record("playpause") }
-func (f *fakeController) Stop(ctx context.Context) error      { return f.record("stop") }
-func (f *fakeController) Next(ctx context.Context) error      { return f.record("next") }
-func (f *fakeController) Previous(ctx context.Context) error  { return f.record("previous") }
 
 func testLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, nil))
@@ -71,13 +71,15 @@ func TestMetadataHasNoURLsOrTokens(t *testing.T) {
 	// published as the app supplied them. Everything the server generates
 	// from the track must be free of URL/token material — in particular no
 	// mpris:url key, since stream URLs embed auth tokens.
-	m := metadataFor(Track{
-		ID:       "tr-1",
-		Title:    "https://music.example.com/rest/stream?t=abc&s=salt", // verbatim display data
-		Artist:   "artist",
-		Album:    "album",
-		Duration: 2 * time.Minute,
-	})
+	m := metadataFor(
+		Track{
+			ID:       "tr-1",
+			Title:    "https://music.example.com/rest/stream?t=abc&s=salt", // verbatim display data
+			Artist:   "artist",
+			Album:    "album",
+			Duration: 2 * time.Minute,
+		},
+	)
 	if _, ok := m["mpris:url"]; ok {
 		t.Error("metadata contains mpris:url; stream URLs embed auth tokens")
 	}
@@ -115,17 +117,18 @@ func containsSecretShape(s string) bool {
 }
 
 func TestStatusPropsMapping(t *testing.T) {
-	st := Status{
-		State:       Playing,
-		Track:       Track{ID: "tr-9", Title: "Nine"},
-		CanPlay:     true,
-		CanPause:    true,
-		CanNext:     true,
-		CanPrevious: true,
-		Volume:      150, // over-range: clamped on the wire
-		Position:    2500 * time.Millisecond,
-	}
-	p := statusProps(st)
+	p := statusProps(
+		Status{
+			State:       Playing,
+			Track:       Track{ID: "tr-9", Title: "Nine"},
+			CanPlay:     true,
+			CanPause:    true,
+			CanNext:     true,
+			CanPrevious: true,
+			Volume:      150, // over-range: clamped on the wire
+			Position:    2500 * time.Millisecond,
+		},
+	)
 	if got := p["PlaybackStatus"].Value(); got != "Playing" {
 		t.Errorf("PlaybackStatus = %v, want Playing", got)
 	}

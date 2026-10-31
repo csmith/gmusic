@@ -19,7 +19,10 @@ var urlPattern = regexp.MustCompile(`(?i)\b(?:https?|file|rtmps?|mms|ftp)://[^\s
 // (e.g. `dial tcp 10.0.0.5:443`) and resolver errors that name the host
 // (e.g. `dial tcp: lookup secret.host: no such host`), which would otherwise
 // reveal server addresses or host names even after the URL itself is gone.
-var connPattern = regexp.MustCompile(`\b(?:dial|read|write|proxyconnect)\s+(?:tcp|udp|ip)(?:\s+\S+|:\s*(?:lookup\s+)?\S+)`)
+var connPattern = regexp.MustCompile(
+	`\b(?:dial|read|write|proxyconnect)\s+(?:tcp|udp|ip)` +
+		`(?:\s+\S+|:\s*(?:lookup\s+)?\S+)`,
+)
 
 // newSanitizer builds the package-wide redaction function. It strips
 // URL-shaped substrings and replaces known local directory prefixes (cache

@@ -1,19 +1,3 @@
-// The search overlay: Ctrl+K opens it over the online browser and focuses
-// its text field; typing is debounced before reaching the server's track
-// search; only the newest query stores results and a reconnect drops
-// whatever an older client was still returning; Escape closes. Each result
-// row offers two explicit actions: Play replaces the player's source queue
-// with the single track (a direct programme change, like pressing Play on
-// a table row), Queue appends it to the temporary play-next run, keeping
-// the source queue intact.
-//
-// The overlay is frame-goroutine bookkeeping (searchOpen); the sequence,
-// debounce timer, in-flight request cancellation and results live behind
-// a.mu because debounce timer and request goroutines touch them. Every
-// query is assigned its sequence + connection-generation token when it is
-// scheduled (not when the debounce fires), so closing the overlay,
-// reconnecting or typing on can invalidate a pending or in-flight query
-// before it ever reaches the server.
 package ui
 
 import (
@@ -101,13 +85,7 @@ func (a *App) handleSearchKeys(gtx layout.Context) {
 	}
 }
 
-// scheduleSearch (re)arms the debounced dispatch of the editor's current
-// text; each keystroke pushes the query further out so only settled input
-// reaches the server. The query, its sequence and the connection
-// generation are captured now — the timer never reads the editor, and a
-// close or reconnect that lands before the debounce fires cancels the
-// callback outright. Editing also invalidates the previous query's results
-// immediately: they no longer match what is in the field. Frame goroutine.
+// scheduleSearch (re)arms the debounced dispatch of the editor's text.
 func (a *App) scheduleSearch() {
 	a.searchKick(strings.TrimSpace(a.w.searchEd.Text()), true)
 }
@@ -148,9 +126,12 @@ func (a *App) searchKick(query string, debounce bool) {
 	}
 	a.st.searchLoading = true
 	if debounce {
-		a.searchTimer = time.AfterFunc(a.searchDebounce, func() {
-			a.dispatchSearch(query, seq, gen)
-		})
+		a.searchTimer = time.AfterFunc(
+			a.searchDebounce,
+			func() {
+				a.dispatchSearch(query, seq, gen)
+			},
+		)
 		a.mu.Unlock()
 		a.invalidate()
 		return
@@ -216,33 +197,24 @@ func (a *App) dispatchSearch(query string, seq, gen int) {
 	}()
 }
 
-// playSearchResult plays the result at row i directly: the single track
-// becomes the player's whole queue, replacing the source programme. The
-// row is resolved against the frame's rendered snapshot — the buttons
-// belong to what the user saw, not to whatever a newer query may since
-// have stored into the live state. The queue has no playlist origin, so
-// the resume record — still keyed to its own playlist — is left untouched.
-// The overlay closes: the play is the point. Frame goroutine.
+// playSearchResult replaces the queue with the result at row i of the
+// rendered snapshot, not the live state. It has no playlist origin, so the
+// resume record is left untouched.
 func (a *App) playSearchResult(i int) {
 	if i < 0 || i >= len(a.snap.searchResults) {
 		return
 	}
-	res := a.snap.searchResults[i]
-	a.playTracks([]navidrome.Track{res}, "", 0, 0, a.snap.gen)
+	a.playTracks([]navidrome.Track{a.snap.searchResults[i]}, "", 0, 0, a.snap.gen)
 	a.closeSearch()
 }
 
-// queueSearchResult appends the result at row i to the temporary play-next
-// run, keeping the source queue intact and the overlay open, so several
-// results can be queued in a row. Like playSearchResult it acts on the
-// frame's rendered snapshot, and the generation captured with it drops the
-// append if the session has since been replaced. Frame goroutine.
+// queueSearchResult appends the result at row i of the rendered snapshot to
+// the play-next run, keeping the overlay open.
 func (a *App) queueSearchResult(i int) {
 	if i < 0 || i >= len(a.snap.searchResults) {
 		return
 	}
-	res := a.snap.searchResults[i]
-	a.queueTracksNext([]navidrome.Track{res}, a.snap.gen)
+	a.queueTracksNext([]navidrome.Track{a.snap.searchResults[i]}, a.snap.gen)
 }
 
 // searchResultSub renders a result's secondary line: artist, album and

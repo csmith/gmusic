@@ -3,7 +3,6 @@ package player
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -14,9 +13,10 @@ import (
 	"sync"
 	"testing"
 	"time"
-)
 
-// ---- harness ----
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+)
 
 type testEnv struct {
 	p        *Player
@@ -72,9 +72,7 @@ func newTestPlayer(t *testing.T, adjust func(cfg *testConfig)) *testEnv {
 		adjust(cfg)
 	}
 	p, err := newPlayer(context.Background(), cfg.Opts, *cfg.Seams)
-	if err != nil {
-		t.Fatalf("newPlayer: %v", err)
-	}
+	require.NoError(t, err, "newPlayer")
 	env.p = p
 	t.Cleanup(func() { p.Close() })
 	return env
@@ -97,8 +95,7 @@ func waitFor(t *testing.T, p *Player, desc string, cond func(State) bool) State 
 
 func waitForCacheHit(t *testing.T, p *Player, url string) string {
 	t.Helper()
-	key := cacheKey(url)
-	path := p.cache.path(key)
+	path := p.cache.path(cacheKey(url))
 	deadline := time.Now().Add(3 * time.Second)
 	for {
 		if _, err := os.Stat(path); err == nil {
@@ -123,8 +120,6 @@ func sampleQueue(base string, n int) []Track {
 	return tracks
 }
 
-// ---- construction / process flags ----
-
 func TestMpvArgsAndSocketInXDGDir(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_RUNTIME_DIR", xdg)
@@ -140,63 +135,52 @@ func TestMpvArgsAndSocketInXDGDir(t *testing.T) {
 		"--replaygain=track", "--replaygain-clip=no", "--replaygain-fallback=0",
 	}
 	for _, w := range want {
-		found := slices.Contains(env.args, w)
-		if !found {
-			t.Errorf("mpv args missing %q; got %v", w, env.args)
-		}
+		assert.Contains(t, env.args, w)
 	}
-	if !strings.Contains(env.args[len(env.args)-1], "--input-ipc-server="+env.socket) {
-		t.Errorf("mpv args missing --input-ipc-server; got %v", env.args)
-	}
-	if filepath.Dir(env.socket) != xdg {
-		t.Errorf("socket %q not in XDG_RUNTIME_DIR %q", env.socket, xdg)
-	}
+	assert.Contains(t, env.args[len(env.args)-1], "--input-ipc-server="+env.socket)
+	assert.Equal(t, xdg, filepath.Dir(env.socket), "socket not in XDG_RUNTIME_DIR")
 }
 
 func TestMpvArgsHonorConfiguredReadahead(t *testing.T) {
-	env := newTestPlayer(t, func(cfg *testConfig) {
-		cfg.Seams.tune.cacheSecs = "60"
-		cfg.Seams.tune.demuxerReadaheadSecs = "45"
-	})
+	env := newTestPlayer(
+		t,
+		func(cfg *testConfig) {
+			cfg.Seams.tune.cacheSecs = "60"
+			cfg.Seams.tune.demuxerReadaheadSecs = "45"
+		},
+	)
 	for _, w := range []string{"--cache-secs=60", "--demuxer-readahead-secs=45"} {
-		found := slices.Contains(env.args, w)
-		if !found {
-			t.Errorf("mpv args missing %q; got %v", w, env.args)
-		}
+		assert.Contains(t, env.args, w)
 	}
 }
 
-// ReplayGain track tags must be enabled with clipping prevention (mpv
-// lowers the gain instead of distorting) and a 0 dB fallback so tracks
-// without tags play at unity gain.
 func TestMpvArgsEnableReplayGainTrack(t *testing.T) {
+	// Clipping prevention lowers the gain instead of distorting, and the
+	// 0 dB fallback plays untagged tracks at unity gain.
 	env := newTestPlayer(t, nil)
 	for _, w := range []string{"--replaygain=track", "--replaygain-clip=no", "--replaygain-fallback=0"} {
-		if !slices.Contains(env.args, w) {
-			t.Errorf("mpv args missing %q; got %v", w, env.args)
-		}
+		assert.Contains(t, env.args, w)
 	}
-	if n := countPrefix(env.args, "--replaygain="); n != 1 {
-		t.Errorf("exactly one --replaygain= expected, got %d; args = %v", n, env.args)
-	}
+	assert.Equal(t, 1, countPrefix(env.args, "--replaygain="), "exactly one --replaygain= expected; args = %v", env.args)
 }
 
-// extraArgs are appended after the built-in options and mpv lets later
-// args win, so callers can override the ReplayGain policy.
 func TestMpvReplayGainOverridableViaExtraArgs(t *testing.T) {
-	env := newTestPlayer(t, func(cfg *testConfig) {
-		cfg.Seams.extraArgs = []string{"--replaygain=album", "--ao=null"}
-	})
+	// mpv lets later args win, so extraArgs can override the built-in policy.
+	env := newTestPlayer(
+		t,
+		func(cfg *testConfig) {
+			cfg.Seams.extraArgs = []string{"--replaygain=album", "--ao=null"}
+		},
+	)
 	def := slices.Index(env.args, "--replaygain=track")
 	over := lastIndex(env.args, "--replaygain=album")
-	if def < 0 || over < 0 || over < def {
-		t.Errorf("expected --replaygain=track overridden by later --replaygain=album; args = %v", env.args)
-	}
+	assert.GreaterOrEqual(t, def, 0, "args = %v", env.args)
+	assert.Greater(t, over, def, "--replaygain=album must come after --replaygain=track; args = %v", env.args)
 }
 
 func lastIndex(args []string, s string) int {
-	for i := len(args) - 1; i >= 0; i-- {
-		if args[i] == s {
+	for i, arg := range slices.Backward(args) {
+		if arg == s {
 			return i
 		}
 	}
@@ -216,44 +200,37 @@ func countPrefix(args []string, prefix string) int {
 func TestSocketFallsBackToPrivateTempDir(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "")
 	env := newTestPlayer(t, nil)
-	if dir := filepath.Dir(env.socket); !strings.HasPrefix(filepath.Base(dir), "gmusic-player-") {
-		t.Errorf("socket %q not inside a gmusic-player temp dir", env.socket)
-	}
+	assert.True(
+		t,
+		strings.HasPrefix(filepath.Base(filepath.Dir(env.socket)), "gmusic-player-"),
+		"socket %q not inside a gmusic-player temp dir",
+		env.socket,
+	)
 }
 
 func TestNewFailsWhenMpvMissing(t *testing.T) {
 	s := defaultSeams(defaultTuning()) // real exec starter
 	_, err := newPlayer(context.Background(), Options{MPVPath: "/nonexistent/mpv-binary"}, s)
-	if err == nil || !strings.Contains(err.Error(), "not found") {
-		t.Fatalf("expected executable-not-found error, got %v", err)
-	}
+	require.ErrorContains(t, err, "not found")
 }
-
-// ---- lifecycle: play / pause / volume / next / previous ----
 
 func TestPlayLoadsURLAndReportsState(t *testing.T) {
 	env := newTestPlayer(t, nil)
 	tracks := sampleQueue("http://media.invalid", 3)
 
-	if err := env.p.Play(context.Background(), tracks, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
-	st := waitFor(t, env.p, "playing", func(s State) bool {
-		return s.Playing && !s.Loading && s.Index == 0 && s.Duration == 180
-	})
-	if st.Volume != 100 {
-		t.Errorf("Volume = %v, want 100", st.Volume)
-	}
-	if st.Duration != 180 {
-		t.Errorf("Duration = %v, want 180 (reported by fake)", st.Duration)
-	}
-	loads := env.mpv.LoadFiles()
-	if len(loads) != 1 || loads[0] != tracks[0].URL {
-		t.Errorf("loadfile targets = %v, want [%s]", loads, tracks[0].URL)
-	}
-	if q := env.p.Snapshot().Queue; len(q) != 3 || q[1].ID != "t1" {
-		t.Errorf("Snapshot queue = %+v", q)
-	}
+	require.NoError(t, env.p.Play(context.Background(), tracks, 0))
+	st := waitFor(
+		t,
+		env.p,
+		"playing",
+		func(s State) bool { return s.Playing && !s.Loading && s.Index == 0 && s.Duration == 180 },
+	)
+	assert.InDelta(t, 100, st.Volume, 0)
+	assert.InDelta(t, 180, st.Duration, 0, "duration reported by fake")
+	assert.Equal(t, []string{tracks[0].URL}, env.mpv.LoadFiles())
+	q := env.p.Snapshot().Queue
+	require.Len(t, q, 3)
+	assert.Equal(t, "t1", q[1].ID)
 }
 
 func TestPauseToggles(t *testing.T) {
@@ -261,54 +238,33 @@ func TestPauseToggles(t *testing.T) {
 	env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0)
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
 
-	if err := env.p.Pause(context.Background()); err != nil {
-		t.Fatalf("Pause: %v", err)
-	}
+	require.NoError(t, env.p.Pause(context.Background()))
 	waitFor(t, env.p, "paused", func(s State) bool { return s.Paused })
-	if !env.mpv.Paused() {
-		t.Error("mpv did not receive pause=true")
-	}
-	if err := env.p.Pause(context.Background()); err != nil {
-		t.Fatalf("Pause: %v", err)
-	}
+	assert.True(t, env.mpv.Paused(), "mpv did not receive pause=true")
+	require.NoError(t, env.p.Pause(context.Background()))
 	waitFor(t, env.p, "unpaused", func(s State) bool { return !s.Paused })
-	if env.mpv.Paused() {
-		t.Error("mpv did not receive pause=false")
-	}
+	assert.False(t, env.mpv.Paused(), "mpv did not receive pause=false")
 }
 
 func TestPauseBeforePlaybackIsNoop(t *testing.T) {
 	env := newTestPlayer(t, nil)
-	if err := env.p.Pause(context.Background()); err != nil {
-		t.Fatalf("Pause with no queue: %v", err)
-	}
-	if loads := env.mpv.LoadFiles(); len(loads) != 0 {
-		t.Errorf("unexpected loadfile calls: %v", loads)
-	}
+	require.NoError(t, env.p.Pause(context.Background()))
+	assert.Empty(t, env.mpv.LoadFiles())
 }
 
 func TestVolumeClampedToUnitRange(t *testing.T) {
 	env := newTestPlayer(t, nil)
-	if err := env.p.SetVolume(context.Background(), 150); err != nil {
-		t.Fatalf("SetVolume: %v", err)
-	}
+	require.NoError(t, env.p.SetVolume(context.Background(), 150))
 	waitFor(t, env.p, "volume 100", func(s State) bool { return s.Volume == 100 })
-	if got := env.mpv.Volume(); got != 100 {
-		t.Errorf("mpv volume = %v, want 100", got)
-	}
-	if err := env.p.SetVolume(context.Background(), -5); err != nil {
-		t.Fatalf("SetVolume: %v", err)
-	}
+	assert.InDelta(t, 100, env.mpv.Volume(), 0)
+	require.NoError(t, env.p.SetVolume(context.Background(), -5))
 	waitFor(t, env.p, "volume 0", func(s State) bool { return s.Volume == 0 })
-	if got := env.mpv.Volume(); got != 0 {
-		t.Errorf("mpv volume = %v, want 0", got)
-	}
+	assert.InDelta(t, 0, env.mpv.Volume(), 0)
 }
 
-// Regression: a saved mute (volume 0) must survive a restart. Options.Volume
-// is clamped exactly like SetVolume — 0 stays muted, negatives clamp to 0 —
-// instead of silently defaulting loud.
 func TestOptionsVolumeZeroStartsMuted(t *testing.T) {
+	// Regression: a saved mute must survive a restart. Options.Volume clamps
+	// like SetVolume instead of silently defaulting loud.
 	for _, tc := range []struct {
 		name string
 		in   float64
@@ -319,15 +275,14 @@ func TestOptionsVolumeZeroStartsMuted(t *testing.T) {
 		{"positive passes through", 37, 37},
 		{"above 100 clamps to 100", 250, 100},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			env := newTestPlayer(t, func(cfg *testConfig) { cfg.Opts.Volume = tc.in })
-			if st := env.p.Snapshot(); st.Volume != tc.want {
-				t.Errorf("State.Volume = %v, want %v", st.Volume, tc.want)
-			}
-			if got := env.mpv.Volume(); got != tc.want {
-				t.Errorf("mpv volume = %v, want %v (applied at startup)", got, tc.want)
-			}
-		})
+		t.Run(
+			tc.name,
+			func(t *testing.T) {
+				env := newTestPlayer(t, func(cfg *testConfig) { cfg.Opts.Volume = tc.in })
+				assert.InDelta(t, tc.want, env.p.Snapshot().Volume, 0, "State.Volume")
+				assert.InDelta(t, tc.want, env.mpv.Volume(), 0, "mpv volume applied at startup")
+			},
+		)
 	}
 }
 
@@ -337,135 +292,102 @@ func TestNextPreviousMoveThroughQueue(t *testing.T) {
 	env.p.Play(context.Background(), tracks, 0)
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
 
-	if err := env.p.Next(context.Background()); err != nil {
-		t.Fatalf("Next: %v", err)
-	}
+	require.NoError(t, env.p.Next(context.Background()))
 	waitFor(t, env.p, "track 1", func(s State) bool { return s.Index == 1 && s.Playing })
-	if err := env.p.Previous(context.Background()); err != nil {
-		t.Fatalf("Previous: %v", err)
-	}
+	require.NoError(t, env.p.Previous(context.Background()))
 	waitFor(t, env.p, "back to track 0", func(s State) bool { return s.Index == 0 && s.Playing })
 
 	// Next at the end of the queue is a no-op.
-	if err := env.p.Play(context.Background(), tracks, 2); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, env.p.Play(context.Background(), tracks, 2))
 	waitFor(t, env.p, "track 2", func(s State) bool { return s.Index == 2 && s.Playing })
-	if err := env.p.Next(context.Background()); err != nil {
-		t.Fatalf("Next at end: %v", err)
-	}
-	if st := env.p.Snapshot(); st.Index != 2 {
-		t.Errorf("Index = %d, want 2 (Next at end must not wrap)", st.Index)
-	}
+	require.NoError(t, env.p.Next(context.Background()))
+	assert.Equal(t, 2, env.p.Snapshot().Index, "Next at end must not wrap")
 }
 
-// PlaySeq must behave as a coalescing-proof play identity: exactly one bump
-// per file load actually started, across every path that starts one, and no
-// bump for pauses, no-op transport commands or failed loads.
 func TestPlaySeqTracksPlayOccurrences(t *testing.T) {
+	// PlaySeq bumps exactly once per file load actually started, on every path
+	// that starts one, and never for pauses, no-op commands or failed loads.
 	env := newTestPlayer(t, nil)
 	ctx := context.Background()
 	tracks := sampleQueue("http://media.invalid", 3)
 
-	if err := env.p.Play(ctx, tracks, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
-	st := waitFor(t, env.p, "first play started", func(s State) bool {
-		return s.Playing && !s.Loading
-	})
-	if st.PlaySeq != 1 {
-		t.Fatalf("PlaySeq after first play = %d, want 1", st.PlaySeq)
-	}
+	require.NoError(t, env.p.Play(ctx, tracks, 0))
+	st := waitFor(t, env.p, "first play started", func(s State) bool { return s.Playing && !s.Loading })
+	require.Equal(t, uint64(1), st.PlaySeq, "PlaySeq after first play")
 
 	// Pause toggles and repeated snapshots never bump the sequence.
-	if err := env.p.Pause(ctx); err != nil {
-		t.Fatalf("Pause: %v", err)
-	}
-	if err := env.p.Pause(ctx); err != nil {
-		t.Fatalf("resume: %v", err)
-	}
-	if st := env.p.Snapshot(); st.PlaySeq != 1 {
-		t.Errorf("PlaySeq after pause/resume = %d, want 1", st.PlaySeq)
-	}
+	require.NoError(t, env.p.Pause(ctx))
+	require.NoError(t, env.p.Pause(ctx))
+	assert.Equal(t, uint64(1), env.p.Snapshot().PlaySeq, "PlaySeq after pause/resume")
 
 	// Next, Previous and a restart of the first track each bump exactly once.
-	// The waits include the expected PlaySeq: during a transition the old
-	// track's Playing flag is still up while the index has already moved, so
-	// only the sequence proves the new file actually started.
-	if err := env.p.Next(ctx); err != nil {
-		t.Fatalf("Next: %v", err)
-	}
-	st = waitFor(t, env.p, "track 1 playing", func(s State) bool {
-		return s.PlaySeq == 2 && s.Index == 1 && s.Playing && !s.Loading
-	})
-	if st.Index != 1 {
-		t.Errorf("Index = %d, want 1", st.Index)
-	}
-	if err := env.p.Previous(ctx); err != nil {
-		t.Fatalf("Previous: %v", err)
-	}
-	waitFor(t, env.p, "back on track 0", func(s State) bool {
-		return s.PlaySeq == 3 && s.Index == 0 && s.Playing && !s.Loading
-	})
-	if err := env.p.Previous(ctx); err != nil {
-		t.Fatalf("Previous (restart): %v", err)
-	}
-	waitFor(t, env.p, "track 0 restarted", func(s State) bool {
-		return s.PlaySeq == 4 && s.Index == 0 && s.Playing && !s.Loading
-	})
-	if loads := env.mpv.LoadFiles(); len(loads) != 4 {
-		t.Errorf("loadfile count = %d, want 4 (restart must actually reload)", len(loads))
-	}
+	// The waits include the expected PlaySeq: mid-transition the old track's
+	// Playing flag is still up while the index has already moved.
+	require.NoError(t, env.p.Next(ctx))
+	st = waitFor(
+		t,
+		env.p,
+		"track 1 playing",
+		func(s State) bool { return s.PlaySeq == 2 && s.Index == 1 && s.Playing && !s.Loading },
+	)
+	assert.Equal(t, 1, st.Index)
+	require.NoError(t, env.p.Previous(ctx))
+	waitFor(
+		t,
+		env.p,
+		"back on track 0",
+		func(s State) bool { return s.PlaySeq == 3 && s.Index == 0 && s.Playing && !s.Loading },
+	)
+	require.NoError(t, env.p.Previous(ctx))
+	waitFor(
+		t,
+		env.p,
+		"track 0 restarted",
+		func(s State) bool { return s.PlaySeq == 4 && s.Index == 0 && s.Playing && !s.Loading },
+	)
+	assert.Len(t, env.mpv.LoadFiles(), 4, "restart must actually reload")
 
 	// A natural end-of-file advance is a new play occurrence too.
 	env.mpv.EndFile("eof")
-	waitFor(t, env.p, "advanced to track 1", func(s State) bool {
-		return s.PlaySeq == 5 && s.Index == 1 && s.Playing && !s.Loading
-	})
+	waitFor(
+		t,
+		env.p,
+		"advanced to track 1",
+		func(s State) bool { return s.PlaySeq == 5 && s.Index == 1 && s.Playing && !s.Loading },
+	)
 
-	// A load that fails before starting never announces a new sequence:
-	// the scrobbler keys now-playing on a successful start for the sequence.
+	// The scrobbler keys now-playing on a successful start, so a load that
+	// fails before starting never announces a new sequence.
 	env.mpv.mu.Lock()
 	env.mpv.failLoadfile = "cannot open"
 	env.mpv.mu.Unlock()
-	if err := env.p.Play(ctx, tracks, 2); err == nil {
-		t.Fatal("Play with failing loadfile: got nil error, want error")
-	}
+	require.Error(t, env.p.Play(ctx, tracks, 2), "Play with failing loadfile")
 	waitFor(t, env.p, "failure surfaced", func(s State) bool { return s.Error != "" })
-	if st := env.p.Snapshot(); st.PlaySeq != 5 {
-		t.Errorf("PlaySeq after failed load = %d, want 5 (failed loads must not bump)", st.PlaySeq)
-	}
+	assert.Equal(t, uint64(5), env.p.Snapshot().PlaySeq, "failed loads must not bump")
 
 	env.mpv.mu.Lock()
 	env.mpv.failLoadfile = ""
 	env.mpv.mu.Unlock()
-	if err := env.p.Play(ctx, tracks, 2); err != nil {
-		t.Fatalf("Play after failure cleared: %v", err)
-	}
-	waitFor(t, env.p, "track 2 playing", func(s State) bool {
-		return s.PlaySeq == 6 && s.Index == 2 && s.Playing && !s.Loading && s.Error == ""
-	})
+	require.NoError(t, env.p.Play(ctx, tracks, 2))
+	waitFor(
+		t,
+		env.p,
+		"track 2 playing",
+		func(s State) bool { return s.PlaySeq == 6 && s.Index == 2 && s.Playing && !s.Loading && s.Error == "" },
+	)
 
 	// Reaching the end of the queue stops playback without a new play.
 	env.mpv.EndFile("eof")
 	st = waitFor(t, env.p, "end of queue", func(s State) bool { return !s.Playing && !s.Loading })
-	if st.PlaySeq != 6 {
-		t.Errorf("PlaySeq after final EOF = %d, want 6 (queue end is not a play)", st.PlaySeq)
-	}
+	assert.Equal(t, uint64(6), st.PlaySeq, "queue end is not a play")
 }
 
 func TestPlayRejectsInvalidArguments(t *testing.T) {
 	env := newTestPlayer(t, nil)
-	if err := env.p.Play(context.Background(), nil, 0); err == nil {
-		t.Error("Play with empty queue should fail")
-	}
+	require.Error(t, env.p.Play(context.Background(), nil, 0), "empty queue")
 	tracks := sampleQueue("http://media.invalid", 2)
-	if err := env.p.Play(context.Background(), tracks, 5); err == nil {
-		t.Error("Play with out-of-range index should fail")
-	}
+	require.Error(t, env.p.Play(context.Background(), tracks, 5), "out-of-range index")
 }
-
-// ---- EOF / end-file semantics ----
 
 func TestNaturalEOFAdvancesQueueAndStopsAtEnd(t *testing.T) {
 	env := newTestPlayer(t, nil)
@@ -474,28 +396,29 @@ func TestNaturalEOFAdvancesQueueAndStopsAtEnd(t *testing.T) {
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
 
 	env.mpv.EndFile("eof")
-	waitFor(t, env.p, "advanced to 1", func(s State) bool {
-		return s.Index == 1 && s.Playing && !s.Loading && env.mpv.LoadedCount() == 2
-	})
+	waitFor(
+		t,
+		env.p,
+		"advanced to 1",
+		func(s State) bool { return s.Index == 1 && s.Playing && !s.Loading && env.mpv.LoadedCount() == 2 },
+	)
 	env.mpv.EndFile("eof")
-	waitFor(t, env.p, "advanced to 2", func(s State) bool {
-		return s.Index == 2 && s.Playing && !s.Loading && env.mpv.LoadedCount() == 3
-	})
+	waitFor(
+		t,
+		env.p,
+		"advanced to 2",
+		func(s State) bool { return s.Index == 2 && s.Playing && !s.Loading && env.mpv.LoadedCount() == 3 },
+	)
 	env.mpv.EndFile("eof")
 	st := waitFor(t, env.p, "end of queue", func(s State) bool { return !s.Playing && !s.Loading })
-	if st.Index != 2 {
-		t.Errorf("Index = %d, want 2", st.Index)
-	}
-	if loads := env.mpv.LoadFiles(); len(loads) != 3 {
-		t.Errorf("loadfile count = %d, want 3 (no spurious loads)", len(loads))
-	}
+	assert.Equal(t, 2, st.Index)
+	assert.Len(t, env.mpv.LoadFiles(), 3, "no spurious loads")
 }
 
-// Regression: while a command round-trip is in flight, mpv emits
-// end-file(eof) followed by the idle event. The idle event used to be applied
-// ahead of the parked EOF advance, clearing Playing so the queue never
-// advanced and playback silently halted.
 func TestIdleDuringInFlightCommandDoesNotBlockEOFAdvance(t *testing.T) {
+	// Regression: mpv emits end-file(eof) then idle while a command is in
+	// flight. Applying idle ahead of the parked EOF advance used to clear
+	// Playing, so playback silently halted.
 	env := newTestPlayer(t, nil)
 	env.p.Play(context.Background(), sampleQueue("http://media.invalid", 3), 0)
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
@@ -509,12 +432,13 @@ func TestIdleDuringInFlightCommandDoesNotBlockEOFAdvance(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	env.mpv.releaseReplies()
 
-	if err := <-errCh; err != nil {
-		t.Fatalf("SetVolume: %v", err)
-	}
-	waitFor(t, env.p, "advanced past the ended track", func(s State) bool {
-		return s.Index == 1 && env.mpv.LoadedCount() == 2
-	})
+	require.NoError(t, <-errCh, "SetVolume")
+	waitFor(
+		t,
+		env.p,
+		"advanced past the ended track",
+		func(s State) bool { return s.Index == 1 && env.mpv.LoadedCount() == 2 },
+	)
 	waitFor(t, env.p, "playing the next track", func(s State) bool { return s.Playing })
 }
 
@@ -525,13 +449,8 @@ func TestStopReasonNeverAdvances(t *testing.T) {
 
 	env.mpv.EndFile("stop")
 	time.Sleep(100 * time.Millisecond)
-	st := env.p.Snapshot()
-	if st.Index != 0 {
-		t.Errorf("Index = %d after end-file(stop), want 0", st.Index)
-	}
-	if loads := env.mpv.LoadFiles(); len(loads) != 1 {
-		t.Errorf("loadfile count = %d, want 1", len(loads))
-	}
+	assert.Equal(t, 0, env.p.Snapshot().Index, "Index after end-file(stop)")
+	assert.Len(t, env.mpv.LoadFiles(), 1)
 }
 
 func TestErrorReasonDoesNotAdvanceAndIsSanitized(t *testing.T) {
@@ -539,17 +458,17 @@ func TestErrorReasonDoesNotAdvanceAndIsSanitized(t *testing.T) {
 	env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0)
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
 
-	env.mpv.emit(map[string]any{
-		"event": "end-file", "reason": "error",
-		"file_error": "failed reading https://media.invalid/track0.mp3?token=SECRET",
-	})
+	env.mpv.emit(
+		map[string]any{
+			"event":      "end-file",
+			"reason":     "error",
+			"file_error": "failed reading https://media.invalid/track0.mp3?token=SECRET",
+		},
+	)
 	st := waitFor(t, env.p, "error surfaced", func(s State) bool { return s.Error != "" })
-	if st.Index != 0 {
-		t.Errorf("Index = %d after end-file(error), want 0", st.Index)
-	}
-	if strings.Contains(st.Error, "http") || strings.Contains(st.Error, "SECRET") {
-		t.Errorf("State.Error leaks URL: %q", st.Error)
-	}
+	assert.Equal(t, 0, st.Index, "Index after end-file(error)")
+	assert.NotContains(t, st.Error, "http")
+	assert.NotContains(t, st.Error, "SECRET")
 }
 
 func TestEOFIgnoredWhileReplacementLoadInFlight(t *testing.T) {
@@ -560,9 +479,7 @@ func TestEOFIgnoredWhileReplacementLoadInFlight(t *testing.T) {
 	// A natural EOF racing the replacement must be ignored.
 	env.mpv.EndFile("eof")
 	time.Sleep(80 * time.Millisecond)
-	if st := env.p.Snapshot(); st.Index != 0 {
-		t.Fatalf("Index = %d, want 0: eof during load must not advance", st.Index)
-	}
+	require.Equal(t, 0, env.p.Snapshot().Index, "eof during load must not advance")
 
 	env.mpv.fileLoaded() // the replacement lands
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
@@ -577,43 +494,30 @@ func TestDoubleEOFDoesNotSkipTwice(t *testing.T) {
 
 	env.mpv.EndFile("eof")
 	env.mpv.EndFile("eof") // duplicate for the same file
-	waitFor(t, env.p, "advanced to 1", func(s State) bool {
-		return s.Index == 1 && env.mpv.LoadedCount() == 2
-	})
+	waitFor(t, env.p, "advanced to 1", func(s State) bool { return s.Index == 1 && env.mpv.LoadedCount() == 2 })
 	time.Sleep(80 * time.Millisecond)
-	if st := env.p.Snapshot(); st.Index != 1 {
-		t.Errorf("Index = %d, want 1 (duplicate eof must not skip twice)", st.Index)
-	}
+	assert.Equal(t, 1, env.p.Snapshot().Index, "duplicate eof must not skip twice")
 }
-
-// ---- error sanitization ----
 
 func TestLoadErrorReplyIsSanitized(t *testing.T) {
-	env := newTestPlayer(t, func(cfg *testConfig) {
-		cfg.MPV.failLoadfile = "Loading failed: https://cdn.example/stream.m3u8?token=SUPERSECRET&t=1"
-	})
+	env := newTestPlayer(
+		t,
+		func(cfg *testConfig) {
+			cfg.MPV.failLoadfile = "Loading failed: https://cdn.example/stream.m3u8?token=SUPERSECRET&t=1"
+		},
+	)
 	err := env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0)
-	if err == nil {
-		t.Fatal("Play should fail when mpv rejects loadfile")
-	}
+	require.Error(t, err, "Play should fail when mpv rejects loadfile")
 	for _, secret := range []string{"SUPERSECRET", "https://", "cdn.example"} {
-		if strings.Contains(err.Error(), secret) {
-			t.Errorf("returned error leaks %q: %v", secret, err)
-		}
+		assert.NotContains(t, err.Error(), secret)
 	}
 	st := env.p.Snapshot()
-	if st.Error == "" {
-		t.Fatal("State.Error should be set")
-	}
-	if strings.Contains(st.Error, "SUPERSECRET") || strings.Contains(st.Error, "https://") {
-		t.Errorf("State.Error leaks URL/token: %q", st.Error)
-	}
-	if st.Playing || st.Loading {
-		t.Errorf("state after load failure: playing=%v loading=%v, want false", st.Playing, st.Loading)
-	}
+	require.NotEmpty(t, st.Error)
+	assert.NotContains(t, st.Error, "SUPERSECRET")
+	assert.NotContains(t, st.Error, "https://")
+	assert.False(t, st.Playing, "playing after load failure")
+	assert.False(t, st.Loading, "loading after load failure")
 }
-
-// ---- updates channel coalescing ----
 
 func TestUpdatesCoalesced(t *testing.T) {
 	env := newTestPlayer(t, nil)
@@ -623,29 +527,18 @@ func TestUpdatesCoalesced(t *testing.T) {
 
 	// Flood position updates; the channel must never hold more than one
 	// pending token.
-	maxPending := 0
 	deadline := time.Now().Add(200 * time.Millisecond)
 	i := 0.0
 	for time.Now().Before(deadline) {
 		i++
 		env.mpv.TimePos(i)
-		if n := len(updates); n > maxPending {
-			maxPending = n
-			if n > 1 {
-				t.Fatalf("updates channel held %d pending tokens (>1)", n)
-			}
-		}
+		require.LessOrEqual(t, len(updates), 1, "updates channel held more than one pending token")
 	}
 	waitFor(t, env.p, "final position", func(s State) bool { return s.Position >= 100 })
-	if maxPending > 1 {
-		t.Errorf("max pending tokens = %d, want <= 1", maxPending)
-	}
 	// The pending token is observable.
 	select {
 	case _, ok := <-updates:
-		if !ok {
-			t.Fatal("updates closed unexpectedly")
-		}
+		require.True(t, ok, "updates closed unexpectedly")
 	default:
 	}
 }
@@ -654,15 +547,11 @@ func drainOne(t *testing.T, ch <-chan struct{}) {
 	t.Helper()
 	select {
 	case _, ok := <-ch:
-		if !ok {
-			t.Fatal("updates channel closed")
-		}
+		require.True(t, ok, "updates channel closed")
 	case <-time.After(3 * time.Second):
 		t.Fatal("no update token received")
 	}
 }
-
-// ---- crash handling ----
 
 func TestMpvCrashSurfacesSanitizedError(t *testing.T) {
 	env := newTestPlayer(t, nil)
@@ -670,15 +559,14 @@ func TestMpvCrashSurfacesSanitizedError(t *testing.T) {
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
 
 	env.proc.exit()
-	st := waitFor(t, env.p, "crash error", func(s State) bool {
-		return s.Error != "" && !s.Playing && !s.Loading
-	})
-	if st.Error != "audio engine exited unexpectedly" {
-		t.Errorf("Error = %q", st.Error)
-	}
+	st := waitFor(
+		t,
+		env.p,
+		"crash error",
+		func(s State) bool { return s.Error != "" && !s.Playing && !s.Loading },
+	)
+	assert.Equal(t, "audio engine exited unexpectedly", st.Error)
 }
-
-// ---- close semantics ----
 
 func TestCloseCleansUpAndRejectsFurtherCalls(t *testing.T) {
 	t.Setenv("XDG_RUNTIME_DIR", "") // force fallback temp dir so we can check cleanup
@@ -687,39 +575,23 @@ func TestCloseCleansUpAndRejectsFurtherCalls(t *testing.T) {
 	p := env.p
 
 	// The fallback socket dir must be registered for removal.
-	if len(p.cleanupDirs) == 0 {
-		t.Fatal("no cleanup dirs registered")
-	}
+	require.NotEmpty(t, p.cleanupDirs, "no cleanup dirs registered")
 	sockDir := p.cleanupDirs[len(p.cleanupDirs)-1]
-	if !strings.HasPrefix(filepath.Base(sockDir), "gmusic-player-") {
-		t.Fatalf("unexpected cleanup dir %q", sockDir)
-	}
+	require.True(t, strings.HasPrefix(filepath.Base(sockDir), "gmusic-player-"), "unexpected cleanup dir %q", sockDir)
 
-	if err := p.Close(); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	if err := p.Close(); err != nil { // idempotent
-		t.Fatalf("second Close: %v", err)
-	}
+	require.NoError(t, p.Close())
+	require.NoError(t, p.Close(), "second Close must be idempotent")
 
 	select {
 	case <-env.proc.Done():
 	default:
 		t.Error("mpv process not stopped after Close")
 	}
-	if _, err := os.Stat(sockDir); !os.IsNotExist(err) {
-		t.Errorf("fallback socket dir still exists: %v", err)
-	}
-	if _, err := os.Stat(p.socketPath); !os.IsNotExist(err) {
-		t.Errorf("socket file still exists: %v", err)
-	}
+	assert.NoDirExists(t, sockDir, "fallback socket dir")
+	assert.NoFileExists(t, p.socketPath, "socket file")
 	ctx := context.Background()
-	if err := p.Pause(ctx); !errors.Is(err, ErrClosed) {
-		t.Errorf("Pause after Close = %v, want ErrClosed", err)
-	}
-	if err := p.Play(ctx, sampleQueue("http://x", 1), 0); !errors.Is(err, ErrClosed) {
-		t.Errorf("Play after Close = %v, want ErrClosed", err)
-	}
+	require.ErrorIs(t, p.Pause(ctx), ErrClosed)
+	require.ErrorIs(t, p.Play(ctx, sampleQueue("http://x", 1), 0), ErrClosed)
 	// Drain buffered tokens until the channel is closed by shutdown.
 	for {
 		select {
@@ -734,98 +606,86 @@ func TestCloseCleansUpAndRejectsFurtherCalls(t *testing.T) {
 		break
 	}
 	// Snapshot still works and the cache dir (caller-provided) is preserved.
-	if st := p.Snapshot(); st.Volume == 0 {
-		t.Errorf("Snapshot after Close lost state: %+v", st)
-	}
-	if _, err := os.Stat(filepath.Join(cacheDir, "files")); err != nil {
-		t.Errorf("caller-provided cache dir removed: %v", err)
-	}
+	assert.NotZero(t, p.Snapshot().Volume, "Snapshot after Close lost state")
+	assert.DirExists(t, filepath.Join(cacheDir, "files"), "caller-provided cache dir removed")
 }
 
-// ---- race coverage ----
-
 func TestConcurrentAPIRace(t *testing.T) {
-	env := newTestPlayer(t, func(cfg *testConfig) {
-		cfg.Opts.CacheDir = t.TempDir()
-	})
+	env := newTestPlayer(t, func(cfg *testConfig) { cfg.Opts.CacheDir = t.TempDir() })
 	tracks := sampleQueue("http://127.0.0.1:1", 6) // prefetch will fail fast; harmless
 	ctx := context.Background()
-	if err := env.p.Play(ctx, tracks, 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, env.p.Play(ctx, tracks, 0))
 
 	stop := make(chan struct{})
 	var wg sync.WaitGroup
 	hammer := func(f func()) {
-		wg.Go(func() {
-			for {
-				select {
-				case <-stop:
-					return
-				default:
+		wg.Go(
+			func() {
+				for {
+					select {
+					case <-stop:
+						return
+					default:
+					}
+					f()
+					time.Sleep(time.Millisecond)
 				}
-				f()
-				time.Sleep(time.Millisecond)
-			}
-		})
+			},
+		)
 	}
 	hammer(func() { _ = env.p.Next(ctx) })
 	hammer(func() { _ = env.p.Previous(ctx) })
 	hammer(func() { _ = env.p.Pause(ctx) })
 	hammer(func() { _ = env.p.SetVolume(ctx, float64(len(env.mpv.LoadFiles())%101)) })
 	hammer(func() { _ = env.p.Snapshot() })
-	wg.Go(func() {
-		i := 0
-		for {
-			select {
-			case <-stop:
-				return
-			default:
-			}
-			i++
-			env.mpv.TimePos(float64(i % 300))
-			if i%7 == 0 {
-				env.mpv.EndFile("eof")
-			}
-			if i%11 == 0 {
-				env.mpv.EndFile("stop")
-			}
-			if i%13 == 0 {
-				_ = env.p.Play(ctx, tracks, i%len(tracks))
-			}
-			time.Sleep(time.Millisecond)
-		}
-	})
-	go func() {
-		for {
-			select {
-			case <-stop:
-				return
-			case _, ok := <-env.p.Updates():
-				if !ok {
-					return
-				}
-			}
-		}
-	}()
+	wg.Go(func() { churnMPV(ctx, env, tracks, stop) })
+	go drainUpdates(env.p, stop)
 
 	time.Sleep(400 * time.Millisecond)
 	close(stop)
 	wg.Wait()
-	if err := env.p.Close(); err != nil {
-		t.Fatalf("Close after churn: %v", err)
+	require.NoError(t, env.p.Close(), "Close after churn")
+}
+
+func churnMPV(ctx context.Context, env *testEnv, tracks []Track, stop <-chan struct{}) {
+	for i := 1; ; i++ {
+		select {
+		case <-stop:
+			return
+		default:
+		}
+		env.mpv.TimePos(float64(i % 300))
+		if i%7 == 0 {
+			env.mpv.EndFile("eof")
+		}
+		if i%11 == 0 {
+			env.mpv.EndFile("stop")
+		}
+		if i%13 == 0 {
+			_ = env.p.Play(ctx, tracks, i%len(tracks))
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 
-// ---- real unix socket transport ----
+func drainUpdates(p *Player, stop <-chan struct{}) {
+	for {
+		select {
+		case <-stop:
+			return
+		case _, ok := <-p.Updates():
+			if !ok {
+				return
+			}
+		}
+	}
+}
 
 func TestRealUnixSocketTransport(t *testing.T) {
-	dir := t.TempDir()
-	sockPath := filepath.Join(dir, "player.sock")
-	ln, err := net.Listen("unix", sockPath)
-	if err != nil {
-		t.Fatalf("listen: %v", err)
-	}
+	sockPath := filepath.Join(t.TempDir(), "player.sock")
+	var lc net.ListenConfig
+	ln, err := lc.Listen(context.Background(), "unix", sockPath)
+	require.NoError(t, err, "listen")
 	t.Cleanup(func() { ln.Close() })
 
 	fch := make(chan *fakeMPV, 1)
@@ -851,18 +711,14 @@ func TestRealUnixSocketTransport(t *testing.T) {
 		socketPath: sockPath,
 	} // dialIPC nil → production unixDialer over a real socket
 	p, err := newPlayer(context.Background(), Options{CacheDir: t.TempDir(), Volume: 80}, s)
-	if err != nil {
-		t.Fatalf("newPlayer: %v", err)
-	}
+	require.NoError(t, err, "newPlayer")
 	env.p = p
 	t.Cleanup(func() { p.Close() })
 
 	var mpv *fakeMPV
 	select {
 	case f, ok := <-fch:
-		if !ok {
-			t.Fatal("fake mpv never accepted the connection")
-		}
+		require.True(t, ok, "fake mpv never accepted the connection")
 		mpv = f
 	case <-time.After(3 * time.Second):
 		t.Fatal("timeout waiting for fake mpv accept")
@@ -871,18 +727,12 @@ func TestRealUnixSocketTransport(t *testing.T) {
 	t.Cleanup(func() { mpv.conn.Close() })
 
 	// Socket must have been tightened to owner-only.
-	if fi, err := os.Stat(sockPath); err != nil {
-		t.Fatalf("stat socket: %v", err)
-	} else if fi.Mode().Perm() != 0o600 {
-		t.Errorf("socket perms = %v, want 0600", fi.Mode().Perm())
-	}
+	fi, err := os.Stat(sockPath)
+	require.NoError(t, err, "stat socket")
+	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
 
-	if err := p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0); err != nil {
-		t.Fatalf("Play: %v", err)
-	}
+	require.NoError(t, p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0))
 	waitFor(t, p, "playing", func(s State) bool { return s.Playing })
-	if err := p.SetVolume(context.Background(), 42); err != nil {
-		t.Fatalf("SetVolume: %v", err)
-	}
+	require.NoError(t, p.SetVolume(context.Background(), 42))
 	waitFor(t, p, "volume 42", func(s State) bool { return s.Volume == 42 })
 }

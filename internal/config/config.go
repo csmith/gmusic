@@ -1,10 +1,3 @@
-// Package config loads and stores the gmusic user configuration.
-//
-// Credentials are stored in plaintext by explicit user choice, so Save
-// enforces restrictive permissions: the parent directory is 0700 and the
-// config file itself is 0600. Writes are atomic (write to a temporary file
-// in the same directory, fsync, then rename over the target) so a crash can
-// never leave a half-written config behind.
 package config
 
 import (

@@ -10,11 +10,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// A second launch's activation request arrives from a goroutine that may
-// run before the window exists; it must queue, survive until the window is
-// created and be consumed exactly once.
-
 func TestRaiseQueuedBeforeWindow(t *testing.T) {
+	// A second launch's request may arrive before the window exists.
 	a := newTestApp(t, config.Config{})
 	require.Nil(t, a.window, "a test app has no window; the request must queue")
 

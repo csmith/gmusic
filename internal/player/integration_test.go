@@ -1,13 +1,5 @@
 package player
 
-// Integration smoke tests against a REAL mpv executable (no audio device:
-// --ao=null is injected through the seams). They exercise the production
-// path end to end: exec'd mpv, a real unix IPC socket, request/reply
-// correlation, observed properties, natural EOF, queue transitions on real
-// audio served over HTTP, disk prefetch with cache hits, and process
-// teardown. Skipped when no mpv binary is available (GMUSIC_TEST_MPV
-// overrides the name/path; also skipped in -short mode).
-
 import (
 	"bytes"
 	"context"
@@ -27,6 +19,9 @@ import (
 	"time"
 )
 
+// requireMPV returns the mpv binary for the integration tests, which run the
+// production path end to end against a real mpv (with --ao=null). It skips in
+// -short mode or without mpv; GMUSIC_TEST_MPV overrides the binary.
 func requireMPV(t *testing.T) string {
 	t.Helper()
 	if testing.Short() {
@@ -65,17 +60,21 @@ func newIntegrationPlayer(t *testing.T, opts Options) *Player {
 }
 
 func TestIntegrationPlayPauseVolumeNextEOFTeardown(t *testing.T) {
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "audio/wav")
-		switch r.URL.Path {
-		case "/a":
-			_, _ = w.Write(wavPCM(1.2, 440))
-		case "/b":
-			_, _ = w.Write(wavPCM(1.5, 550))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
+	ts := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "audio/wav")
+				switch r.URL.Path {
+				case "/a":
+					_, _ = w.Write(wavPCM(1.2, 440))
+				case "/b":
+					_, _ = w.Write(wavPCM(1.5, 550))
+				default:
+					http.NotFound(w, r)
+				}
+			},
+		),
+	)
 	t.Cleanup(ts.Close)
 
 	p := newIntegrationPlayer(t, Options{CacheDir: t.TempDir(), Volume: 0}) // 0 = muted: saved mute must survive restart
@@ -89,9 +88,14 @@ func TestIntegrationPlayPauseVolumeNextEOFTeardown(t *testing.T) {
 	if err := p.Play(ctx, tracks, 0); err != nil {
 		t.Fatalf("Play: %v", err)
 	}
-	waitFor(t, p, "playback started and advancing", func(s State) bool {
-		return s.Playing && !s.Loading && s.Position > 0.2 && s.Duration > 1.0
-	})
+	waitFor(
+		t,
+		p,
+		"playback started and advancing",
+		func(s State) bool {
+			return s.Playing && !s.Loading && s.Position > 0.2 && s.Duration > 1.0
+		},
+	)
 
 	// Regression: Options.Volume 0 means muted and must have been applied
 	// to real mpv at startup, not swapped for a loud default.
@@ -122,14 +126,24 @@ func TestIntegrationPlayPauseVolumeNextEOFTeardown(t *testing.T) {
 	if err := p.Next(ctx); err != nil {
 		t.Fatalf("Next: %v", err)
 	}
-	waitFor(t, p, "track B playing", func(s State) bool {
-		return s.Index == 1 && s.Playing && !s.Loading && s.Position < 1.0
-	})
+	waitFor(
+		t,
+		p,
+		"track B playing",
+		func(s State) bool {
+			return s.Index == 1 && s.Playing && !s.Loading && s.Position < 1.0
+		},
+	)
 
 	// Natural EOF of the last track ends the queue without advancing.
-	waitFor(t, p, "natural end of queue", func(s State) bool {
-		return !s.Playing && !s.Loading && s.Index == 1
-	})
+	waitFor(
+		t,
+		p,
+		"natural end of queue",
+		func(s State) bool {
+			return !s.Playing && !s.Loading && s.Index == 1
+		},
+	)
 	if st := p.Snapshot(); st.Error != "" {
 		t.Errorf("unexpected Error: %q", st.Error)
 	}
@@ -148,35 +162,40 @@ func TestIntegrationPlayPauseVolumeNextEOFTeardown(t *testing.T) {
 	}
 }
 
-// TestIntegrationSubsonicJSONFailureEndToEnd drives the real failure path:
-// the server answers a stream request with a Subsonic JSON error envelope
-// (HTTP 200, the shape Navidrome returns for a file missing on disk). mpv
-// cannot demux it, the prefetcher must refuse to cache it, and after the
-// failed transition the player must surface the server's own error message
-// instead of a generic decode failure.
 func TestIntegrationSubsonicJSONFailureEndToEnd(t *testing.T) {
+	// Navidrome answers a stream for a file missing on disk with a Subsonic
+	// JSON envelope (HTTP 200). The prefetcher must not cache it, and the
+	// player must show the server's message instead of a decode failure.
 	const inner = "Internal Server Error: open /music/missing/13 See You Go.flac: no such file or directory"
 	envelope := fmt.Sprintf(`{"subsonic-response":{"status":"failed","error":{"code":0,"message":%q}}}`, inner)
 	var badHits atomic.Int64
 	mux := http.NewServeMux()
-	mux.HandleFunc("/t0", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "audio/wav")
-		_, _ = w.Write(wavPCM(2.5, 330))
-	})
-	mux.HandleFunc("/t2", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "audio/wav")
-		_, _ = w.Write(wavPCM(1.0, 550))
-	})
-	mux.HandleFunc("/bad", func(w http.ResponseWriter, r *http.Request) {
-		badHits.Add(1)
-		w.Header().Set("Content-Type", "application/json")
-		_, _ = w.Write([]byte(envelope))
-	})
+	mux.HandleFunc(
+		"/t0",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "audio/wav")
+			_, _ = w.Write(wavPCM(2.5, 330))
+		},
+	)
+	mux.HandleFunc(
+		"/t2",
+		func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "audio/wav")
+			_, _ = w.Write(wavPCM(1.0, 550))
+		},
+	)
+	mux.HandleFunc(
+		"/bad",
+		func(w http.ResponseWriter, r *http.Request) {
+			badHits.Add(1)
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(envelope))
+		},
+	)
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 
-	cacheDir := t.TempDir()
-	p := newIntegrationPlayer(t, Options{CacheDir: cacheDir})
+	p := newIntegrationPlayer(t, Options{CacheDir: t.TempDir()})
 	bad := Track{ID: "bad", Title: "Bad", URL: ts.URL + "/bad"}
 	tracks := []Track{
 		{ID: "0", URL: ts.URL + "/t0"},
@@ -186,9 +205,14 @@ func TestIntegrationSubsonicJSONFailureEndToEnd(t *testing.T) {
 	if err := p.Play(context.Background(), tracks, 0); err != nil {
 		t.Fatalf("Play: %v", err)
 	}
-	waitFor(t, p, "track 0 playing", func(s State) bool {
-		return s.Index == 0 && s.Playing && !s.Loading
-	})
+	waitFor(
+		t,
+		p,
+		"track 0 playing",
+		func(s State) bool {
+			return s.Index == 0 && s.Playing && !s.Loading
+		},
+	)
 
 	// Prefetch fetched the good next track but must have refused to cache
 	// the JSON failure response for /bad.
@@ -202,9 +226,14 @@ func TestIntegrationSubsonicJSONFailureEndToEnd(t *testing.T) {
 	if err := p.Next(context.Background()); err != nil {
 		t.Fatalf("Next: %v", err)
 	}
-	st := waitFor(t, p, "inner server error surfaced", func(s State) bool {
-		return strings.Contains(s.Error, "no such file or directory")
-	})
+	st := waitFor(
+		t,
+		p,
+		"inner server error surfaced",
+		func(s State) bool {
+			return strings.Contains(s.Error, "no such file or directory")
+		},
+	)
 	if strings.Contains(st.Error, "http") || strings.Contains(st.Error, ts.URL) {
 		t.Errorf("State.Error leaks the stream URL: %q", st.Error)
 	}
@@ -226,8 +255,7 @@ func pcmSamples(seconds, freq float64) []byte {
 	buf := &bytes.Buffer{}
 	le16 := func(v uint16) { _ = binary.Write(buf, binary.LittleEndian, v) }
 	for i := range n {
-		v := int16(8000 * math.Sin(2*math.Pi*freq*float64(i)/rate))
-		le16(uint16(v))
+		le16(uint16(int16(8000 * math.Sin(2*math.Pi*freq*float64(i)/rate))))
 	}
 	return buf.Bytes()
 }
@@ -264,12 +292,13 @@ func wavFile(pcm, extra []byte) []byte {
 	return buf.Bytes()
 }
 
-// id3v2ReplayGain builds an ID3v2.3 tag carrying ReplayGain TXXX frames,
+// id3v2ReplayGain builds an ID3v2.3 tag with ReplayGain TXXX frames,
 // the layout taggers write into ID3 chunks; mpv's demuxer exposes these as
 // the track-list/N/replaygain-track-* properties.
 func id3v2ReplayGain(gain, peak string) []byte {
 	frame := func(desc, value string) []byte {
-		payload := []byte{0x00} // ISO-8859-1 encoding
+		payload := make([]byte, 0, len(desc)+len(value)+3)
+		payload = append(payload, 0x00) // ISO-8859-1 encoding
 		payload = append(payload, desc...)
 		payload = append(payload, 0x00)
 		payload = append(payload, value...)
@@ -288,7 +317,7 @@ func id3v2ReplayGain(gain, peak string) []byte {
 	return append(tag, frames...)
 }
 
-// wavWithReplayGain renders a sine WAV carrying ReplayGain track tags.
+// wavWithReplayGain renders a sine WAV with ReplayGain track tags.
 func wavWithReplayGain(seconds, freq float64, gain, peak string) []byte {
 	return wavFile(pcmSamples(seconds, freq), id3v2ReplayGain(gain, peak))
 }
@@ -297,11 +326,14 @@ func wavWithReplayGain(seconds, freq float64, gain, peak string) []byte {
 // goroutine: command must never be called from outside the engine loop.
 func (p *Player) testGetProperty(name string) (json.RawMessage, error) {
 	var data json.RawMessage
-	err := p.call(context.Background(), func() error {
-		v, cerr := p.command(p.tune.cmdTimeout, "get_property", name)
-		data = v
-		return cerr
-	})
+	err := p.call(
+		context.Background(),
+		func() error {
+			v, cerr := p.command(p.tune.cmdTimeout, "get_property", name)
+			data = v
+			return cerr
+		},
+	)
 	return data, err
 }
 
@@ -342,12 +374,9 @@ func rangeHandler(contentType string, data []byte) http.HandlerFunc {
 	}
 }
 
-// TestIntegrationReplayGainTrackTags verifies the mpv ReplayGain posture
-// end to end: a track WITH tags reports its track gain to mpv (so mpv
-// applies it), and a track WITHOUT tags reports no gain at all — together
-// with the pinned 0 dB fallback this means untagged audio is never
-// attenuated. Both play cleanly.
 func TestIntegrationReplayGainTrackTags(t *testing.T) {
+	// Tagged tracks report their gain to mpv; untagged ones report none and,
+	// with the 0 dB fallback, are never attenuated.
 	tagged := wavWithReplayGain(1.5, 440, "-6.00 dB", "0.500000")
 	plain := wavPCM(1.5, 550)
 	mux := http.NewServeMux()
@@ -364,9 +393,14 @@ func TestIntegrationReplayGainTrackTags(t *testing.T) {
 	if err := p.Play(context.Background(), tracks, 0); err != nil {
 		t.Fatalf("Play: %v", err)
 	}
-	waitFor(t, p, "tagged track playing", func(s State) bool {
-		return s.Index == 0 && s.Playing && !s.Loading
-	})
+	waitFor(
+		t,
+		p,
+		"tagged track playing",
+		func(s State) bool {
+			return s.Index == 0 && s.Playing && !s.Loading
+		},
+	)
 
 	data, err := p.testGetProperty("track-list/0/replaygain-track-gain")
 	if err != nil {
@@ -392,15 +426,25 @@ func TestIntegrationReplayGainTrackTags(t *testing.T) {
 	if err := p.Next(context.Background()); err != nil {
 		t.Fatalf("Next: %v", err)
 	}
-	waitFor(t, p, "untagged track playing", func(s State) bool {
-		return s.Index == 1 && s.Playing && !s.Loading
-	})
+	waitFor(
+		t,
+		p,
+		"untagged track playing",
+		func(s State) bool {
+			return s.Index == 1 && s.Playing && !s.Loading
+		},
+	)
 	if _, err := p.testGetProperty("track-list/0/replaygain-track-gain"); err == nil {
 		t.Error("untagged track unexpectedly exposes a replaygain track gain")
 	}
-	waitFor(t, p, "untagged track advancing", func(s State) bool {
-		return s.Position > 0.2
-	})
+	waitFor(
+		t,
+		p,
+		"untagged track advancing",
+		func(s State) bool {
+			return s.Position > 0.2
+		},
+	)
 	if st := p.Snapshot(); st.Error != "" {
 		t.Errorf("unexpected error on untagged playback: %q", st.Error)
 	}
@@ -408,22 +452,26 @@ func TestIntegrationReplayGainTrackTags(t *testing.T) {
 
 func TestIntegrationPrefetchCacheHitsOverRealHTTP(t *testing.T) {
 	var hits atomic.Int64
-	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Path != "/t0" { // only the initially playing track streams
-			hits.Add(1)
-		}
-		w.Header().Set("Content-Type", "audio/wav")
-		switch r.URL.Path {
-		case "/t0":
-			_, _ = w.Write(wavPCM(2.5, 330)) // head start for prefetch
-		case "/t1":
-			_, _ = w.Write(wavPCM(1.0, 440))
-		case "/t2":
-			_, _ = w.Write(wavPCM(1.0, 550))
-		default:
-			http.NotFound(w, r)
-		}
-	}))
+	ts := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/t0" { // only the initially playing track streams
+					hits.Add(1)
+				}
+				w.Header().Set("Content-Type", "audio/wav")
+				switch r.URL.Path {
+				case "/t0":
+					_, _ = w.Write(wavPCM(2.5, 330)) // head start for prefetch
+				case "/t1":
+					_, _ = w.Write(wavPCM(1.0, 440))
+				case "/t2":
+					_, _ = w.Write(wavPCM(1.0, 550))
+				default:
+					http.NotFound(w, r)
+				}
+			},
+		),
+	)
 	t.Cleanup(ts.Close)
 
 	cacheDir := t.TempDir()
@@ -438,9 +486,14 @@ func TestIntegrationPrefetchCacheHitsOverRealHTTP(t *testing.T) {
 	if err := p.Play(ctx, tracks, 0); err != nil {
 		t.Fatalf("Play: %v", err)
 	}
-	waitFor(t, p, "track 0 playing", func(s State) bool {
-		return s.Playing && !s.Loading && s.Index == 0
-	})
+	waitFor(
+		t,
+		p,
+		"track 0 playing",
+		func(s State) bool {
+			return s.Playing && !s.Loading && s.Index == 0
+		},
+	)
 
 	// The next two tracks are fully downloaded to the bounded disk cache.
 	path1 := waitForCacheHit(t, p, tracks[1].URL)
@@ -454,17 +507,27 @@ func TestIntegrationPrefetchCacheHitsOverRealHTTP(t *testing.T) {
 	if err := p.Next(ctx); err != nil {
 		t.Fatalf("Next: %v", err)
 	}
-	waitFor(t, p, "track 1 playing", func(s State) bool {
-		return s.Index == 1 && s.Playing && !s.Loading
-	})
+	waitFor(
+		t,
+		p,
+		"track 1 playing",
+		func(s State) bool {
+			return s.Index == 1 && s.Playing && !s.Loading
+		},
+	)
 	if n := hits.Load(); n != 2 {
 		t.Errorf("hits after cache-hit transition = %d, want 2", n)
 	}
 
 	// Natural EOF of t1 advances to t2, also from cache.
-	waitFor(t, p, "track 2 via natural EOF", func(s State) bool {
-		return s.Index == 2 && s.Playing && !s.Loading
-	})
+	waitFor(
+		t,
+		p,
+		"track 2 via natural EOF",
+		func(s State) bool {
+			return s.Index == 2 && s.Playing && !s.Loading
+		},
+	)
 	if n := hits.Load(); n != 2 {
 		t.Errorf("hits after EOF transition = %d, want 2", n)
 	}

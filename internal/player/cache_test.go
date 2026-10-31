@@ -41,7 +41,8 @@ func TestCacheKeyIgnoresAuthParamsButRetainsIdentity(t *testing.T) {
 	if k := cacheKey("https://nav.example.com/rest/stream/abc123?u=bob&t=X&s=Y"); k == fresh1 {
 		t.Error("different user must produce a different key")
 	}
-	if k := cacheKey("https://alice:secret@nav.example.com/rest/stream/abc123"); k == cacheKey("https://bob:secret@nav.example.com/rest/stream/abc123") {
+	if cacheKey("https://alice:secret@nav.example.com/rest/stream/abc123") ==
+		cacheKey("https://bob:secret@nav.example.com/rest/stream/abc123") {
 		t.Error("different basic-auth users must produce different keys")
 	}
 	// Scheme isolation.
@@ -67,8 +68,7 @@ func TestCacheKeyIgnoresAuthParamsButRetainsIdentity(t *testing.T) {
 }
 
 func TestSanitizeURLQueryStripsCredentialsOnly(t *testing.T) {
-	q := url.Values{"u": {"alice"}, "t": {"tok"}, "s": {"salt"}, "id": {"42"}, "format": {"mp3"}}
-	out := sanitizeURLQuery(q)
+	out := sanitizeURLQuery(url.Values{"u": {"alice"}, "t": {"tok"}, "s": {"salt"}, "id": {"42"}, "format": {"mp3"}})
 	if _, ok := out["t"]; ok {
 		t.Error("t (token) should be stripped")
 	}
@@ -128,8 +128,7 @@ func TestSanitizerRedactsURLsAndPaths(t *testing.T) {
 }
 
 func TestCacheEvictionBoundAndActiveProtection(t *testing.T) {
-	dir := t.TempDir()
-	c, err := newAudioCache(dir, 1<<20, 60)
+	c, err := newAudioCache(t.TempDir(), 1<<20, 60)
 	if err != nil {
 		t.Fatalf("newAudioCache: %v", err)
 	}
@@ -194,10 +193,7 @@ func TestFinalizeIsAtomicRenameIntoFiles(t *testing.T) {
 	if err != nil {
 		t.Fatalf("newAudioCache: %v", err)
 	}
-	tmp, err := c.newTmpFile("key1")
-	if err != nil {
-		t.Fatalf("newTmpFile: %v", err)
-	}
+	tmp := c.newTmpFile("key1")
 	writeFile(t, tmp, "audio-bytes")
 	if err := c.finalize("key1", tmp); err != nil {
 		t.Fatalf("finalize: %v", err)

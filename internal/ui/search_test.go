@@ -1,9 +1,3 @@
-// Search overlay tests: the debounced dispatch to the server, the
-// sequencing that rejects stale results (a newer query or a newer
-// session), the explicit Play and Queue actions on results, the queue
-// action's ordering and generation guards, and the overlay's open/close
-// bookkeeping. Key routing for Ctrl+K and Escape is exercised through a
-// real input router, exactly as in the running app.
 package ui
 
 import (
@@ -57,9 +51,13 @@ func TestSearchDebounceSendsOneQuery(t *testing.T) {
 	a.w.searchEd.SetText("neon lights")
 	a.scheduleSearch()
 
-	waitFor(t, "one debounced search request", func() bool {
-		return s.searchRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"one debounced search request",
+		func() bool {
+			return s.searchRequests.Load() == 1
+		},
+	)
 	time.Sleep(40 * time.Millisecond)
 	if got := s.searchRequests.Load(); got != 1 {
 		t.Errorf("search requests = %d, want 1 (typing must coalesce)", got)
@@ -80,9 +78,13 @@ func TestSearchSubmitSkipsDebounce(t *testing.T) {
 	a, s := newSearchApp(t)
 	a.w.searchEd.SetText("immediate")
 	a.searchSubmit()
-	waitFor(t, "immediate search request", func() bool {
-		return s.searchRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"immediate search request",
+		func() bool {
+			return s.searchRequests.Load() == 1
+		},
+	)
 	log := s.searchLogCopy()
 	if len(log) != 1 || log[0] != "immediate" {
 		t.Errorf("search log = %q, want [immediate]", log)
@@ -114,9 +116,13 @@ func TestSearchEnterSubmitsThroughRouter(t *testing.T) {
 	// Enter must reach searchSubmit through the editor's submit filter —
 	// never possible unless the editor is single-line with Submit enabled —
 	// and dispatch without waiting out the debounce.
-	waitFor(t, "enter-dispatched search request", func() bool {
-		return s.searchRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"enter-dispatched search request",
+		func() bool {
+			return s.searchRequests.Load() == 1
+		},
+	)
 	log := s.searchLogCopy()
 	if len(log) != 1 || log[0] != "immediate" {
 		t.Errorf("search log = %q, want [immediate]", log)
@@ -131,16 +137,24 @@ func TestSearchStaleResultsDropped(t *testing.T) {
 	gate := s.queueSearchResponse()
 
 	a.runSearch("first") // parks on the gate
-	waitFor(t, "first query reached the server", func() bool {
-		return s.searchRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"first query reached the server",
+		func() bool {
+			return s.searchRequests.Load() == 1
+		},
+	)
 
 	// A newer query lands while the first is still in flight; the server
 	// has no gate slot left, so it answers live with an empty result set.
 	a.runSearch("second")
-	waitFor(t, "second query answered and stored", func() bool {
-		return s.searchRequests.Load() == 2 && searchResultsStored(a) != nil
-	})
+	waitFor(
+		t,
+		"second query answered and stored",
+		func() bool {
+			return s.searchRequests.Load() == 2 && searchResultsStored(a) != nil
+		},
+	)
 
 	// Releasing the stale answer now must not overwrite the newer state.
 	gate <- []navidrome.Track{{ID: "old", Title: "Stale"}}
@@ -164,9 +178,13 @@ func TestSearchReconnectDropsResults(t *testing.T) {
 	gate := s.queueSearchResponse()
 
 	a.runSearch("query")
-	waitFor(t, "query reached the server", func() bool {
-		return s.searchRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"query reached the server",
+		func() bool {
+			return s.searchRequests.Load() == 1
+		},
+	)
 
 	// The session is replaced while the request is in flight — exactly what
 	// a successful connect commits: a generation bump plus the session
@@ -177,9 +195,13 @@ func TestSearchReconnectDropsResults(t *testing.T) {
 	a.mu.Unlock()
 	gate <- []navidrome.Track{{ID: "s9", Title: "Old session"}}
 
-	waitFor(t, "loading cleared after reconnect", func() bool {
-		return stateOf(a, func(st *state) bool { return !st.searchLoading })
-	})
+	waitFor(
+		t,
+		"loading cleared after reconnect",
+		func() bool {
+			return stateOf(a, func(st *state) bool { return !st.searchLoading })
+		},
+	)
 	// The stale answer itself is dropped; resetSessionLocked would have
 	// cleared any results, so none may appear either way.
 	if res := searchResultsStored(a); len(res) > 0 {
@@ -229,9 +251,13 @@ func TestSearchEditInvalidatesOldResultsImmediately(t *testing.T) {
 	}
 
 	// The settled query then goes out, exactly once.
-	waitFor(t, "debounced query issued", func() bool {
-		return s.searchRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"debounced query issued",
+		func() bool {
+			return s.searchRequests.Load() == 1
+		},
+	)
 	time.Sleep(30 * time.Millisecond)
 	if got := s.searchRequests.Load(); got != 1 {
 		t.Errorf("search requests = %d, want 1", got)
@@ -245,9 +271,13 @@ func TestSearchStaleResultKeepsNewerLoading(t *testing.T) {
 	a, s := newSearchApp(t)
 	gate1 := s.queueSearchResponse()
 	a.runSearch("first") // parks on the gate
-	waitFor(t, "first query parked", func() bool {
-		return s.searchRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"first query parked",
+		func() bool {
+			return s.searchRequests.Load() == 1
+		},
+	)
 	gate2 := s.queueSearchResponse() // arms the gate for the newer query
 
 	// A newer query is scheduled; assigning its token cancels the stale
@@ -280,13 +310,21 @@ func TestSearchStaleResultKeepsNewerLoading(t *testing.T) {
 	}
 
 	// The debounced query dispatches, parks, and its own release lands.
-	waitFor(t, "second query parked", func() bool {
-		return s.searchRequests.Load() == 2
-	})
+	waitFor(
+		t,
+		"second query parked",
+		func() bool {
+			return s.searchRequests.Load() == 2
+		},
+	)
 	gate2 <- []navidrome.Track{{ID: "new"}}
-	waitFor(t, "second query answered", func() bool {
-		return stateOf(a, func(st *state) bool { return !st.searchLoading })
-	})
+	waitFor(
+		t,
+		"second query answered",
+		func() bool {
+			return stateOf(a, func(st *state) bool { return !st.searchLoading })
+		},
+	)
 	if res := searchResultsStored(a); len(res) != 1 || res[0].ID != "new" {
 		t.Errorf("results = %v, want the newer query's", res)
 	}
@@ -297,9 +335,13 @@ func TestSearchCloseCancelsPendingTimerAndInFlight(t *testing.T) {
 	a.searchOpen = true
 	gate := s.queueSearchResponse()
 	a.runSearch("query")
-	waitFor(t, "query parked", func() bool {
-		return s.searchRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"query parked",
+		func() bool {
+			return s.searchRequests.Load() == 1
+		},
+	)
 
 	// Close with both an in-flight request and a fresh debounce armed:
 	// neither the pending callback nor the stale response may reach the
@@ -369,18 +411,25 @@ func TestSearchReopenSearchesRetainedQuery(t *testing.T) {
 	// The editor keeps its text when the overlay closes; reopening must
 	// search the retained query rather than showing text with no results.
 	a.w.searchEd.SetText("neon")
-	gtx := headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp)
-	a.openSearch(gtx)
+	a.openSearch(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp))
 
-	waitFor(t, "retained query searched on reopen", func() bool {
-		return s.searchRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"retained query searched on reopen",
+		func() bool {
+			return s.searchRequests.Load() == 1
+		},
+	)
 	if log := s.searchLogCopy(); len(log) != 1 || log[0] != "neon" {
 		t.Errorf("search log = %q, want [neon]", log)
 	}
-	waitFor(t, "reopen results stored", func() bool {
-		return !stateOf(a, func(st *state) bool { return st.searchLoading })
-	})
+	waitFor(
+		t,
+		"reopen results stored",
+		func() bool {
+			return !stateOf(a, func(st *state) bool { return st.searchLoading })
+		},
+	)
 }
 
 func TestSearchPlayRejectsPreviousSessionSnapshot(t *testing.T) {
@@ -433,14 +482,18 @@ func TestSearchActionsUseDisplayedSnapshot(t *testing.T) {
 	}
 	a.playSearchResult(0)
 	var h hand
-	waitFor(t, "snapshot play reached the player", func() bool {
-		select {
-		case h = <-handovers:
-			return true
-		default:
-			return false
-		}
-	})
+	waitFor(
+		t,
+		"snapshot play reached the player",
+		func() bool {
+			select {
+			case h = <-handovers:
+				return true
+			default:
+				return false
+			}
+		},
+	)
 	if len(h.queue) != 1 || h.queue[0].ID != "shown" {
 		t.Fatalf("played queue = %+v, want the displayed result", h.queue)
 	}
@@ -463,14 +516,18 @@ func TestSearchActionsUseDisplayedSnapshot(t *testing.T) {
 	}
 	a.queueSearchResult(0)
 	var queued []player.Track
-	waitFor(t, "snapshot queue reached the pump", func() bool {
-		select {
-		case queued = <-pnHands:
-			return true
-		default:
-			return false
-		}
-	})
+	waitFor(
+		t,
+		"snapshot queue reached the pump",
+		func() bool {
+			select {
+			case queued = <-pnHands:
+				return true
+			default:
+				return false
+			}
+		},
+	)
 	if len(queued) != 1 || queued[0].ID != "shown2" {
 		t.Fatalf("queued handover = %+v, want the displayed result", queued)
 	}
@@ -527,14 +584,18 @@ func TestSearchPlayReplacesQueueWithoutPlaylistIdentity(t *testing.T) {
 	a.playSearchResult(0)
 
 	var h hand
-	waitFor(t, "search play handed a queue to the player", func() bool {
-		select {
-		case h = <-handovers:
-			return true
-		default:
-			return false
-		}
-	})
+	waitFor(
+		t,
+		"search play handed a queue to the player",
+		func() bool {
+			select {
+			case h = <-handovers:
+				return true
+			default:
+				return false
+			}
+		},
+	)
 	if len(h.queue) != 1 || h.queue[0].ID != "s1" {
 		t.Fatalf("played queue = %+v, want the single result track", h.queue)
 	}
@@ -591,14 +652,18 @@ func TestSearchQueueAppendsTempTrackAndIndexesMetadata(t *testing.T) {
 	a.queueSearchResult(0)
 
 	var h hand
-	waitFor(t, "queue action reached the player", func() bool {
-		select {
-		case h = <-handovers:
-			return true
-		default:
-			return false
-		}
-	})
+	waitFor(
+		t,
+		"queue action reached the player",
+		func() bool {
+			select {
+			case h = <-handovers:
+				return true
+			default:
+				return false
+			}
+		},
+	)
 	if len(h.tracks) != 1 || h.tracks[0].ID != "s1" || h.tracks[0].URL == "" {
 		t.Fatalf("queued handover = %+v, want the single result with a URL", h.tracks)
 	}
@@ -646,14 +711,18 @@ func TestQueueTracksNextSerializesAndIndexes(t *testing.T) {
 
 	// Three rapid queue clicks from the table: all three append, in click
 	// order, through the pump.
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		a.queueTracksNext([]navidrome.Track{{ID: fmt.Sprintf("t%d", i), Title: fmt.Sprintf("T%d", i)}}, 1)
 	}
-	waitFor(t, "all three appends applied", func() bool {
-		mu.Lock()
-		defer mu.Unlock()
-		return len(order) == 3
-	})
+	waitFor(
+		t,
+		"all three appends applied",
+		func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return len(order) == 3
+		},
+	)
 	mu.Lock()
 	got := append([]string(nil), order...)
 	mu.Unlock()
@@ -661,7 +730,7 @@ func TestQueueTracksNextSerializesAndIndexes(t *testing.T) {
 		t.Errorf("append order = %v, want click order [t0 t1 t2]", got)
 	}
 
-	for i := 0; i < 3; i++ {
+	for i := range 3 {
 		a.mu.Lock()
 		_, ok := a.metaByID[fmt.Sprintf("t%d", i)]
 		a.mu.Unlock()
@@ -735,8 +804,7 @@ func TestSearchOverlayOpenClose(t *testing.T) {
 
 	// openSearch needs a frame context for the focus command; a headless
 	// one executes it as a no-op, which is exactly what we want here.
-	gtx := headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp)
-	a.openSearch(gtx)
+	a.openSearch(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp))
 	if !a.searchOpen {
 		t.Fatal("overlay did not open")
 	}

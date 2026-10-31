@@ -32,32 +32,39 @@ func requirePostForm(t *testing.T, r *http.Request) url.Values {
 
 func TestSetRatingSendsFormPOST(t *testing.T) {
 	for name, rating := range map[string]int{"set 4": 4, "clear 0": 0, "max 5": 5} {
-		t.Run(name, func(t *testing.T) {
-			var gotID, gotRating string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != "/rest/setRating" {
-					t.Errorf("path = %q, want /rest/setRating", r.URL.Path)
-				}
-				form := requirePostForm(t, r)
-				gotID, gotRating = form.Get("id"), form.Get("rating")
-				respond(t, w, okPayload())
-			}))
-			defer srv.Close()
+		t.Run(
+			name,
+			func(t *testing.T) {
+				var gotID, gotRating string
+				srv := httptest.NewServer(
+					http.HandlerFunc(
+						func(w http.ResponseWriter, r *http.Request) {
+							if r.URL.Path != "/rest/setRating" {
+								t.Errorf("path = %q, want /rest/setRating", r.URL.Path)
+							}
+							form := requirePostForm(t, r)
+							gotID, gotRating = form.Get("id"), form.Get("rating")
+							respond(t, w, okPayload())
+						},
+					),
+				)
+				defer srv.Close()
 
-			c, err := New(srv.URL, testUser, testPassword)
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
-			if err := c.SetRating(context.Background(), "tr-7", rating); err != nil {
-				t.Fatalf("SetRating: %v", err)
-			}
-			if gotID != "tr-7" {
-				t.Errorf("id = %q, want tr-7", gotID)
-			}
-			if want := string(rune('0' + rating)); gotRating != want {
-				t.Errorf("rating = %q, want %q", gotRating, want)
-			}
-		})
+				c, err := New(srv.URL, testUser, testPassword)
+				if err != nil {
+					t.Fatalf("New: %v", err)
+				}
+				if err := c.SetRating(context.Background(), "tr-7", rating); err != nil {
+					t.Fatalf("SetRating: %v", err)
+				}
+				if gotID != "tr-7" {
+					t.Errorf("id = %q, want tr-7", gotID)
+				}
+				if want := string(rune('0' + rating)); gotRating != want {
+					t.Errorf("rating = %q, want %q", gotRating, want)
+				}
+			},
+		)
 	}
 }
 
@@ -70,29 +77,35 @@ func TestSetStarredSendsFormPOST(t *testing.T) {
 		{false, "/rest/unstar"},
 	}
 	for _, tc := range cases {
-		t.Run(tc.endpoint, func(t *testing.T) {
-			var gotID string
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				if r.URL.Path != tc.endpoint {
-					t.Errorf("path = %q, want %s", r.URL.Path, tc.endpoint)
-				}
-				form := requirePostForm(t, r)
-				gotID = form.Get("id")
-				respond(t, w, okPayload())
-			}))
-			defer srv.Close()
+		t.Run(
+			tc.endpoint,
+			func(t *testing.T) {
+				var gotID string
+				srv := httptest.NewServer(
+					http.HandlerFunc(
+						func(w http.ResponseWriter, r *http.Request) {
+							if r.URL.Path != tc.endpoint {
+								t.Errorf("path = %q, want %s", r.URL.Path, tc.endpoint)
+							}
+							gotID = requirePostForm(t, r).Get("id")
+							respond(t, w, okPayload())
+						},
+					),
+				)
+				defer srv.Close()
 
-			c, err := New(srv.URL, testUser, testPassword)
-			if err != nil {
-				t.Fatalf("New: %v", err)
-			}
-			if err := c.SetStarred(context.Background(), "tr-7", tc.starred); err != nil {
-				t.Fatalf("SetStarred: %v", err)
-			}
-			if gotID != "tr-7" {
-				t.Errorf("id = %q, want tr-7", gotID)
-			}
-		})
+				c, err := New(srv.URL, testUser, testPassword)
+				if err != nil {
+					t.Fatalf("New: %v", err)
+				}
+				if err := c.SetStarred(context.Background(), "tr-7", tc.starred); err != nil {
+					t.Fatalf("SetStarred: %v", err)
+				}
+				if gotID != "tr-7" {
+					t.Errorf("id = %q, want tr-7", gotID)
+				}
+			},
+		)
 	}
 }
 
@@ -125,20 +138,24 @@ func TestSetStarredValidation(t *testing.T) {
 	}
 }
 
-// TestRatingEditFailuresAreSanitized keeps the write endpoints under the
-// same secret-hygiene rules as the rest of the client: neither the
-// server's own message nor the authenticated URL/body may surface in
-// errors. Any secret that did leak would appear in the transport bar.
 func TestRatingEditFailuresAreSanitized(t *testing.T) {
 	var salt, tok string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		r.ParseForm()
-		salt, tok = r.Form.Get("s"), r.Form.Get("t")
-		respond(t, w, map[string]any{
-			"status": "failed",
-			"error":  map[string]any{"code": 50, "message": "not allowed " + testPassword},
-		})
-	}))
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				r.ParseForm()
+				salt, tok = r.Form.Get("s"), r.Form.Get("t")
+				respond(
+					t,
+					w,
+					map[string]any{
+						"status": "failed",
+						"error":  map[string]any{"code": 50, "message": "not allowed " + testPassword},
+					},
+				)
+			},
+		),
+	)
 	defer srv.Close()
 
 	c, err := New(srv.URL, testUser, testPassword)
@@ -151,23 +168,26 @@ func TestRatingEditFailuresAreSanitized(t *testing.T) {
 		"star":      func() error { return c.SetStarred(context.Background(), "tr-1", true) },
 		"unstar":    func() error { return c.SetStarred(context.Background(), "tr-1", false) },
 	} {
-		t.Run(name, func(t *testing.T) {
-			err := call()
-			if err == nil {
-				t.Fatal("got nil error, want error")
-			}
-			msg := err.Error()
-			if !strings.Contains(msg, "50") || !strings.Contains(msg, "not authorized") {
-				t.Errorf("error %q does not carry the safe code description", msg)
-			}
-			for _, secret := range []string{testPassword, salt, tok, srv.URL} {
-				if secret == "" {
-					continue
+		t.Run(
+			name,
+			func(t *testing.T) {
+				err := call()
+				if err == nil {
+					t.Fatal("got nil error, want error")
 				}
-				if strings.Contains(msg, secret) {
-					t.Errorf("error %q leaks %q", msg, secret)
+				msg := err.Error()
+				if !strings.Contains(msg, "50") || !strings.Contains(msg, "not authorized") {
+					t.Errorf("error %q does not carry the safe code description", msg)
 				}
-			}
-		})
+				for _, secret := range []string{testPassword, salt, tok, srv.URL} {
+					if secret == "" {
+						continue
+					}
+					if strings.Contains(msg, secret) {
+						t.Errorf("error %q leaks %q", msg, secret)
+					}
+				}
+			},
+		)
 	}
 }

@@ -1,22 +1,3 @@
-// Package media publishes the app on the desktop's MPRIS D-Bus interface so
-// global media keys (and tools like playerctl) can control playback and
-// desktop shells can show the current track.
-//
-// On Linux the server attaches to the session bus under the well-known name
-// org.mpris.MediaPlayer2.gmusic and implements org.mpris.MediaPlayer2 and its
-// .Player sub-interface. Desktop environments route media-key hardware events
-// through MPRIS, so this is what makes play/pause keys work globally; no key
-// grabbing is involved.
-//
-// The whole integration is best effort: without a session bus (or if the name
-// is already owned by another instance) the server stays inert and only logs.
-// On non-Linux platforms every method is a no-op. Transport commands arrive on
-// D-Bus handler goroutines, so the Controller must be safe for concurrent use;
-// its methods receive a context bounded by the server's lifetime and a short
-// command timeout.
-//
-// Metadata never contains stream URLs or auth tokens: only title, artist,
-// album, duration and a sanitized track identifier are published.
 package media
 
 import (
@@ -58,8 +39,7 @@ type Track struct {
 	Duration time.Duration
 }
 
-// Status is what the server publishes: playback state, capabilities and the
-// current track. Volume is 0–100 (percent); Position is within Track.
+// Status is the snapshot the server publishes.
 type Status struct {
 	State       State
 	Track       Track
@@ -67,8 +47,8 @@ type Status struct {
 	CanPause    bool
 	CanNext     bool
 	CanPrevious bool
-	Volume      float64 // 0–100
-	Position    time.Duration
+	Volume      float64       // 0–100
+	Position    time.Duration // within Track
 }
 
 // Controller is the playback surface the MPRIS server drives. Implemented by
@@ -105,17 +85,17 @@ type Controller interface {
 	Previous(ctx context.Context) error
 }
 
-// Server publishes the app over MPRIS. Create with New, start with Start,
-// report state changes with Update, release with Close. All methods are safe
-// for concurrent use and no-ops once the server is closed or inert.
+// Server publishes the app over MPRIS so global media keys, playerctl and
+// desktop shells can control playback. It is best effort: without a session
+// bus, or off Linux, it stays inert. Published metadata never includes
+// stream URLs or auth tokens. All methods are safe for concurrent use and
+// no-ops once the server is closed or inert.
 type Server struct {
 	svc *dbusService
 }
 
-// New creates a server for the app identity ("gmusic"); on Linux the
-// service claims the well-known name org.mpris.MediaPlayer2.<identity>. It
-// performs no I/O; connection happens in Start, so construction is cheap and
-// side-effect free (tests included).
+// New creates a server that will claim org.mpris.MediaPlayer2.<identity>.
+// It performs no I/O until Start.
 func New(identity string, ctrl Controller, log *slog.Logger) *Server {
 	if log == nil {
 		log = slog.Default()
@@ -123,9 +103,8 @@ func New(identity string, ctrl Controller, log *slog.Logger) *Server {
 	return &Server{svc: newService(identity, ctrl, log)}
 }
 
-// Start connects to the session bus and claims the name. It never fails the
-// caller: an unavailable bus or a taken name is logged and the server stays
-// inert. Idempotent.
+// Start connects to the session bus and claims the name. Failures are
+// logged and leave the server inert. Idempotent.
 func (s *Server) Start() {
 	if s.svc != nil {
 		s.svc.start()
@@ -133,9 +112,7 @@ func (s *Server) Start() {
 }
 
 // Update re-reads the Controller's Status and emits one PropertiesChanged
-// signal carrying only the properties that changed since the last call.
-// Call it whenever the app's playback state may have moved. Inert when the
-// server never started.
+// signal with only the properties that changed since the last call.
 func (s *Server) Update() {
 	if s.svc != nil {
 		s.svc.update()

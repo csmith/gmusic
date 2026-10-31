@@ -289,118 +289,16 @@ func (s *fakeServer) handleEdit(w http.ResponseWriter, r *http.Request, kind str
 func (s *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 	switch r.URL.Path {
 	case "/rest/ping":
-		s.mu.Lock()
-		gate := s.pingGate
-		s.pingGate = nil // single-shot
-		s.mu.Unlock()
-		// Counted after taking a gate slot, so a test waiting on the
-		// counter knows the request is parked on its release channel.
-		s.pingReqs.Add(1)
-		ok := s.authOK(r)
-		if gate != nil {
-			ok = <-gate
-		}
-		if !ok {
-			s.writeSubsonic(w, map[string]any{
-				"status": "failed",
-				"error":  map[string]any{"code": 40, "message": "wrong credentials"},
-			})
-			return
-		}
-		s.writeSubsonic(w, map[string]any{"status": "ok"})
+		s.handlePing(w, r)
 
 	case "/rest/getPlaylists":
-		s.mu.Lock()
-		gate := s.playlistGate
-		pls := s.playlists
-		s.mu.Unlock()
-		var deliver chan []navidrome.Playlist
-		if gate != nil {
-			// Take a delivery slot if one is left; otherwise the gate is
-			// drained and this request is served live.
-			select {
-			case deliver = <-gate:
-			default:
-				s.mu.Lock()
-				if s.playlistGate == gate {
-					s.playlistGate = nil
-				}
-				s.mu.Unlock()
-			}
-		}
-		// Counted only after taking a slot, so a test waiting on the
-		// counter knows the request is parked on its release channel.
-		s.plRequests.Add(1)
-		if deliver != nil {
-			pls = <-deliver
-		}
-		s.writeSubsonic(w, map[string]any{
-			"status":    "ok",
-			"playlists": map[string]any{"playlist": pls},
-		})
+		s.handlePlaylists(w)
 
 	case "/rest/scrobble":
-		// gmusic posts scrobbles: every parameter — token auth included —
-		// is form-encoded in the body and the URL query stays empty.
-		if err := r.ParseForm(); err != nil {
-			s.badScrobbleReqs.Add(1)
-		}
-		body := r.PostForm
-		if r.Method != http.MethodPost || len(r.URL.Query()) != 0 ||
-			body.Get("u") == "" || body.Get("t") == "" || body.Get("s") == "" ||
-			body.Get("v") == "" || body.Get("c") == "" || body.Get("f") != "json" {
-			s.badScrobbleReqs.Add(1)
-		}
-		rec := scrobbleRec{id: body.Get("id"), submission: body.Get("submission") == "true"}
-		s.mu.Lock()
-		gate := s.scrobbleGate
-		s.scrobbleGate = nil // single-shot
-		s.mu.Unlock()
-		// Counted and logged after taking a gate slot, so a test waiting on
-		// the counters knows the request is parked on its release channel.
-		if rec.submission {
-			s.subRequests.Add(1)
-		} else {
-			s.npRequests.Add(1)
-		}
-		s.scrMu.Lock()
-		scrobbles := append(s.scrLog, rec)
-		s.scrLog = scrobbles
-		s.scrMu.Unlock()
-		ok := true
-		if gate != nil {
-			ok = <-gate
-		}
-		switch {
-		case !ok:
-			w.WriteHeader(http.StatusInternalServerError)
-		case rec.submission && s.failSubmission.Load():
-			w.WriteHeader(http.StatusInternalServerError)
-		case !rec.submission && s.failNowPlaying.Load():
-			w.WriteHeader(http.StatusInternalServerError)
-		default:
-			s.writeSubsonic(w, map[string]any{"status": "ok"})
-		}
+		s.handleScrobble(w, r)
 
 	case "/rest/getCoverArt":
-		s.mu.Lock()
-		gate := s.coverGate
-		s.coverGate = nil // single-shot
-		cover := s.cover
-		s.lastCoverQuery = r.URL.Query()
-		s.mu.Unlock()
-		s.coverRequests.Add(1)
-		ok := true
-		if gate != nil {
-			ok = <-gate
-		}
-		switch {
-		case !ok || s.failCover.Load():
-			w.WriteHeader(http.StatusInternalServerError)
-		default:
-			w.Header().Set("Content-Type", "image/png")
-			w.Write(cover)
-		}
+		s.handleCoverArt(w, r)
 
 	case "/rest/setRating":
 		s.handleEdit(w, r, "rating")
@@ -412,57 +310,196 @@ func (s *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 		s.handleEdit(w, r, "unstar")
 
 	case "/rest/search3":
-		s.mu.Lock()
-		gate := s.searchGate
-		s.searchGate = nil // single-shot
-		s.mu.Unlock()
-		// Counted and logged after taking a gate slot, so a test waiting on
-		// the counter knows the request is parked on its release channel.
-		s.searchRequests.Add(1)
-		s.searchMu.Lock()
-		s.searchLog = append(s.searchLog, r.URL.Query().Get("query"))
-		s.searchMu.Unlock()
-		if gate != nil {
-			songs := <-gate
-			s.writeSubsonic(w, map[string]any{
-				"status":        "ok",
-				"searchResult3": map[string]any{"song": songs},
-			})
-			return
-		}
-		s.writeSubsonic(w, map[string]any{
-			"status":        "ok",
-			"searchResult3": map[string]any{"song": []navidrome.Track{}},
-		})
+		s.handleSearch(w, r)
 
 	case "/rest/getPlaylist":
-		id := r.URL.Query().Get("id")
-		s.mu.Lock()
-		gate, fail, tracks := s.trackGate, s.failTracks[id], s.tracks[id]
-		s.trackGate = nil // single-shot
-		s.mu.Unlock()
-		s.trRequests.Add(1) // after the (possible) gate take, see getPlaylists
-		var resp tracksResp
-		switch {
-		case gate != nil:
-			resp = <-gate
-		case fail:
-			resp = tracksResp{fail: true}
-		default:
-			resp = tracksResp{tracks: tracks}
-		}
-		if resp.fail {
-			w.WriteHeader(http.StatusInternalServerError)
-			return
-		}
-		s.writeSubsonic(w, map[string]any{
-			"status":   "ok",
-			"playlist": map[string]any{"entry": resp.tracks},
-		})
+		s.handlePlaylist(w, r)
 
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+func (s *fakeServer) handlePing(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	gate := s.pingGate
+	s.pingGate = nil // single-shot
+	s.mu.Unlock()
+	// Counted after taking a gate slot, so a test waiting on the
+	// counter knows the request is parked on its release channel.
+	s.pingReqs.Add(1)
+	ok := s.authOK(r)
+	if gate != nil {
+		ok = <-gate
+	}
+	if !ok {
+		s.writeSubsonic(
+			w,
+			map[string]any{
+				"status": "failed",
+				"error":  map[string]any{"code": 40, "message": "wrong credentials"},
+			},
+		)
+		return
+	}
+	s.writeSubsonic(w, map[string]any{"status": "ok"})
+}
+
+func (s *fakeServer) handlePlaylists(w http.ResponseWriter) {
+	s.mu.Lock()
+	gate := s.playlistGate
+	pls := s.playlists
+	s.mu.Unlock()
+	var deliver chan []navidrome.Playlist
+	if gate != nil {
+		// Take a delivery slot if one is left; otherwise the gate is
+		// drained and this request is served live.
+		select {
+		case deliver = <-gate:
+		default:
+			s.mu.Lock()
+			if s.playlistGate == gate {
+				s.playlistGate = nil
+			}
+			s.mu.Unlock()
+		}
+	}
+	// Counted only after taking a slot, so a test waiting on the
+	// counter knows the request is parked on its release channel.
+	s.plRequests.Add(1)
+	if deliver != nil {
+		pls = <-deliver
+	}
+	s.writeSubsonic(
+		w,
+		map[string]any{
+			"status":    "ok",
+			"playlists": map[string]any{"playlist": pls},
+		},
+	)
+}
+
+func (s *fakeServer) handleScrobble(w http.ResponseWriter, r *http.Request) {
+	// gmusic posts scrobbles: every parameter — token auth included —
+	// is form-encoded in the body and the URL query stays empty.
+	if err := r.ParseForm(); err != nil {
+		s.badScrobbleReqs.Add(1)
+	}
+	body := r.PostForm
+	if r.Method != http.MethodPost || len(r.URL.Query()) != 0 ||
+		body.Get("u") == "" || body.Get("t") == "" || body.Get("s") == "" ||
+		body.Get("v") == "" || body.Get("c") == "" || body.Get("f") != "json" {
+		s.badScrobbleReqs.Add(1)
+	}
+	rec := scrobbleRec{id: body.Get("id"), submission: body.Get("submission") == "true"}
+	s.mu.Lock()
+	gate := s.scrobbleGate
+	s.scrobbleGate = nil // single-shot
+	s.mu.Unlock()
+	// Counted and logged after taking a gate slot, so a test waiting on
+	// the counters knows the request is parked on its release channel.
+	if rec.submission {
+		s.subRequests.Add(1)
+	} else {
+		s.npRequests.Add(1)
+	}
+	s.scrMu.Lock()
+	s.scrLog = append(s.scrLog, rec)
+	s.scrMu.Unlock()
+	ok := true
+	if gate != nil {
+		ok = <-gate
+	}
+	switch {
+	case !ok:
+		w.WriteHeader(http.StatusInternalServerError)
+	case rec.submission && s.failSubmission.Load():
+		w.WriteHeader(http.StatusInternalServerError)
+	case !rec.submission && s.failNowPlaying.Load():
+		w.WriteHeader(http.StatusInternalServerError)
+	default:
+		s.writeSubsonic(w, map[string]any{"status": "ok"})
+	}
+}
+
+func (s *fakeServer) handleCoverArt(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	gate := s.coverGate
+	s.coverGate = nil // single-shot
+	cover := s.cover
+	s.lastCoverQuery = r.URL.Query()
+	s.mu.Unlock()
+	s.coverRequests.Add(1)
+	ok := true
+	if gate != nil {
+		ok = <-gate
+	}
+	switch {
+	case !ok || s.failCover.Load():
+		w.WriteHeader(http.StatusInternalServerError)
+	default:
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(cover)
+	}
+}
+
+func (s *fakeServer) handleSearch(w http.ResponseWriter, r *http.Request) {
+	s.mu.Lock()
+	gate := s.searchGate
+	s.searchGate = nil // single-shot
+	s.mu.Unlock()
+	// Counted and logged after taking a gate slot, so a test waiting on
+	// the counter knows the request is parked on its release channel.
+	s.searchRequests.Add(1)
+	s.searchMu.Lock()
+	s.searchLog = append(s.searchLog, r.URL.Query().Get("query"))
+	s.searchMu.Unlock()
+	if gate != nil {
+		s.writeSubsonic(
+			w,
+			map[string]any{
+				"status":        "ok",
+				"searchResult3": map[string]any{"song": <-gate},
+			},
+		)
+		return
+	}
+	s.writeSubsonic(
+		w,
+		map[string]any{
+			"status":        "ok",
+			"searchResult3": map[string]any{"song": []navidrome.Track{}},
+		},
+	)
+}
+
+func (s *fakeServer) handlePlaylist(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	s.mu.Lock()
+	gate, fail, tracks := s.trackGate, s.failTracks[id], s.tracks[id]
+	s.trackGate = nil // single-shot
+	s.mu.Unlock()
+	s.trRequests.Add(1) // after the (possible) gate take, see getPlaylists
+	var resp tracksResp
+	switch {
+	case gate != nil:
+		resp = <-gate
+	case fail:
+		resp = tracksResp{fail: true}
+	default:
+		resp = tracksResp{tracks: tracks}
+	}
+	if resp.fail {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	s.writeSubsonic(
+		w,
+		map[string]any{
+			"status":   "ok",
+			"playlist": map[string]any{"entry": resp.tracks},
+		},
+	)
 }
 
 // authOK verifies the Subsonic token scheme against the server's password,
@@ -474,15 +511,16 @@ func (s *fakeServer) authOK(r *http.Request) bool {
 	if pw == "" {
 		return true
 	}
-	salt := r.URL.Query().Get("s")
-	sum := md5.Sum([]byte(pw + salt))
+	sum := md5.Sum([]byte(pw + r.URL.Query().Get("s")))
 	return r.URL.Query().Get("u") != "" &&
 		r.URL.Query().Get("t") == hex.EncodeToString(sum[:])
 }
 
 func (s *fakeServer) writeSubsonic(w http.ResponseWriter, payload map[string]any) {
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(map[string]any{"subsonic-response": payload})
+	if err := json.NewEncoder(w).Encode(map[string]any{"subsonic-response": payload}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+	}
 }
 
 func playlistIDs(pls []navidrome.Playlist) []string {
@@ -531,15 +569,22 @@ func TestConnectPersistsCredentialsAndLoadsLibrary(t *testing.T) {
 	a := newTestApp(t, config.Config{Volume: 55})
 	a.connect(s.URL(), "alice", "pw-alice")
 
-	waitFor(t, "online with library loaded", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.conn == connOnline && s.gen == 1 &&
-				equalStrings(playlistIDs(s.playlists), []string{"a", "b"}) &&
-				s.selected == 0 && s.selectedID == "a" &&
-				equalStrings(trackIDs(s.tracks), []string{"t1", "t2"}) &&
-				s.tracksPlaylist == "Alpha" && !s.tracksLoading && !s.playlistsLoading
-		})
-	})
+	waitFor(
+		t,
+		"online with library loaded",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.conn == connOnline && s.gen == 1 &&
+						equalStrings(playlistIDs(s.playlists), []string{"a", "b"}) &&
+						s.selected == 0 && s.selectedID == "a" &&
+						equalStrings(trackIDs(s.tracks), []string{"t1", "t2"}) &&
+						s.tracksPlaylist == "Alpha" && !s.tracksLoading && !s.playlistsLoading
+				},
+			)
+		},
+	)
 
 	cfg, err := config.Load(a.cfgPath)
 	if err != nil {
@@ -560,12 +605,19 @@ func TestConnectBadCredentialsShowsFormError(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	a.connect(s.URL(), "alice", "totally-wrong")
 
-	waitFor(t, "form error for bad credentials", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.conn == connForm && s.formErr != "" &&
-				strings.Contains(s.formErr, "wrong username or password")
-		})
-	})
+	waitFor(
+		t,
+		"form error for bad credentials",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.conn == connForm && s.formErr != "" &&
+						strings.Contains(s.formErr, "wrong username or password")
+				},
+			)
+		},
+	)
 	if stateOf(a, func(s *state) bool { return s.client != nil || s.gen != 0 }) {
 		t.Error("failed connect must not install a client or bump the generation")
 	}
@@ -587,11 +639,18 @@ func TestReconnectResetsSessionAndStreamURLCache(t *testing.T) {
 
 	a := newTestApp(t, config.Config{})
 	a.connect(s1.URL(), "alice", "pw-alice")
-	waitFor(t, "first session loaded", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.gen == 1 && equalStrings(trackIDs(s.tracks), []string{"t1"})
-		})
-	})
+	waitFor(
+		t,
+		"first session loaded",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.gen == 1 && equalStrings(trackIDs(s.tracks), []string{"t1"})
+				},
+			)
+		},
+	)
 
 	// Seed the cache the way a play would have — for the new session's
 	// track id, so a surviving entry would silently hand back a URL
@@ -601,16 +660,23 @@ func TestReconnectResetsSessionAndStreamURLCache(t *testing.T) {
 	a.mu.Unlock()
 
 	a.connect(s2.URL(), "bob", "pw-bob")
-	waitFor(t, "second session with reset state", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.gen == 2 &&
-				equalStrings(playlistIDs(s.playlists), []string{"c9"}) &&
-				s.selected == 0 && s.selectedID == "c9" &&
-				equalStrings(trackIDs(s.tracks), []string{"t9"}) &&
-				s.tracksPlaylist == "Gamma" &&
-				len(a.urlCache) == 0
-		})
-	})
+	waitFor(
+		t,
+		"second session with reset state",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.gen == 2 &&
+						equalStrings(playlistIDs(s.playlists), []string{"c9"}) &&
+						s.selected == 0 && s.selectedID == "c9" &&
+						equalStrings(trackIDs(s.tracks), []string{"t9"}) &&
+						s.tracksPlaylist == "Gamma" &&
+						len(a.urlCache) == 0
+				},
+			)
+		},
+	)
 
 	// Resolving now must produce URLs from the NEW server/account, not
 	// the stale cached one.
@@ -652,11 +718,18 @@ func TestRefreshKeepsSelectionByIDAndRefetchesTracks(t *testing.T) {
 
 	a := newTestApp(t, config.Config{})
 	a.connect(s.URL(), "alice", "")
-	waitFor(t, "initial selection", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.selectedID == "a" && equalStrings(trackIDs(s.tracks), []string{"t1", "t2"})
-		})
-	})
+	waitFor(
+		t,
+		"initial selection",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.selectedID == "a" && equalStrings(trackIDs(s.tracks), []string{"t1", "t2"})
+				},
+			)
+		},
+	)
 
 	// Same-length reorder at both levels: the sidebar flips to [Beta,
 	// Alpha] and Alpha's tracks are reversed. A refresh that tracked the
@@ -667,13 +740,20 @@ func TestRefreshKeepsSelectionByIDAndRefetchesTracks(t *testing.T) {
 	)
 	a.fetchPlaylists()
 
-	waitFor(t, "selection re-anchored by ID with refetched tracks", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.selected == 1 && s.selectedID == "a" &&
-				s.tracksPlaylist == "Alpha" &&
-				equalStrings(trackIDs(s.tracks), []string{"t2", "t1"})
-		})
-	})
+	waitFor(
+		t,
+		"selection re-anchored by ID with refetched tracks",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.selected == 1 && s.selectedID == "a" &&
+						s.tracksPlaylist == "Alpha" &&
+						equalStrings(trackIDs(s.tracks), []string{"t2", "t1"})
+				},
+			)
+		},
+	)
 }
 
 func TestStalePlaylistFetchIsDropped(t *testing.T) {
@@ -686,10 +766,14 @@ func TestStalePlaylistFetchIsDropped(t *testing.T) {
 	// plRequests==1 pins connect's own fetch: the wait cannot pass in the
 	// window where the session is online but its fetch is still in flight
 	// (or not yet issued), which would swallow the test's gated requests.
-	waitFor(t, "connected", func() bool {
-		return s.plRequests.Load() == 1 &&
-			stateOf(a, func(s *state) bool { return s.conn == connOnline && !s.playlistsLoading })
-	})
+	waitFor(
+		t,
+		"connected",
+		func() bool {
+			return s.plRequests.Load() == 1 &&
+				stateOf(a, func(s *state) bool { return s.conn == connOnline && !s.playlistsLoading })
+		},
+	)
 
 	// Two refreshes, parked one at a time so each release channel is
 	// known to belong to a specific request (HTTP arrival order between
@@ -703,18 +787,28 @@ func TestStalePlaylistFetchIsDropped(t *testing.T) {
 	a.fetchPlaylists()
 	waitFor(t, "second refresh parked", func() bool { return s.plRequests.Load() == 3 })
 	d[1] <- fresh // newest response lands first
-	waitFor(t, "newest fetch stored", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return equalStrings(playlistIDs(s.playlists), []string{"a", "b"}) && !s.playlistsLoading
-		})
-	})
+	waitFor(
+		t,
+		"newest fetch stored",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return equalStrings(playlistIDs(s.playlists), []string{"a", "b"}) && !s.playlistsLoading
+				},
+			)
+		},
+	)
 	d[0] <- old // stale response lands last
 	time.Sleep(50 * time.Millisecond)
 
-	if !stateOf(a, func(s *state) bool {
-		return equalStrings(playlistIDs(s.playlists), []string{"a", "b"}) &&
-			s.playlistsErr == "" && !s.playlistsLoading
-	}) {
+	if !stateOf(
+		a,
+		func(s *state) bool {
+			return equalStrings(playlistIDs(s.playlists), []string{"a", "b"}) &&
+				s.playlistsErr == "" && !s.playlistsLoading
+		},
+	) {
 		t.Error("stale fetch overwrote the newer one")
 	}
 }
@@ -731,11 +825,18 @@ func TestSelectingPlaylistDropsStaleTracks(t *testing.T) {
 
 	a := newTestApp(t, config.Config{})
 	a.connect(s.URL(), "alice", "")
-	waitFor(t, "alpha loaded", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.selectedID == "a" && equalStrings(trackIDs(s.tracks), []string{"t1"})
-		})
-	})
+	waitFor(
+		t,
+		"alpha loaded",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.selectedID == "a" && equalStrings(trackIDs(s.tracks), []string{"t1"})
+				},
+			)
+		},
+	)
 
 	// Select Beta; its fetch is held open. Wait until it is parked, so
 	// the later Gamma request cannot steal the gate slot. The old rows
@@ -744,38 +845,58 @@ func TestSelectingPlaylistDropsStaleTracks(t *testing.T) {
 	held := s.queueTrackResponse()
 	a.selectPlaylist(1)
 	waitFor(t, "beta fetch parked", func() bool { return s.trRequests.Load() == 2 })
-	if !stateOf(a, func(s *state) bool {
-		return s.selected == 1 && s.selectedID == "b" &&
-			len(s.tracks) == 0 && s.tracksPlaylist == "" && s.tracksLoading
-	}) {
+	if !stateOf(
+		a,
+		func(s *state) bool {
+			return s.selected == 1 && s.selectedID == "b" &&
+				len(s.tracks) == 0 && s.tracksPlaylist == "" && s.tracksLoading
+		},
+	) {
 		t.Fatal("selecting a playlist did not clear the previous tracks synchronously")
 	}
 
 	// Select Gamma while Beta is still loading; Gamma's tracks win, and
 	// Beta's late response must be dropped wholesale.
 	a.selectPlaylist(2)
-	waitFor(t, "gamma loaded", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.selectedID == "c" && equalStrings(trackIDs(s.tracks), []string{"t3"})
-		})
-	})
+	waitFor(
+		t,
+		"gamma loaded",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.selectedID == "c" && equalStrings(trackIDs(s.tracks), []string{"t3"})
+				},
+			)
+		},
+	)
 	held <- tracksResp{tracks: []navidrome.Track{{ID: "t2", Title: "Two"}}}
 	time.Sleep(30 * time.Millisecond)
-	if !stateOf(a, func(s *state) bool {
-		return equalStrings(trackIDs(s.tracks), []string{"t3"}) && s.tracksErr == ""
-	}) {
+	if !stateOf(
+		a,
+		func(s *state) bool {
+			return equalStrings(trackIDs(s.tracks), []string{"t3"}) && s.tracksErr == ""
+		},
+	) {
 		t.Error("late response for Beta was not dropped")
 	}
 
 	// A failing load leaves no stale rows behind either.
 	s.failTrack("c")
 	a.selectPlaylist(2)
-	waitFor(t, "failed load surfaces without stale rows", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.selected == 2 && s.tracksErr != "" &&
-				len(s.tracks) == 0 && s.tracksPlaylist == "" && !s.tracksLoading
-		})
-	})
+	waitFor(
+		t,
+		"failed load surfaces without stale rows",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.selected == 2 && s.tracksErr != "" &&
+						len(s.tracks) == 0 && s.tracksPlaylist == "" && !s.tracksLoading
+				},
+			)
+		},
+	)
 }
 
 func TestFailedReconnectKeepsSessionAndAllowsCancel(t *testing.T) {
@@ -790,12 +911,19 @@ func TestFailedReconnectKeepsSessionAndAllowsCancel(t *testing.T) {
 
 	a := newTestApp(t, config.Config{})
 	a.connect(s1.URL(), "alice", "pw-alice")
-	waitFor(t, "first session loaded", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.conn == connOnline && s.gen == 1 &&
-				equalStrings(playlistIDs(s.playlists), []string{"a"})
-		})
-	})
+	waitFor(
+		t,
+		"first session loaded",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.conn == connOnline && s.gen == 1 &&
+						equalStrings(playlistIDs(s.playlists), []string{"a"})
+				},
+			)
+		},
+	)
 	a.mu.Lock()
 	a.urlCache["t1"] = "keep-me"
 	a.settingsOpen = true
@@ -804,26 +932,40 @@ func TestFailedReconnectKeepsSessionAndAllowsCancel(t *testing.T) {
 	// A reconnect whose Ping is rejected must leave the old session
 	// wholly intact, with the error only on the still-open settings form.
 	a.connect(s2.URL(), "alice", "pw-alice")
-	waitFor(t, "reconnect failed with session preserved", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return !s.connecting && s.formErr != "" &&
-				s.conn == connOnline && s.gen == 1 &&
-				s.client != nil && a.settingsOpen &&
-				s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" && s.creds.Password == "pw-alice" &&
-				equalStrings(playlistIDs(s.playlists), []string{"a"}) &&
-				a.urlCache["t1"] == "keep-me"
-		})
-	})
+	waitFor(
+		t,
+		"reconnect failed with session preserved",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return !s.connecting && s.formErr != "" &&
+						s.conn == connOnline && s.gen == 1 &&
+						s.client != nil && a.settingsOpen &&
+						s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" && s.creds.Password == "pw-alice" &&
+						equalStrings(playlistIDs(s.playlists), []string{"a"}) &&
+						a.urlCache["t1"] == "keep-me"
+				},
+			)
+		},
+	)
 
 	// A validation failure while online must equally leave the session
 	// alone: no attempt starts and the form error is the only change.
 	a.connect("", "alice", "pw-alice")
-	waitFor(t, "validation error shown", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.formErr != "" && !s.connecting &&
-				s.conn == connOnline && s.gen == 1 && s.client != nil
-		})
-	})
+	waitFor(
+		t,
+		"validation error shown",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.formErr != "" && !s.connecting &&
+						s.conn == connOnline && s.gen == 1 && s.client != nil
+				},
+			)
+		},
+	)
 
 	// Cancel returns to the working browser; nothing of the old session
 	// was disturbed.
@@ -832,12 +974,15 @@ func TestFailedReconnectKeepsSessionAndAllowsCancel(t *testing.T) {
 	if a.showForm() {
 		t.Error("after cancel the browser should be shown, not the form")
 	}
-	if !stateOf(a, func(s *state) bool {
-		return s.conn == connOnline && s.gen == 1 && !a.settingsOpen &&
-			s.client != nil && s.formErr == "" &&
-			s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" &&
-			equalStrings(playlistIDs(s.playlists), []string{"a"})
-	}) {
+	if !stateOf(
+		a,
+		func(s *state) bool {
+			return s.conn == connOnline && s.gen == 1 && !a.settingsOpen &&
+				s.client != nil && s.formErr == "" &&
+				s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" &&
+				equalStrings(playlistIDs(s.playlists), []string{"a"})
+		},
+	) {
 		t.Error("cancel disturbed the preserved session")
 	}
 }
@@ -858,12 +1003,19 @@ func TestCancelReconnectDropsLateResponse(t *testing.T) {
 
 	a := newTestApp(t, config.Config{})
 	a.connect(s1.URL(), "alice", "pw-alice")
-	waitFor(t, "first session loaded", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.conn == connOnline && s.gen == 1 &&
-				equalStrings(playlistIDs(s.playlists), []string{"a"})
-		})
-	})
+	waitFor(
+		t,
+		"first session loaded",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.conn == connOnline && s.gen == 1 &&
+						equalStrings(playlistIDs(s.playlists), []string{"a"})
+				},
+			)
+		},
+	)
 	a.mu.Lock()
 	a.urlCache["t1"] = "keep-me"
 	a.settingsOpen = true
@@ -872,28 +1024,38 @@ func TestCancelReconnectDropsLateResponse(t *testing.T) {
 	// Park a reconnect to s2 mid-Ping, then cancel it while in flight.
 	held := s2.queuePingResponse()
 	a.connect(s2.URL(), "bob", "pw-bob")
-	waitFor(t, "reconnect ping parked", func() bool {
-		return s2.pingReqs.Load() == 1 &&
-			stateOf(a, func(s *state) bool { return s.connecting })
-	})
+	waitFor(
+		t,
+		"reconnect ping parked",
+		func() bool {
+			return s2.pingReqs.Load() == 1 &&
+				stateOf(a, func(s *state) bool { return s.connecting })
+		},
+	)
 	a.closeSettings()
-	if !stateOf(a, func(s *state) bool {
-		return !s.connecting && !a.settingsOpen && s.conn == connOnline && s.gen == 1 &&
-			s.creds.Username == "alice" && equalStrings(playlistIDs(s.playlists), []string{"a"})
-	}) {
+	if !stateOf(
+		a,
+		func(s *state) bool {
+			return !s.connecting && !a.settingsOpen && s.conn == connOnline && s.gen == 1 &&
+				s.creds.Username == "alice" && equalStrings(playlistIDs(s.playlists), []string{"a"})
+		},
+	) {
 		t.Fatal("cancel did not restore the previous session immediately")
 	}
 
 	// The parked Ping then succeeds: it must change nothing.
 	held <- true
 	time.Sleep(50 * time.Millisecond)
-	if !stateOf(a, func(s *state) bool {
-		return s.conn == connOnline && s.gen == 1 && !s.connecting &&
-			!a.settingsOpen && s.formErr == "" && s.client != nil &&
-			s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" && s.creds.Password == "pw-alice" &&
-			equalStrings(playlistIDs(s.playlists), []string{"a"}) &&
-			a.urlCache["t1"] == "keep-me"
-	}) {
+	if !stateOf(
+		a,
+		func(s *state) bool {
+			return s.conn == connOnline && s.gen == 1 && !s.connecting &&
+				!a.settingsOpen && s.formErr == "" && s.client != nil &&
+				s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" && s.creds.Password == "pw-alice" &&
+				equalStrings(playlistIDs(s.playlists), []string{"a"}) &&
+				a.urlCache["t1"] == "keep-me"
+		},
+	) {
 		t.Error("late Ping after cancel replaced the session")
 	}
 
@@ -912,14 +1074,21 @@ func TestCancelReconnectDropsLateResponse(t *testing.T) {
 	a.settingsOpen = true
 	a.mu.Unlock()
 	a.connect(s2.URL(), "bob", "pw-bob")
-	waitFor(t, "successful reconnect through settings", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.conn == connOnline && s.gen == 2 && !s.connecting && !a.settingsOpen &&
-				s.formErr == "" &&
-				equalStrings(playlistIDs(s.playlists), []string{"c9"}) &&
-				s.selectedID == "c9" && len(a.urlCache) == 0
-		})
-	})
+	waitFor(
+		t,
+		"successful reconnect through settings",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.conn == connOnline && s.gen == 2 && !s.connecting && !a.settingsOpen &&
+						s.formErr == "" &&
+						equalStrings(playlistIDs(s.playlists), []string{"c9"}) &&
+						s.selectedID == "c9" && len(a.urlCache) == 0
+				},
+			)
+		},
+	)
 	cfg, err = config.Load(a.cfgPath)
 	if err != nil {
 		t.Fatal(err)

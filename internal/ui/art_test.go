@@ -19,8 +19,8 @@ import (
 func testPNG(t *testing.T, w, h int, c color.NRGBA) []byte {
 	t.Helper()
 	img := image.NewNRGBA(image.Rect(0, 0, w, h))
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
+	for y := range h {
+		for x := range w {
 			img.SetNRGBA(x, y, c)
 		}
 	}
@@ -63,10 +63,14 @@ func TestArtFetchedForPlayingTrackAndCached(t *testing.T) {
 		t.Fatalf("current cover = %q, want cv-1", a.snap.curCover)
 	}
 	a.maybeFetchArt()
-	waitFor(t, "cover fetched", func() bool {
-		a.snapshotState()
-		return artDisplayed(a)
-	})
+	waitFor(
+		t,
+		"cover fetched",
+		func() bool {
+			a.snapshotState()
+			return artDisplayed(a)
+		},
+	)
 
 	q := s.lastCoverQueryOf()
 	if q.Get("id") != "cv-1" || q.Get("size") != "600" {
@@ -82,10 +86,9 @@ func TestArtFetchedForPlayingTrackAndCached(t *testing.T) {
 	}
 }
 
-// TestArtPlaceholderWithoutMetadata checks the safe fallbacks: a playing
-// track the session has no metadata for never triggers a fetch, and the
-// panel simply shows its placeholder.
 func TestArtPlaceholderWithoutMetadata(t *testing.T) {
+	// A playing track without session metadata never triggers a fetch; the panel
+	// shows its placeholder.
 	a, s, _ := newScrobbleApp(t)
 
 	a.mu.Lock()
@@ -114,7 +117,7 @@ func TestArtFetchFailureBacksOff(t *testing.T) {
 	s.setFailCover(true)
 
 	playQueue(a, 0)
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		a.maybeFetchArt()
 	}
 	waitFor(t, "first cover attempt", func() bool { return s.coverRequests.Load() == 1 })
@@ -130,7 +133,7 @@ func TestArtFetchFailureBacksOff(t *testing.T) {
 	if until.Before(time.Now()) {
 		t.Fatalf("no failure backoff recorded")
 	}
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		a.maybeFetchArt()
 	}
 	time.Sleep(30 * time.Millisecond)
@@ -139,10 +142,9 @@ func TestArtFetchFailureBacksOff(t *testing.T) {
 	}
 }
 
-// TestArtStaleResultDropped parks a fetch for track 1, switches playback to
-// track 2 (a newer, superseding fetch), then lets the stale result land: it
-// must be dropped wholesale.
 func TestArtStaleResultDropped(t *testing.T) {
+	// A parked fetch for track 1 is superseded by track 2's; when the stale
+	// result lands it must be dropped wholesale.
 	a, s, _ := newScrobbleApp(t)
 	s.setCover(testPNG(t, 6, 6, color.NRGBA{A: 0xff}))
 
@@ -153,10 +155,14 @@ func TestArtStaleResultDropped(t *testing.T) {
 
 	playQueue(a, 1) // now playing t2 → cover cv-2
 	a.maybeFetchArt()
-	waitFor(t, "second cover fetched", func() bool {
-		a.snapshotState()
-		return a.snap.curCover == "cv-2" && artDisplayed(a)
-	})
+	waitFor(
+		t,
+		"second cover fetched",
+		func() bool {
+			a.snapshotState()
+			return a.snap.curCover == "cv-2" && artDisplayed(a)
+		},
+	)
 
 	gate <- true // the stale cv-1 result lands after the switch
 	time.Sleep(30 * time.Millisecond)
@@ -171,10 +177,9 @@ func TestArtStaleResultDropped(t *testing.T) {
 	}
 }
 
-// TestArtDroppedOnReconnect checks the generation gate: a fetch in flight
-// when the session is replaced stores nothing, and a session reset drops
-// the whole metadata index and art cache.
 func TestArtDroppedOnReconnect(t *testing.T) {
+	// A fetch in flight across a session replacement stores nothing, and the
+	// reset drops the metadata index and art cache.
 	a, s, _ := newScrobbleApp(t)
 	s.setCover(testPNG(t, 6, 6, color.NRGBA{A: 0xff}))
 
@@ -199,8 +204,6 @@ func TestArtDroppedOnReconnect(t *testing.T) {
 	}
 }
 
-// TestNowPlayingArtPanelRenders walks the art panel through its placeholder
-// and displayed branches in a full headless frame.
 func TestNowPlayingArtPanelRenders(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	goOnline(a)

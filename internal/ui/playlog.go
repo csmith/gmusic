@@ -1,42 +1,12 @@
-// Playback event logging: a compact, structured trail of what actually
-// played, derived from the same player snapshots the scrobbler and the
-// resume record consume. The player publishes state coarsely — position
-// updates coalesce into a single notification channel — so nothing here may
-// log per snapshot. Occurrences are keyed off the player's PlaySeq counter,
-// which bumps exactly once per file load that actually starts:
-//
-//   - "track playing" is logged at most once per play occurrence, and only
-//     once the track is genuinely playing — loaded, unpaused and error-free.
-//     A cued restore (the paused startup position) therefore never reports
-//     its track as played; when the user resumes, the log appears as the
-//     play it is, not as a resume. Next and Previous skips, temporary
-//     play-next tracks and replays of the same song all begin new
-//     occurrences (a new PlaySeq) and each get their own line;
-//   - "playback paused" and "playback resumed" bracket the quiet stretches
-//     of an occurrence. A pause is only reported for a track that was
-//     reported playing, so cued, never-started tracks stay silent;
-//   - "playback stopped" closes a stretch of activity when the player goes
-//     idle (a user stop or the end of the queue); it is reported only for
-//     something that actually played, and not at all when a playback
-//     failure is on display — the failure line already tells that story;
-//   - "playback failed" is logged once per occurrence when the player
-//     reports an error. The message is the player's own sanitized text —
-//     never a URL, token, credential or client-local path. A failure
-//     already on display when a new occurrence starts is not reported
-//     again: the player keeps State.Error until a load succeeds, so the
-//     error visible during the next load still belongs to the previous
-//     occurrence.
-//
-// Everything else (seeks, volume changes, prefetching, repeated snapshots)
-// is deliberately silent: the log answers "what is playing and what
-// happened to it", not "what did the engine observe".
 package ui
 
 import (
 	"chameth.com/gmusic/internal/player"
 )
 
-// playTracker folds observed player snapshots into at-most-once log events.
+// playTracker folds observed player snapshots into at-most-once log events,
+// one occurrence per player PlaySeq. Seeks, volume changes and prefetching are
+// deliberately not logged.
 // All fields are guarded by a.mu; playlogTickLocked runs on the watchPlayer
 // goroutine.
 type playTracker struct {

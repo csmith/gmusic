@@ -1,7 +1,6 @@
 package ui
 
 import (
-	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -19,7 +18,7 @@ import (
 
 // testLogger discards everything; tests assert on state, not log output.
 func testLogger() *slog.Logger {
-	return slog.New(slog.NewTextHandler(io.Discard, nil))
+	return slog.New(slog.DiscardHandler)
 }
 
 // newTestAppAt builds an App whose config lives at path and whose player is
@@ -73,7 +72,7 @@ func TestNewPrefillsFormAndPalette(t *testing.T) {
 	// colors struct paints everything with the transparent black zero
 	// color; the translucent hover/selection tints are intentional.
 	v := reflect.ValueOf(a.cols)
-	for i := 0; i < v.NumField(); i++ {
+	for i := range v.NumField() {
 		if v.Field(i).IsZero() {
 			t.Errorf("palette color %s is the zero color", v.Type().Field(i).Name)
 		}
@@ -121,11 +120,13 @@ func TestConcurrentSavesPersistFinalState(t *testing.T) {
 
 	var wg sync.WaitGroup
 	for range 8 {
-		wg.Go(func() {
-			for range 25 {
-				a.saveNow()
-			}
-		})
+		wg.Go(
+			func() {
+				for range 25 {
+					a.saveNow()
+				}
+			},
+		)
 	}
 	for v := 1; v <= 50; v++ {
 		a.mu.Lock()
@@ -154,8 +155,7 @@ func TestConcurrentSavesPersistFinalState(t *testing.T) {
 func TestSaveFailureSurfacesInUI(t *testing.T) {
 	// Put the config below a regular file: config.Save cannot create its
 	// directory and must fail.
-	dir := t.TempDir()
-	blocker := filepath.Join(dir, "blocker")
+	blocker := filepath.Join(t.TempDir(), "blocker")
 	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -168,14 +168,18 @@ func TestSaveFailureSurfacesInUI(t *testing.T) {
 
 	a := newTestAppAt(t, config.Config{Volume: 10}, filepath.Join(blocker, "config.json"))
 	a.connect(s.URL(), "alice", "")
-	waitFor(t, "online with save error surfaced", func() bool {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return a.st.conn == connOnline &&
-			a.st.creds.ServerURL == s.URL() &&
-			a.st.opErr != "" &&
-			strings.Contains(a.st.opErr, "could not save settings")
-	})
+	waitFor(
+		t,
+		"online with save error surfaced",
+		func() bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return a.st.conn == connOnline &&
+				a.st.creds.ServerURL == s.URL() &&
+				a.st.opErr != "" &&
+				strings.Contains(a.st.opErr, "could not save settings")
+		},
+	)
 }
 
 // waitFor polls fn until it returns true or the deadline passes.

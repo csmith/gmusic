@@ -8,52 +8,28 @@ import (
 	"chameth.com/gmusic/internal/player"
 )
 
-// Scrobbling follows the Subsonic/Last.fm rules:
-//
-//   - when a track actually starts playing, the server is told it is "now
-//     playing" (scrobble, submission=false) — once per play occurrence,
-//     never again for pause/resume or repeated snapshots, and never for a
-//     load that failed before starting;
-//   - once the track has been actually listened to for min(50% of its
-//     duration, four minutes), the play is recorded (scrobble,
-//     submission=true) — exactly once per play occurrence, retried with a
-//     throttle if the server rejects it while the play is still current;
-//   - only tracks longer than 30 seconds are eligible, and seeking never
-//     counts toward the threshold: only genuine forward playback does.
-//
-// Play occurrences come from the player's own PlaySeq counter, which the
-// player bumps once per file load it starts. Any change of PlaySeq between
-// two snapshots is proof a new play began — auto-advance, next/previous, a
-// restart of the same track, or an explicit replay — even when snapshots
-// were coalesced and the loading window was never observed. Pauses, seeks
-// and repeated snapshots never change PlaySeq.
-//
-// "Actual listening" is measured by comparing each snapshot's position
-// advance against the monotonic wall time since the previous snapshot:
-// position advance is credited only while the player reports playing,
-// unpaused, loaded and error-free, and only when it does not outrun the
-// elapsed wall time by more than a small tolerance. A seek therefore moves
-// the position without credit, a pause accumulates nothing (the position
-// freezes), a wake-from-sleep jump is rejected, and delayed observations of
-// genuine playback still credit the full advance.
-const (
-	// Tracks at or below this length are never scrobbled (Subsonic rule:
-	// eligible tracks are longer than 30 seconds).
-	scrobbleMinTrackSeconds = 30.0
-	// Listening threshold: min(half the track, four minutes).
-	scrobbleMaxThresholdSeconds = 4 * 60.0
-	// Slack between elapsed wall time and position advance before an
-	// observation is treated as a discontinuity (seek) instead of playback.
-	scrobbleSeekToleranceSeconds = 1.5
-	// Wait before re-attempting a failed play submission.
-	scrobbleRetryDelay = 30 * time.Second
-)
+// scrobbleMinTrackSeconds is the Subsonic eligibility rule: tracks at or below
+// this length are never scrobbled.
+const scrobbleMinTrackSeconds = 30.0
 
-// scrobbler is the App's play-tracking state machine. All fields are
-// guarded by a.mu; scrobbleTickLocked runs on watchPlayer's goroutine and
-// the submit completion callback may adjust the retry bookkeeping. tok is a
-// monotonic launch token: every play change and every submission launch
-// bumps it, so a late result can never apply to the wrong play.
+// scrobbleMaxThresholdSeconds caps the listening threshold, which is
+// otherwise half the track.
+const scrobbleMaxThresholdSeconds = 4 * 60.0
+
+// scrobbleSeekToleranceSeconds is how far position advance may outrun elapsed
+// wall time before an observation counts as a seek instead of playback.
+const scrobbleSeekToleranceSeconds = 1.5
+
+// scrobbleRetryDelay is the wait before re-attempting a failed submission.
+const scrobbleRetryDelay = 30 * time.Second
+
+// scrobbler is the App's play-tracking state machine. Each player PlaySeq is
+// one play occurrence: it announces now-playing once the track genuinely
+// plays, and submits the play once it has been listened to for the threshold.
+// Only position advance that keeps pace with wall time counts as listening.
+//
+// All fields are guarded by a.mu. tok is bumped by every play change and
+// submission launch, so a late result can never apply to the wrong play.
 type scrobbler struct {
 	seq        uint64 // player PlaySeq of the current play occurrence
 	seen       bool   // any snapshot processed since the last reset
@@ -129,14 +105,10 @@ func (a *App) scrobbleTickLocked(ps player.State) {
 	}
 	s.lastPos, s.lastAt = ps.Position, now
 
-	// Now playing: once per play occurrence, and only once the player
-	// shows the track genuinely playing — loaded (not loading), unpaused
-	// and error-free — so a load attempt that failed never announces and a
-	// Next/Previous pressed while paused does not announce the unplayed
-	// track either: the announcement waits for the resume, which starts
-	// the track's actual playback. If no session could announce
-	// (offline), the gate stays open and a later snapshot announces; a
-	// sent notice is never repeated.
+	// Now playing: once per play occurrence, and only once the track is
+	// loaded, unpaused and error-free. A failed load never announces. A skip
+	// while paused waits for the resume. Without a live session the gate stays
+	// open for a later snapshot.
 	if s.npFor != ps.PlaySeq && ps.Playing && !ps.Paused && !ps.Loading && ps.Error == "" && a.sessionOwnsQueue() {
 		s.npFor = ps.PlaySeq
 		client, gen := a.st.client, a.st.gen
@@ -199,11 +171,8 @@ func (a *App) sendScrobble(client *navidrome.Client, gen int, id string, submiss
 	a.log.Info("scrobble submitted", "track", id)
 }
 
-// sessionOwnsQueue reports whether the queue the player is running was
-// resolved by the currently live session. Scrobbles are only issued for
-// tracks the live client can actually identify; after a reconnect the old
-// queue goes silent until the user plays from the new session. Call with
-// a.mu held.
+// sessionOwnsQueue reports whether the live session resolved the player's
+// queue. Call with a.mu held.
 func (a *App) sessionOwnsQueue() bool {
 	return a.st.client != nil && a.st.playGen == a.st.gen
 }

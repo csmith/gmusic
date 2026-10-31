@@ -16,11 +16,15 @@ func TestScrobbleRetryUsesPlaybackClockBoundary(t *testing.T) {
 	a.mu.Unlock()
 	listen(clock, a, 1, 0, 1)
 	position := listenUntil(clock, a, 1, 0, 1, 150)
-	waitFor(t, "retry scheduled", func() bool {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return !a.scr.submitted && !a.scr.retryAt.IsZero()
-	})
+	waitFor(
+		t,
+		"retry scheduled",
+		func() bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return !a.scr.submitted && !a.scr.retryAt.IsZero()
+		},
+	)
 	a.mu.Lock()
 	retryAt := a.scr.retryAt
 	a.mu.Unlock()

@@ -1,7 +1,3 @@
-// Frame-goroutine input handling that extends the core event pump in
-// ui.go: the Space play/pause shortcut, the track table's accelerated
-// wheel scrolling, and the table rows' click routing (play everywhere,
-// loved/rating edits on the heart and star controls).
 package ui
 
 import (
@@ -22,19 +18,12 @@ import (
 const wheelNotchUnits = 10
 
 // tableScrollState is the track table's wheel-scroll interceptor tag. It
-// carries no state: ScrollBy keeps the list position normalized.
+// has no state: ScrollBy keeps the list position normalized.
 type tableScrollState struct{}
 
-// handleSpaceKey toggles transport play/pause on Space — the keyboard
-// equivalent of the transport bar's pause button.
-//
-// The filter is global, so the guards are what keep the shortcut from
-// firing while text is being entered, while the search overlay is up, or
-// while the connection form covers the app: typed characters reach gio
-// editors through the separate edit-event path (never through this key
-// event), so consuming the raw Space keystroke loses no text — the guards
-// only stop the transport action. Modifiers are not matched
-// (Ctrl/Alt/Shift+Space are left alone).
+// handleSpaceKey toggles play/pause on Space. The filter is global, so the
+// guards keep it from firing while text is entered or an overlay is up; typed
+// characters reach editors through the separate edit-event path.
 func (a *App) handleSpaceKey(gtx layout.Context) {
 	for {
 		ev, ok := gtx.Event(key.Filter{Name: key.NameSpace})
@@ -78,14 +67,16 @@ func (a *App) handleTableWheel(gtx layout.Context) {
 		return
 	}
 	for {
-		ev, ok := gtx.Event(pointer.Filter{
-			Target: &a.w.tableWheel,
-			Kinds:  pointer.Scroll,
-			// Unbounded range: every wheel unit is claimed here, leaving
-			// none for the list's built-in fixed-step handling.
-			ScrollX: pointer.ScrollRange{Min: -math.MaxInt, Max: math.MaxInt},
-			ScrollY: pointer.ScrollRange{Min: -math.MaxInt, Max: math.MaxInt},
-		})
+		ev, ok := gtx.Event(
+			pointer.Filter{
+				Target: &a.w.tableWheel,
+				Kinds:  pointer.Scroll,
+				// Unbounded range: every wheel unit is claimed here, leaving
+				// none for the list's built-in fixed-step handling.
+				ScrollX: pointer.ScrollRange{Min: -math.MaxInt, Max: math.MaxInt},
+				ScrollY: pointer.ScrollRange{Min: -math.MaxInt, Max: math.MaxInt},
+			},
+		)
 		if !ok {
 			return
 		}

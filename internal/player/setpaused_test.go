@@ -5,10 +5,8 @@ import (
 	"testing"
 )
 
-// Media keys must be idempotent, unlike the transport's toggle: Pause set
-// twice must stay paused (one engine command), and SetPaused(false) on a
-// paused player must resume it.
 func TestSetPausedPausesIdempotentlyAndResumes(t *testing.T) {
+	// Media keys must be idempotent, unlike the transport's toggle.
 	env := newTestPlayer(t, nil)
 	if err := env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0); err != nil {
 		t.Fatalf("Play: %v", err)
@@ -49,9 +47,8 @@ func TestSetPausedPausesIdempotentlyAndResumes(t *testing.T) {
 	}
 }
 
-// SetPaused on an idle player must be a no-op: it must not send commands
-// and must not conjure playback from a retained queue.
 func TestSetPausedIdleIsNoop(t *testing.T) {
+	// It must not conjure playback from a retained queue.
 	env := newTestPlayer(t, nil)
 	if err := env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0); err != nil {
 		t.Fatalf("Play: %v", err)

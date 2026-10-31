@@ -1,24 +1,3 @@
-// Temporary play-next queueing: the track table's per-row Queue action and
-// the search overlay's Queue button append tracks to the player's temporary
-// FIFO run (player.PlayNext) without disturbing the source queue — once the
-// run drains, the source continues at its preserved cursor. Stream URLs are
-// resolved once per track through the session cache, exactly like playFrom,
-// and the tracks' metadata joins the session index so album art, the
-// transport bar's heart/stars and edits treat temporary tracks like any
-// other (playlists refetched later merge over the index, so the entries
-// survive until the session ends).
-//
-// Appends are serialized onto one pump goroutine (pnCh) so rapid clicks
-// reach the player in click order, and each handover carries the connection
-// generation it was resolved under plus the app's play handover counter at
-// click time: a reconnect drops it wholesale, and a Play or Cue that
-// intervened after the click rejects it, so a stale temporary track can
-// never follow a programme it was not queued for. The staleness checks and
-// the handover itself run under handoverMu — the same critical section the
-// Play/Cue handovers use — so the checks are effective rather than a
-// check-to-use race. Nothing about the run is persisted — it lives in the
-// player engine only, and the resume record skips it while it is active
-// (see resume.go).
 package ui
 
 import (

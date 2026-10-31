@@ -58,7 +58,7 @@ func readHead(resp *http.Response) []byte {
 // file is atomically in place.
 func (d *downloader) fetch(ctx context.Context, rawURL, key string) error {
 	var lastErr error
-	for attempt := 0; attempt < d.attempts; attempt++ {
+	for attempt := range d.attempts {
 		if attempt > 0 {
 			delay := d.backoff << (attempt - 1)
 			if delay > d.backoffMax || delay <= 0 {
@@ -76,8 +76,7 @@ func (d *downloader) fetch(ctx context.Context, rawURL, key string) error {
 		if err == nil {
 			return nil
 		}
-		var trans transientError
-		if !errors.As(err, &trans) {
+		if _, ok := errors.AsType[transientError](err); !ok {
 			return err
 		}
 		if ctx.Err() != nil {
@@ -132,10 +131,7 @@ func (d *downloader) fetchOnce(ctx context.Context, rawURL, key string) error {
 	// Any JSON head is rejected — real audio never begins with '{' — so a
 	// truncated read can never misclassify a response as audio. Only the
 	// parsed server message is used; the raw body is never echoed.
-	tmpPath, err := d.cache.newTmpFile(key)
-	if err != nil {
-		return err
-	}
+	tmpPath := d.cache.newTmpFile(key)
 	// The .part file must exist before the first blocking body read so a
 	// stalled download is visible in the tmp dir (and cleaned by Close).
 	f, err := os.OpenFile(tmpPath, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)

@@ -4,10 +4,7 @@ package media
 
 import "log/slog"
 
-// MPRIS is a freedesktop/Linux facility; elsewhere the server is inert and
-// the app builds unchanged. Everything still compiles so the UI wiring has
-// one cross-platform API.
-
+// dbusService is inert off Linux, where there is no MPRIS.
 type dbusService struct{}
 
 // newService returns nil: Server then no-ops on every method.

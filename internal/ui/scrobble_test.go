@@ -48,12 +48,19 @@ func newScrobbleApp(t *testing.T) (*App, *fakeServer, *scrobbleClock) {
 	)
 	a := newTestApp(t, config.Config{})
 	a.connect(s.URL(), "alice", "")
-	waitFor(t, "connected with tracks loaded", func() bool {
-		return stateOf(a, func(st *state) bool {
-			return st.conn == connOnline &&
-				equalStrings(trackIDs(st.tracks), []string{"t1", "t2"})
-		})
-	})
+	waitFor(
+		t,
+		"connected with tracks loaded",
+		func() bool {
+			return stateOf(
+				a,
+				func(st *state) bool {
+					return st.conn == connOnline &&
+						equalStrings(trackIDs(st.tracks), []string{"t1", "t2"})
+				},
+			)
+		},
+	)
 	clk := &scrobbleClock{now: time.Now()}
 	a.mu.Lock()
 	a.st.playGen = a.st.gen
@@ -75,27 +82,28 @@ func scrobbleQueue() []player.Track {
 // would observe it — returning the accumulated listening time.
 func listen(clk *scrobbleClock, a *App, seq uint64, index int, pos float64) float64 {
 	clk.Advance(time.Second)
-	a.scrobbleTick(player.State{
-		Queue: scrobbleQueue(), Index: index, Playing: true,
-		Position: pos, Duration: 300, PlaySeq: seq,
-	})
+	a.scrobbleTick(
+		player.State{
+			Queue: scrobbleQueue(), Index: index, Playing: true,
+			Position: pos, Duration: 300, PlaySeq: seq,
+		},
+	)
 	return listenedOf(a)
 }
 
 // listenDur is listen with a custom mpv-reported duration.
-func listenDur(clk *scrobbleClock, a *App, seq uint64, queue []player.Track, pos, duration float64) float64 {
+func listenDur(clk *scrobbleClock, a *App, seq uint64, queue []player.Track, pos, duration float64) {
 	clk.Advance(time.Second)
-	a.scrobbleTick(player.State{
-		Queue: queue, Index: 0, Playing: true,
-		Position: pos, Duration: duration, PlaySeq: seq,
-	})
-	return listenedOf(a)
+	a.scrobbleTick(
+		player.State{
+			Queue: queue, Index: 0, Playing: true,
+			Position: pos, Duration: duration, PlaySeq: seq,
+		},
+	)
 }
 
-// listenUntil listens second by second from pos+1 until the scrobbler has
-// accumulated at least target seconds of listening, returning the position
-// reached. It fails the test if the target is not met within 10 minutes of
-// simulated playback.
+// listenUntil listens second by second until target seconds are credited
+// (capped at 10 simulated minutes) and returns the position reached.
 func listenUntil(clk *scrobbleClock, a *App, seq uint64, index int, pos, target float64) float64 {
 	for i := 0; i < 600 && listenedOf(a) < target; i++ {
 		pos++
@@ -110,12 +118,9 @@ func listenedOf(a *App) float64 {
 	return a.scr.listened
 }
 
-// TestScrobbleRequestsUsePostedForm asserts the wire contract end to end
-// through the fake server: both scrobble flavours must be HTTP POSTs with
-// auth and parameters form-encoded in the body and an empty URL query —
-// the fake server counts any violation, and reads ids from the body, so a
-// client regression to GET fails the log assertions below too.
 func TestScrobbleRequestsUsePostedForm(t *testing.T) {
+	// The fake server counts any non-POST or URL-query request and reads ids from
+	// the body, so a regression to GET also fails the log assertions.
 	a, s, clk := newScrobbleApp(t)
 
 	listen(clk, a, 1, 0, 1)
@@ -148,10 +153,6 @@ func TestScrobbleThresholdTable(t *testing.T) {
 	}
 }
 
-// TestScrobbleNowPlayingOnStartThenSubmissionOnce covers the full happy
-// path: now-playing fires once when the track genuinely plays (not while it
-// is still loading), the play is submitted exactly once at the listening
-// threshold, and repeated snapshots of either state stay silent.
 func TestScrobbleNowPlayingOnStartThenSubmissionOnce(t *testing.T) {
 	a, s, clk := newScrobbleApp(t)
 
@@ -167,15 +168,23 @@ func TestScrobbleNowPlayingOnStartThenSubmissionOnce(t *testing.T) {
 
 	// Playing starts: the first playing snapshot announces once.
 	listen(clk, a, 1, 0, 1)
-	waitFor(t, "now-playing sent on playback start", func() bool {
-		return s.npRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"now-playing sent on playback start",
+		func() bool {
+			return s.npRequests.Load() == 1
+		},
+	)
 
 	// Playing on: at 150 s (50% of 300 s) the play is submitted once.
 	listenUntil(clk, a, 1, 0, 1, 150)
-	waitFor(t, "play submitted at threshold", func() bool {
-		return s.subRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"play submitted at threshold",
+		func() bool {
+			return s.subRequests.Load() == 1
+		},
+	)
 
 	// More listening never resubmits the same play.
 	for pos := 151.0; pos <= 160; pos++ {
@@ -183,8 +192,11 @@ func TestScrobbleNowPlayingOnStartThenSubmissionOnce(t *testing.T) {
 	}
 	time.Sleep(20 * time.Millisecond)
 	if s.subRequests.Load() != 1 || s.npRequests.Load() != 1 {
-		t.Errorf("requests after continued listening: np=%d sub=%d, want 1/1",
-			s.npRequests.Load(), s.subRequests.Load())
+		t.Errorf(
+			"requests after continued listening: np=%d sub=%d, want 1/1",
+			s.npRequests.Load(),
+			s.subRequests.Load(),
+		)
 	}
 
 	log := s.scrobbleLog()
@@ -195,9 +207,6 @@ func TestScrobbleNowPlayingOnStartThenSubmissionOnce(t *testing.T) {
 	}
 }
 
-// TestScrobblePauseResumeIsOnePlay covers the pause/resume rules: pausing
-// earns no listening credit, and resuming neither re-announces now-playing
-// nor duplicates the submission.
 func TestScrobblePauseResumeIsOnePlay(t *testing.T) {
 	a, s, clk := newScrobbleApp(t)
 
@@ -207,39 +216,45 @@ func TestScrobblePauseResumeIsOnePlay(t *testing.T) {
 
 	// Paused: the position is frozen; many snapshots over further wall
 	// time must not change the credit or fire anything.
-	for i := 0; i < 25; i++ {
+	for range 25 {
 		clk.Advance(time.Second)
-		a.scrobbleTick(player.State{
-			Queue: scrobbleQueue(), Index: 0, Playing: true, Paused: true,
-			Position: 60, Duration: 300, PlaySeq: 1,
-		})
+		a.scrobbleTick(
+			player.State{
+				Queue: scrobbleQueue(), Index: 0, Playing: true, Paused: true,
+				Position: 60, Duration: 300, PlaySeq: 1,
+			},
+		)
 	}
 	if got := listenedOf(a); got != 60 {
 		t.Errorf("listened after paused snapshots = %v, want 60", got)
 	}
 	if s.npRequests.Load() != 1 || s.subRequests.Load() != 0 {
-		t.Errorf("requests across pause: np=%d sub=%d, want 1/0",
-			s.npRequests.Load(), s.subRequests.Load())
+		t.Errorf(
+			"requests across pause: np=%d sub=%d, want 1/0",
+			s.npRequests.Load(),
+			s.subRequests.Load(),
+		)
 	}
 
 	// Resume: listening continues; no second now-playing, and the single
 	// submission arrives at the threshold.
 	listenUntil(clk, a, 1, 0, 60, 150)
-	waitFor(t, "submission after resume", func() bool {
-		return s.subRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"submission after resume",
+		func() bool {
+			return s.subRequests.Load() == 1
+		},
+	)
 	time.Sleep(20 * time.Millisecond)
 	if s.npRequests.Load() != 1 {
 		t.Errorf("now-playing after resume = %d, want 1 (resume is not a new play)", s.npRequests.Load())
 	}
 }
 
-// TestScrobbleNoAnnounceWhilePausedOnNewTrack covers the skip-while-paused
-// path: Next pressed while paused keeps the player paused on the new track,
-// and a paused track has not actually started playing — the now-playing
-// announcement must wait for the resume, then fire exactly once for the
-// track that finally plays.
 func TestScrobbleNoAnnounceWhilePausedOnNewTrack(t *testing.T) {
+	// Next while paused keeps the player paused on the new track, which has not
+	// started playing yet.
 	a, s, clk := newScrobbleApp(t)
 
 	// Track 1 genuinely plays and is announced.
@@ -249,12 +264,14 @@ func TestScrobbleNoAnnounceWhilePausedOnNewTrack(t *testing.T) {
 	// Next while paused: PlaySeq moves to 2 but the player stays paused at
 	// position 0. Many paused snapshots over real wall time must not
 	// announce the unplayed track.
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		clk.Advance(time.Second)
-		a.scrobbleTick(player.State{
-			Queue: scrobbleQueue(), Index: 1, Playing: true, Paused: true,
-			Position: 0, Duration: 300, PlaySeq: 2,
-		})
+		a.scrobbleTick(
+			player.State{
+				Queue: scrobbleQueue(), Index: 1, Playing: true, Paused: true,
+				Position: 0, Duration: 300, PlaySeq: 2,
+			},
+		)
 	}
 	time.Sleep(20 * time.Millisecond)
 	if got := s.npRequests.Load(); got != 1 {
@@ -263,9 +280,13 @@ func TestScrobbleNoAnnounceWhilePausedOnNewTrack(t *testing.T) {
 
 	// Resume: track 2 actually starts playing now — announced exactly once.
 	listen(clk, a, 2, 1, 1)
-	waitFor(t, "now-playing for track 2 after resume", func() bool {
-		return s.npRequests.Load() == 2
-	})
+	waitFor(
+		t,
+		"now-playing for track 2 after resume",
+		func() bool {
+			return s.npRequests.Load() == 2
+		},
+	)
 	time.Sleep(20 * time.Millisecond)
 	if got := s.npRequests.Load(); got != 2 {
 		t.Errorf("now-playing after resume = %d, want 2 (no duplicate)", got)
@@ -275,10 +296,9 @@ func TestScrobbleNoAnnounceWhilePausedOnNewTrack(t *testing.T) {
 	}
 }
 
-// TestScrobbleAutoAdvanceWithCoalescedLoading proves the PlaySeq identity:
-// the loading window of track 2 is never observed, yet its start is
-// detected, announced once, and credited from zero.
 func TestScrobbleAutoAdvanceWithCoalescedLoading(t *testing.T) {
+	// Track 2's loading window is never observed, yet the PlaySeq change still
+	// detects its start.
 	a, s, clk := newScrobbleApp(t)
 
 	// Track 1 plays for a while (no submission yet: 100 s < 150 s).
@@ -289,13 +309,19 @@ func TestScrobbleAutoAdvanceWithCoalescedLoading(t *testing.T) {
 	// window was coalesced away, but the new PlaySeq proves a new play
 	// began: now-playing fires for track 2 and the credit restarts at
 	// zero (the unobserved 3 s cannot be attributed).
-	waitFor(t, "now-playing for track 2", func() bool {
-		a.scrobbleTick(player.State{
-			Queue: scrobbleQueue(), Index: 1, Playing: true,
-			Position: 3, Duration: 300, PlaySeq: 2,
-		})
-		return s.npRequests.Load() == 2
-	})
+	waitFor(
+		t,
+		"now-playing for track 2",
+		func() bool {
+			a.scrobbleTick(
+				player.State{
+					Queue: scrobbleQueue(), Index: 1, Playing: true,
+					Position: 3, Duration: 300, PlaySeq: 2,
+				},
+			)
+			return s.npRequests.Load() == 2
+		},
+	)
 	if got := listenedOf(a); got != 0 {
 		t.Errorf("listened after auto-advance = %v, want 0 (credit reset to the new track)", got)
 	}
@@ -311,9 +337,6 @@ func TestScrobbleAutoAdvanceWithCoalescedLoading(t *testing.T) {
 	}
 }
 
-// TestScrobbleReplaySameTrackIsNewPlay covers an explicit replay of the
-// track already playing (same queue, same index): the new PlaySeq starts a
-// fresh play with its own now-playing and its own single submission.
 func TestScrobbleReplaySameTrackIsNewPlay(t *testing.T) {
 	a, s, clk := newScrobbleApp(t)
 
@@ -336,9 +359,6 @@ func TestScrobbleReplaySameTrackIsNewPlay(t *testing.T) {
 	waitFor(t, "second submission", func() bool { return s.subRequests.Load() == 2 })
 }
 
-// TestScrobbleSeeksEarnNoCredit covers both seek directions: a forward seek
-// past the threshold must not submit, and neither direction changes the
-// play identity or re-announces now-playing.
 func TestScrobbleSeeksEarnNoCredit(t *testing.T) {
 	a, s, clk := newScrobbleApp(t)
 
@@ -349,10 +369,12 @@ func TestScrobbleSeeksEarnNoCredit(t *testing.T) {
 	// Forward seek from 100 s to 290 s: the position jumps far past the
 	// elapsed wall time, so it earns nothing.
 	clk.Advance(time.Second)
-	a.scrobbleTick(player.State{
-		Queue: scrobbleQueue(), Index: 0, Playing: true,
-		Position: 290, Duration: 300, PlaySeq: 1,
-	})
+	a.scrobbleTick(
+		player.State{
+			Queue: scrobbleQueue(), Index: 0, Playing: true,
+			Position: 290, Duration: 300, PlaySeq: 1,
+		},
+	)
 	if got := listenedOf(a); got != 100 {
 		t.Errorf("listened after forward seek = %v, want 100", got)
 	}
@@ -368,10 +390,12 @@ func TestScrobbleSeeksEarnNoCredit(t *testing.T) {
 
 	// Backward seek: no credit, no identity change.
 	clk.Advance(time.Second)
-	a.scrobbleTick(player.State{
-		Queue: scrobbleQueue(), Index: 0, Playing: true,
-		Position: 50, Duration: 300, PlaySeq: 1,
-	})
+	a.scrobbleTick(
+		player.State{
+			Queue: scrobbleQueue(), Index: 0, Playing: true,
+			Position: 50, Duration: 300, PlaySeq: 1,
+		},
+	)
 	if got := listenedOf(a); got != 110 {
 		t.Errorf("listened after backward seek = %v, want 110", got)
 	}
@@ -382,15 +406,15 @@ func TestScrobbleSeeksEarnNoCredit(t *testing.T) {
 	// Listening from 50 s: 40 more seconds of real playback reaches 150 s
 	// and submits exactly once.
 	listenUntil(clk, a, 1, 0, 50, 150)
-	waitFor(t, "submission from genuine listening", func() bool {
-		return s.subRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"submission from genuine listening",
+		func() bool {
+			return s.subRequests.Load() == 1
+		},
+	)
 }
 
-// TestScrobbleDelayedObservationsCreditPlayback proves the wall-time
-// comparison: a delayed observation of genuine playback credits the full
-// advance, a discontinuity earns nothing, and a paused gap is never
-// credited.
 func TestScrobbleDelayedObservationsCreditPlayback(t *testing.T) {
 	a, s, clk := newScrobbleApp(t)
 
@@ -405,10 +429,12 @@ func TestScrobbleDelayedObservationsCreditPlayback(t *testing.T) {
 	// One second later the position has jumped to 75 s: a seek (45 s of
 	// advance over ~1 s of wall time) earns nothing.
 	clk.Advance(time.Second)
-	a.scrobbleTick(player.State{
-		Queue: scrobbleQueue(), Index: 0, Playing: true,
-		Position: 75, Duration: 300, PlaySeq: 1,
-	})
+	a.scrobbleTick(
+		player.State{
+			Queue: scrobbleQueue(), Index: 0, Playing: true,
+			Position: 75, Duration: 300, PlaySeq: 1,
+		},
+	)
 	if got := listenedOf(a); got != 30 {
 		t.Errorf("listened after seek-like jump = %v, want 30", got)
 	}
@@ -416,26 +442,30 @@ func TestScrobbleDelayedObservationsCreditPlayback(t *testing.T) {
 	// A 60 s gap with no snapshots and no position movement (suspended or
 	// paused) is not credited either.
 	clk.Advance(60 * time.Second)
-	a.scrobbleTick(player.State{
-		Queue: scrobbleQueue(), Index: 0, Playing: true,
-		Position: 75, Duration: 300, PlaySeq: 1,
-	})
+	a.scrobbleTick(
+		player.State{
+			Queue: scrobbleQueue(), Index: 0, Playing: true,
+			Position: 75, Duration: 300, PlaySeq: 1,
+		},
+	)
 	if got := listenedOf(a); got != 30 {
 		t.Errorf("listened after silent gap = %v, want 30", got)
 	}
 
 	// Real playback continues at 1 s per snapshot and reaches the threshold.
 	listenUntil(clk, a, 1, 0, 75, 150)
-	waitFor(t, "submission after delayed-credit listening", func() bool {
-		return s.subRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"submission after delayed-credit listening",
+		func() bool {
+			return s.subRequests.Load() == 1
+		},
+	)
 }
 
-// TestScrobbleEligibilityRules checks the Subsonic eligibility rule (only
-// tracks longer than 30 seconds) and the duration sources: the player's
-// reported duration wins, queue metadata is the fallback, and an unknown
-// duration never submits — while now-playing is sent regardless.
 func TestScrobbleEligibilityRules(t *testing.T) {
+	// The player's reported duration wins over queue metadata; an unknown
+	// duration never submits.
 	a, s, clk := newScrobbleApp(t)
 
 	// A track of exactly 30 s is not eligible, but its start is announced.
@@ -462,18 +492,26 @@ func TestScrobbleEligibilityRules(t *testing.T) {
 		t.Error("31-second track submitted before 15.5 s of listening")
 	}
 	listenDur(clk, a, 2, short, 17, 31)
-	waitFor(t, "31-second track submitted at 15.5+ s listened", func() bool {
-		return s.subRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"31-second track submitted at 15.5+ s listened",
+		func() bool {
+			return s.subRequests.Load() == 1
+		},
+	)
 
 	// Unknown duration anywhere: listening accumulates but nothing
 	// submits. The player-reported duration (31) is what made the
 	// previous play eligible; here neither source knows better.
 	mystery := []player.Track{{ID: "tm", Title: "Mystery"}}
 	a.scrobbleTick(player.State{Queue: mystery, Index: 0, Playing: true, Position: 1, PlaySeq: 3})
-	waitFor(t, "now-playing for unknown-duration track", func() bool {
-		return s.npRequests.Load() == 3
-	})
+	waitFor(
+		t,
+		"now-playing for unknown-duration track",
+		func() bool {
+			return s.npRequests.Load() == 3
+		},
+	)
 	for pos := 2.0; pos <= 200; pos++ {
 		listenDur(clk, a, 3, mystery, pos, 0)
 	}
@@ -483,9 +521,6 @@ func TestScrobbleEligibilityRules(t *testing.T) {
 	}
 }
 
-// TestScrobbleSubmissionRetriesAfterFailure covers the failure behaviour of
-// the recorded play: a rejected submission is retried while the play is
-// still current and succeeds exactly once overall.
 func TestScrobbleSubmissionRetriesAfterFailure(t *testing.T) {
 	a, s, clk := newScrobbleApp(t)
 	a.mu.Lock()
@@ -503,18 +538,26 @@ func TestScrobbleSubmissionRetriesAfterFailure(t *testing.T) {
 	gate <- false
 
 	// The failure handler reopens the submission; the next tick retries.
-	waitFor(t, "retry scheduled", func() bool {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return !a.scr.submitted && !a.scr.retryAt.IsZero()
-	})
+	waitFor(
+		t,
+		"retry scheduled",
+		func() bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return !a.scr.submitted && !a.scr.retryAt.IsZero()
+		},
+	)
 	listen(clk, a, 1, 0, 151)
 	waitFor(t, "retried submission", func() bool { return s.subRequests.Load() == 2 })
-	waitFor(t, "retry accepted", func() bool {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return a.scr.submitted && a.scr.retryAt.IsZero()
-	})
+	waitFor(
+		t,
+		"retry accepted",
+		func() bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return a.scr.submitted && a.scr.retryAt.IsZero()
+		},
+	)
 
 	// Success is final for this play: no more requests.
 	listen(clk, a, 1, 0, 152)
@@ -525,10 +568,8 @@ func TestScrobbleSubmissionRetriesAfterFailure(t *testing.T) {
 	}
 }
 
-// TestScrobbleNowPlayingFailureDoesNotRetry checks that a failed now-playing
-// notice is logged and abandoned (it would be stale by the time a retry
-// could run) without blocking the eventual play submission.
 func TestScrobbleNowPlayingFailureDoesNotRetry(t *testing.T) {
+	// A retried now-playing notice would be stale by the time it ran.
 	a, s, clk := newScrobbleApp(t)
 	s.setFailNowPlaying(true)
 
@@ -545,14 +586,15 @@ func TestScrobbleNowPlayingFailureDoesNotRetry(t *testing.T) {
 
 	// The play itself still submits at the threshold.
 	listenUntil(clk, a, 1, 0, 20, 150)
-	waitFor(t, "submission despite failed notice", func() bool {
-		return s.subRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"submission despite failed notice",
+		func() bool {
+			return s.subRequests.Load() == 1
+		},
+	)
 }
 
-// TestScrobbleStaleResultsDropped checks the race handling: a submission
-// whose play has already been replaced by a newer one is dropped wholesale
-// and cannot wedge the newer play's bookkeeping.
 func TestScrobbleStaleResultsDropped(t *testing.T) {
 	a, s, clk := newScrobbleApp(t)
 
@@ -581,10 +623,6 @@ func TestScrobbleStaleResultsDropped(t *testing.T) {
 	waitFor(t, "play 2 submission", func() bool { return s.subRequests.Load() == 2 })
 }
 
-// TestScrobbleSilentForStaleSession checks the generation gate: a queue
-// resolved by an older session (or a client that is gone) neither announces
-// nor submits, and an in-flight result arriving after a reconnect is
-// dropped without scheduling a retry.
 func TestScrobbleSilentForStaleSession(t *testing.T) {
 	a, s, clk := newScrobbleApp(t)
 
@@ -597,8 +635,11 @@ func TestScrobbleSilentForStaleSession(t *testing.T) {
 	listenUntil(clk, a, 1, 0, 1, 200)
 	time.Sleep(30 * time.Millisecond)
 	if s.npRequests.Load() != 0 || s.subRequests.Load() != 0 {
-		t.Fatalf("stale session produced scrobble requests: np=%d sub=%d",
-			s.npRequests.Load(), s.subRequests.Load())
+		t.Fatalf(
+			"stale session produced scrobble requests: np=%d sub=%d",
+			s.npRequests.Load(),
+			s.subRequests.Load(),
+		)
 	}
 
 	// A play handed over by the new session scrobbles normally again.
@@ -607,9 +648,13 @@ func TestScrobbleSilentForStaleSession(t *testing.T) {
 	a.mu.Unlock()
 	gate := s.queueScrobbleResponse()
 	listen(clk, a, 1, 0, 1)
-	waitFor(t, "now-playing after session owns queue", func() bool {
-		return s.npRequests.Load() == 1
-	})
+	waitFor(
+		t,
+		"now-playing after session owns queue",
+		func() bool {
+			return s.npRequests.Load() == 1
+		},
+	)
 	listenUntil(clk, a, 1, 0, 1, 150)
 	waitFor(t, "submission parked", func() bool { return s.subRequests.Load() == 1 })
 
@@ -631,10 +676,6 @@ func TestScrobbleSilentForStaleSession(t *testing.T) {
 	}
 }
 
-// TestScrobbleSubmissionThrottledAfterFailure checks that the retry wait is
-// honored: after a rejected submission, ticks do not relaunch it until the
-// throttle expires, and a stopped play stops accumulating without losing
-// its earned retry.
 func TestScrobbleSubmissionThrottledAfterFailure(t *testing.T) {
 	a, s, clk := newScrobbleApp(t)
 	s.setFailSubmission(true)
@@ -644,11 +685,15 @@ func TestScrobbleSubmissionThrottledAfterFailure(t *testing.T) {
 
 	listen(clk, a, 1, 0, 1)
 	listenUntil(clk, a, 1, 0, 1, 150)
-	waitFor(t, "failed submission scheduled a retry", func() bool {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return !a.scr.submitted && !a.scr.retryAt.IsZero()
-	})
+	waitFor(
+		t,
+		"failed submission scheduled a retry",
+		func() bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return !a.scr.submitted && !a.scr.retryAt.IsZero()
+		},
+	)
 
 	// Ticks while throttled relaunch nothing.
 	listenUntil(clk, a, 1, 0, 150, 160)
@@ -659,7 +704,7 @@ func TestScrobbleSubmissionThrottledAfterFailure(t *testing.T) {
 
 	// Stopping the player freezes the play: no credit, no requests, and
 	// the earned retry stays armed for when playback resumes.
-	for i := 0; i < 10; i++ {
+	for range 10 {
 		clk.Advance(time.Second)
 		a.scrobbleTick(player.State{Queue: scrobbleQueue(), Index: 0, PlaySeq: 1})
 	}
@@ -667,14 +712,14 @@ func TestScrobbleSubmissionThrottledAfterFailure(t *testing.T) {
 		t.Errorf("listened after stopped snapshots = %v, want 160", got)
 	}
 	if s.subRequests.Load() != 1 || s.npRequests.Load() != 1 {
-		t.Errorf("requests after stop: np=%d sub=%d, want 1/1",
-			s.npRequests.Load(), s.subRequests.Load())
+		t.Errorf(
+			"requests after stop: np=%d sub=%d, want 1/1",
+			s.npRequests.Load(),
+			s.subRequests.Load(),
+		)
 	}
 }
 
-// A temporary play-next track scrobbles like any other: the now-playing
-// notice and the submission carry the temporary track's server ID, read
-// through State.Current().
 func TestScrobbleCoversPlayNextTempTracks(t *testing.T) {
 	a, s, clk := newScrobbleApp(t)
 

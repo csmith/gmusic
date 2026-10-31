@@ -57,10 +57,6 @@ func resumeConfig(serverURL, username, playlistID string, index int, trackID str
 	}
 }
 
-// The full restore path: a config saved on account alice with playlist "a"
-// paused on its second track at 42s must, after the startup connect, select
-// that playlist (wherever it now sits in the sidebar) and hand the queue to
-// the player cued at the saved index and position — without playing.
 func TestResumeCuesSavedTrackAtSavedPosition(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(
@@ -75,19 +71,29 @@ func TestResumeCuesSavedTrackAtSavedPosition(t *testing.T) {
 	sink.install(a)
 
 	a.connect(s.URL(), "alice", "")
-	waitFor(t, "resume playlist selected and cued", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.selectedID == "a" && s.playPlaylist == "a" &&
-				equalStrings(trackIDs(s.tracks), []string{"t1", "t2", "t3"})
-		}) && len(sink.recorded()) == 1
-	})
+	waitFor(
+		t,
+		"resume playlist selected and cued",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.selectedID == "a" && s.playPlaylist == "a" &&
+						equalStrings(trackIDs(s.tracks), []string{"t1", "t2", "t3"})
+				},
+			) && len(sink.recorded()) == 1
+		},
+	)
 	rec := sink.recorded()[0]
 	if !equalStrings(rec.ids, []string{"t1", "t2", "t3"}) || rec.index != 1 || rec.pos != 42 {
 		t.Errorf("cue = %+v, want index 1 pos 42 of [t1 t2 t3]", rec)
 	}
-	if !stateOf(a, func(s *state) bool {
-		return s.playGen == s.gen && a.resumePending == nil
-	}) {
+	if !stateOf(
+		a,
+		func(s *state) bool {
+			return s.playGen == s.gen && a.resumePending == nil
+		},
+	) {
 		t.Error("cued queue must belong to the live session and consume the pending record")
 	}
 	// Nothing may have been asked to start playing: the cue path never
@@ -97,10 +103,9 @@ func TestResumeCuesSavedTrackAtSavedPosition(t *testing.T) {
 	}
 }
 
-// A server-side reorder that moved the saved song away from its saved index
-// must reset the restore to the playlist start — never resume a different
-// song at the stale position.
 func TestResumeMismatchedTrackResetsToPlaylistStart(t *testing.T) {
+	// A server-side reorder moved the saved song; resuming a different song at
+	// the stale position would be wrong.
 	s := startFakeServer(t)
 	s.setLibrary(
 		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
@@ -115,19 +120,24 @@ func TestResumeMismatchedTrackResetsToPlaylistStart(t *testing.T) {
 	sink.install(a)
 
 	a.connect(s.URL(), "alice", "")
-	waitFor(t, "resume playlist selected", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.selectedID == "a" && equalStrings(trackIDs(s.tracks), []string{"t1", "t4", "t2"})
-		}) && len(sink.recorded()) == 1
-	})
+	waitFor(
+		t,
+		"resume playlist selected",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.selectedID == "a" && equalStrings(trackIDs(s.tracks), []string{"t1", "t4", "t2"})
+				},
+			) && len(sink.recorded()) == 1
+		},
+	)
 	rec := sink.recorded()[0]
 	if rec.index != 0 || rec.pos != 0 {
 		t.Errorf("cue = index %d pos %v, want reset to index 0 pos 0", rec.index, rec.pos)
 	}
 }
 
-// A record whose playlist no longer exists restores nothing: the session
-// starts on the first playlist and the stale record is dropped.
 func TestResumeVanishedPlaylistRestoresNothing(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(
@@ -140,9 +150,13 @@ func TestResumeVanishedPlaylistRestoresNothing(t *testing.T) {
 	sink.install(a)
 
 	a.connect(s.URL(), "alice", "")
-	waitFor(t, "default selection", func() bool {
-		return stateOf(a, func(s *state) bool { return s.selectedID == "a" && !s.tracksLoading })
-	})
+	waitFor(
+		t,
+		"default selection",
+		func() bool {
+			return stateOf(a, func(s *state) bool { return s.selectedID == "a" && !s.tracksLoading })
+		},
+	)
 	if cues := sink.recorded(); len(cues) != 0 {
 		t.Errorf("cue recorded for vanished playlist: %+v", cues)
 	}
@@ -151,10 +165,8 @@ func TestResumeVanishedPlaylistRestoresNothing(t *testing.T) {
 	}
 }
 
-// The record is scoped to its account: a record saved for bob must do
-// nothing in alice's session (which keeps it for a later bob reconnect),
-// and bob's reconnect must then restore it.
 func TestResumeScopedToAccount(t *testing.T) {
+	// alice's session keeps bob's record for a later bob reconnect.
 	s := startFakeServer(t)
 	s.setLibrary(
 		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
@@ -166,9 +178,13 @@ func TestResumeScopedToAccount(t *testing.T) {
 	sink.install(a)
 
 	a.connect(s.URL(), "alice", "")
-	waitFor(t, "alice's session loaded", func() bool {
-		return stateOf(a, func(s *state) bool { return s.selectedID == "a" && !s.tracksLoading })
-	})
+	waitFor(
+		t,
+		"alice's session loaded",
+		func() bool {
+			return stateOf(a, func(s *state) bool { return s.selectedID == "a" && !s.tracksLoading })
+		},
+	)
 	if cues := sink.recorded(); len(cues) != 0 {
 		t.Fatalf("bob's record restored inside alice's session: %+v", cues)
 	}
@@ -182,19 +198,24 @@ func TestResumeScopedToAccount(t *testing.T) {
 	a.settingsOpen = true
 	a.mu.Unlock()
 	a.connect(s.URL(), "bob", "")
-	waitFor(t, "bob's session cued", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.gen == 2 && s.selectedID == "a" && s.playPlaylist == "a"
-		}) && len(sink.recorded()) == 1
-	})
+	waitFor(
+		t,
+		"bob's session cued",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.gen == 2 && s.selectedID == "a" && s.playPlaylist == "a"
+				},
+			) && len(sink.recorded()) == 1
+		},
+	)
 	rec := sink.recorded()[0]
 	if rec.index != 1 || rec.pos != 33 {
 		t.Errorf("cue after reconnect = index %d pos %v, want 1/33", rec.index, rec.pos)
 	}
 }
 
-// A reconnect (or any later selection) must never re-cue over a queue the
-// player already holds this run: running playback is left alone.
 func TestResumeSkippedWhenPlayerAlreadyHasQueue(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(
@@ -213,20 +234,22 @@ func TestResumeSkippedWhenPlayerAlreadyHasQueue(t *testing.T) {
 	a.mu.Unlock()
 
 	a.connect(s.URL(), "alice", "")
-	waitFor(t, "session loaded without restore", func() bool {
-		return stateOf(a, func(s *state) bool { return s.selectedID == "a" && !s.tracksLoading })
-	})
+	waitFor(
+		t,
+		"session loaded without restore",
+		func() bool {
+			return stateOf(a, func(s *state) bool { return s.selectedID == "a" && !s.tracksLoading })
+		},
+	)
 	if cues := sink.recorded(); len(cues) != 0 {
 		t.Errorf("re-cue over an existing queue: %+v", cues)
 	}
 }
 
-// An explicit play must consume the pending restore: when the player is
-// still missing at startup (slow mpv, installed-while-running), the stale
-// cue must not fire once the player appears and pause over the user's
-// intent. ensuring=true keeps ensurePlayer a no-op, so this test never
-// constructs a real player.
 func TestExplicitPlayConsumesPendingResume(t *testing.T) {
+	// With the player still missing at startup, a stale cue must not pause over
+	// the user's play once the player appears. ensuring=true keeps ensurePlayer a
+	// no-op, so no real player is constructed.
 	s := startFakeServer(t)
 	s.setLibrary(
 		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
@@ -243,11 +266,18 @@ func TestExplicitPlayConsumesPendingResume(t *testing.T) {
 	a.mu.Unlock()
 
 	a.connect(s.URL(), "alice", "")
-	waitFor(t, "resume playlist selected without a player", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.selectedID == "a" && !s.tracksLoading && !s.resolving
-		})
-	})
+	waitFor(
+		t,
+		"resume playlist selected without a player",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.selectedID == "a" && !s.tracksLoading && !s.resolving
+				},
+			)
+		},
+	)
 	if cues := sink.recorded(); len(cues) != 0 {
 		t.Fatalf("cued without a ready player: %+v", cues)
 	}
@@ -255,9 +285,13 @@ func TestExplicitPlayConsumesPendingResume(t *testing.T) {
 	// The user acts while the player is still missing; then it appears and
 	// ensurePlayer's success path re-checks the restore.
 	a.playFrom(0)
-	waitFor(t, "pending resume consumed by the explicit play", func() bool {
-		return a.resumePending == nil
-	})
+	waitFor(
+		t,
+		"pending resume consumed by the explicit play",
+		func() bool {
+			return a.resumePending == nil
+		},
+	)
 	a.cueResumeTry()
 	time.Sleep(30 * time.Millisecond)
 	if cues := sink.recorded(); len(cues) != 0 {
@@ -310,10 +344,14 @@ func TestResumeTickRecordsAndPersists(t *testing.T) {
 	if a.st.creds.Resume.PositionSecs != 45 {
 		t.Errorf("in-memory record position = %v, want 45", a.st.creds.Resume.PositionSecs)
 	}
-	waitFor(t, "throttled position save", func() bool {
-		cfg, err := config.Load(dir + "/config.json")
-		return err == nil && cfg.Resume != nil && cfg.Resume.PositionSecs == 45
-	})
+	waitFor(
+		t,
+		"throttled position save",
+		func() bool {
+			cfg, err := config.Load(dir + "/config.json")
+			return err == nil && cfg.Resume != nil && cfg.Resume.PositionSecs == 45
+		},
+	)
 
 	// An unchanged snapshot neither reschedules nor rewrites.
 	a.resumeTick(ps)
@@ -327,15 +365,17 @@ func TestResumeTickRecordsAndPersists(t *testing.T) {
 	// Reaching the queue's end (idle at the last track, position 0) is a
 	// legitimate restore point too.
 	a.resumeTick(player.State{Queue: ps.Queue, Index: 2, Position: 0})
-	waitFor(t, "end-of-queue record saved", func() bool {
-		cfg, err := config.Load(dir + "/config.json")
-		return err == nil && cfg.Resume != nil &&
-			cfg.Resume.TrackIndex == 2 && cfg.Resume.TrackID == "t3" && cfg.Resume.PositionSecs == 0
-	})
+	waitFor(
+		t,
+		"end-of-queue record saved",
+		func() bool {
+			cfg, err := config.Load(dir + "/config.json")
+			return err == nil && cfg.Resume != nil &&
+				cfg.Resume.TrackIndex == 2 && cfg.Resume.TrackID == "t3" && cfg.Resume.PositionSecs == 0
+		},
+	)
 }
 
-// Recording must stay silent for queues without a live-session identity,
-// without a known playlist, or without a track under the cursor.
 func TestResumeTickRequiresOwnedQueueWithPlaylist(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	a.mu.Lock()
@@ -378,11 +418,9 @@ func TestResumeTickRequiresOwnedQueueWithPlaylist(t *testing.T) {
 	}
 }
 
-// shutdown's final flush path: the freshest player snapshot is folded into
-// the record. The player seam here is a zero Player (its zero Snapshot is
-// safe), so the fold must be a guarded no-op on the empty queue — and must
-// never panic.
 func TestFoldFinalResumeGuarded(t *testing.T) {
+	// The player is a zero Player whose Snapshot is safe, so the fold must be a
+	// guarded no-op on the empty queue.
 	a := newTestApp(t, config.Config{})
 	a.mu.Lock()
 	a.st.playerReady = true
@@ -398,9 +436,6 @@ func TestFoldFinalResumeGuarded(t *testing.T) {
 	}
 }
 
-// playFrom gives the resume record its playlist identity: after a committed
-// transport play, recording keys off the playlist the queue came from — not
-// off whatever the sidebar currently shows.
 func TestPlayFromCommitsPlaylistIdentity(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(
@@ -419,32 +454,49 @@ func TestPlayFromCommitsPlaylistIdentity(t *testing.T) {
 	}
 
 	a.connect(s.URL(), "alice", "")
-	waitFor(t, "alpha loaded", func() bool {
-		return stateOf(a, func(s *state) bool {
-			return s.selectedID == "a" && equalStrings(trackIDs(s.tracks), []string{"t1", "t2"})
-		})
-	})
+	waitFor(
+		t,
+		"alpha loaded",
+		func() bool {
+			return stateOf(
+				a,
+				func(s *state) bool {
+					return s.selectedID == "a" && equalStrings(trackIDs(s.tracks), []string{"t1", "t2"})
+				},
+			)
+		},
+	)
 
 	a.playFrom(1)
 	waitFor(t, "play committed", played.Load)
-	waitFor(t, "playlist identity committed", func() bool {
-		return stateOf(a, func(s *state) bool { return s.playPlaylist == "a" && s.playGen == s.gen })
-	})
+	waitFor(
+		t,
+		"playlist identity committed",
+		func() bool {
+			return stateOf(a, func(s *state) bool { return s.playPlaylist == "a" && s.playGen == s.gen })
+		},
+	)
 
 	// Select another playlist: the queue (and the record) stay with "a".
 	a.selectPlaylist(1)
-	waitFor(t, "beta loaded", func() bool {
-		return stateOf(a, func(s *state) bool { return s.selectedID == "b" && !s.tracksLoading })
-	})
+	waitFor(
+		t,
+		"beta loaded",
+		func() bool {
+			return stateOf(a, func(s *state) bool { return s.selectedID == "b" && !s.tracksLoading })
+		},
+	)
 	a.mu.Lock()
 	a.st.gen = 1 // keep the session "live"; only the selection moved
 	a.mu.Unlock()
-	a.resumeTick(player.State{
-		Queue:    []player.Track{{ID: "t1"}, {ID: "t2"}},
-		Index:    1,
-		Playing:  true,
-		Position: 5,
-	})
+	a.resumeTick(
+		player.State{
+			Queue:    []player.Track{{ID: "t1"}, {ID: "t2"}},
+			Index:    1,
+			Playing:  true,
+			Position: 5,
+		},
+	)
 	a.mu.Lock()
 	r := a.st.creds.Resume
 	a.mu.Unlock()
@@ -465,13 +517,10 @@ func resumeOwnedState(a *App) {
 	a.mu.Unlock()
 }
 
-// A temporary play-next track that is current must never be recorded as
-// the source's resume point: Queue[Index] is not loaded and the source
-// cursor has not played. The record resumes only once the run drains and
-// the source track actually plays again.
 func TestResumeTickSkipsWhilePlayNextActive(t *testing.T) {
-	dir := t.TempDir()
-	a := newTestAppAt(t, config.Config{Volume: 50}, dir+"/config.json")
+	// While a temporary track plays, Queue[Index] is not loaded and the source
+	// cursor has not played.
+	a := newTestAppAt(t, config.Config{Volume: 50}, t.TempDir()+"/config.json")
 	resumeOwnedState(a)
 
 	ps := player.State{
@@ -497,13 +546,11 @@ func TestResumeTickSkipsWhilePlayNextActive(t *testing.T) {
 	}
 }
 
-// The specific stopped-mid-run hazard: Current()'s temp flag is gone (the
-// helpers gate on playing/paused/loading) but the run is still armed, so
-// the source cursor has still not played. The guard keys on
-// PlayNextActive, which deliberately survives the stop.
 func TestResumeTickSkipsStoppedMidRun(t *testing.T) {
-	dir := t.TempDir()
-	a := newTestAppAt(t, config.Config{Volume: 50}, dir+"/config.json")
+	// Current()'s temp flag is gone after the stop, but the run is still armed
+	// and the source cursor has still not played. PlayNextActive survives the
+	// stop.
+	a := newTestAppAt(t, config.Config{Volume: 50}, t.TempDir()+"/config.json")
 	resumeOwnedState(a)
 
 	ps := player.State{
@@ -520,8 +567,6 @@ func TestResumeTickSkipsStoppedMidRun(t *testing.T) {
 	}
 }
 
-// A pending startup restore must never fire over a play-next run the user
-// armed: the selection skips it and the cue drops the pending record.
 func TestResumeRestoreSkipsPlayNextRun(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(

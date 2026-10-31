@@ -26,38 +26,39 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 
 - `main.go` — entrypoint; config load, logger, UI wiring
 - `internal/config/` — private JSON config (`~/.config/gmusic/config.json`):
-  server URL, username, password, volume (0–100), and the last playback
-  position (`resume`: playlist id, track index + track id, seconds — scoped
-  to server+account so it never restores into another session). Missing
-  file = defaults (volume 70). Saved atomically, dir 0700 / file 0600,
-  **password in plaintext by design**
+  server URL, credentials, volume (0–100) and the last playback position
+  (`resume`). The resume record is scoped to server+account, so it never
+  restores into another session. Missing file = defaults (volume 70).
+  Saved atomically, dir 0700 / file 0600, **password in plaintext by
+  design**
 - `internal/navidrome/` — minimal Subsonic REST client: ping, playlists,
   playlist tracks, track search (`search3`, songs only, count clamped to
   1–200, context-cancellable), stream URLs (token+salt auth, secrets never
   in errors). Scrobbles (now-playing and submissions) go out as HTTP POSTs
   with every parameter — token auth included — form-encoded in the body, so
   no secret ever rides in a URL
-- `internal/player/` — mpv-backed playback process: queue, pause/next/prev,
-  volume, temporary play-next queue (`PlayNext` appends tracks that play
-  before the source queue resumes at its preserved cursor; `State.Current`
-  resolves the loaded track incl. temporary ones, `State.PlayNextPending`
-  exposes what is still to come; the run is never persisted and Play/Cue
-  replace it), cued startup restore (`Cue` loads a queue paused at a saved
-  position; the seek is deferred to file-loaded, guarded by the load
-  sequence, and clamped inside the file's real duration so resuming can
-  never roll straight into the next track), hybrid stream cache (uncached
-  plays immediately; next tracks prefetched one at a time, and only once
-  mpv reports the playing stream buffered (`demuxer-cache-idle`), so
-  downloads never starve playback; local files preferred); reports state via `Snapshot()` and a
-  `Updates()` channel. Subsonic JSON failure envelopes returned instead of
-  audio are detected: the prefetcher never caches them, stale JSON cache
-  entries from older versions are purged at load time, and a failed direct
-  stream is diagnosed with one bounded background probe so the sanitized
-  inner server error (e.g. a missing file on the server) surfaces in
-  `State.Error` — streaming startup is never delayed by it. ReplayGain
-  track tags are honoured via mpv (`--replaygain=track`, clipping
-  prevented by lowering the gain, 0 dB fallback so untagged files are
-  never attenuated)
+- `internal/player/` — mpv-backed playback process: queue, pause/next/prev
+  and volume. Reports state via `Snapshot()` and an `Updates()` channel.
+  - Temporary play-next run: `PlayNext` appends tracks that play before
+    the source queue resumes at its preserved cursor. `State.Current`
+    resolves the loaded track, temporary ones included;
+    `State.PlayNextPending` lists what is still to come. The run is never
+    persisted, and Play/Cue replace it.
+  - Cued startup restore: `Cue` loads a queue paused at a saved position.
+    The seek waits for file-loaded, is guarded by the load sequence, and
+    is clamped inside the file's real duration, so resuming never rolls
+    into the next track.
+  - Hybrid stream cache: uncached tracks play immediately, local files are
+    preferred. Next tracks are prefetched one at a time, only once mpv
+    reports the playing stream buffered (`demuxer-cache-idle`), so
+    downloads never starve playback.
+  - Subsonic JSON failure envelopes sent instead of audio are never
+    cached, and stale ones are purged at load time. A failed direct stream
+    gets one bounded background probe, so the sanitized server error (e.g.
+    a missing file) surfaces in `State.Error` without delaying startup.
+  - ReplayGain track tags are honoured via mpv (`--replaygain=track`).
+    Clipping is prevented by lowering the gain, and untagged files fall
+    back to 0 dB, so they are never attenuated
 - `internal/ui/` — the Gio window: playlist sidebar, track table (rows
   play on click, with loved/rating edits and a queue-to-play-next action
   per row), transport bar, a search overlay (Ctrl+K: debounced track
@@ -117,12 +118,12 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   buffering/prefetch strategy lives entirely in `internal/player`
 - Temporary play-next tracks (`internal/ui/playnext.go`): the track
   table's per-row "+" action and the search overlay's Queue button append
-  tracks to the player's run through one pump goroutine (click order
-  preserved; generation-guarded so a reconnect drops stale appends, and
-  play-sequence-guarded so an append superseded by an intervening Play/Cue
-  is rejected; appends into a programme the live session does not own are
-  dropped, while a queued-only programme — empty source — is established as
-  the live session's queue, no playlist origin, at append time). The
+  tracks to the player's run through one pump goroutine, in click order.
+  The pump is generation-guarded, so a reconnect drops stale appends, and
+  play-sequence-guarded, so an append superseded by a later Play/Cue is
+  rejected. Appends into a programme the live session does not own are
+  dropped. A queued-only programme (empty source) becomes the live
+  session's queue, with no playlist origin, at append time. The
   pending run renders above the centered sidebar album art ("In the queue",
   capped rows + "+N more"). Queued tracks join the session `metaByID`
   index (no revision bump), so album art, the transport bar's
@@ -171,13 +172,14 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   it, and save failures surface in the transport bar, not just the log
 - Playback position persistence (`internal/ui/resume.go`): player
   snapshots update the resume record only while the live session owns the
-  queue and its playlist origin is known (`playPlaylist`, committed at
-  handover time — the queue outlives sidebar selections), and never while
-  a temporary play-next run is active (`ps.PlayNextActive`, which —
-  unlike `Current`'s temp flag — survives a stop mid-run): `Queue[Index]`
-  is not loaded then and the source cursor has not played, so recording
-  it would corrupt the source's resume point. The startup restore
-  likewise stands down over an armed run. Position-only
+  queue and its playlist origin is known. That origin is `playPlaylist`,
+  committed at handover time, since the queue outlives sidebar selections.
+  Nothing is recorded while a temporary play-next run is active
+  (`ps.PlayNextActive`, which survives a stop mid-run, unlike `Current`'s
+  temp flag). During the run `Queue[Index]` is not loaded and the source
+  cursor has not played, so recording it would corrupt the source's
+  resume point. The startup restore likewise stands down over an armed
+  run. Position-only
   saves are throttled; playlist/track changes flush immediately; shutdown
   folds the player's freshest snapshot into the final flush. On the next
   startup the record restores only for a matching server+account, only

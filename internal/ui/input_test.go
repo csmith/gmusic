@@ -1,11 +1,3 @@
-// Regression tests for the frame input paths beyond plain clicks: the
-// Space play/pause shortcut, the track table's accelerated wheel scrolling,
-// and the row click routing that lets the loved heart and rating stars be
-// clicked without starting playback.
-//
-// The tests drive a real input.Router through frame-shaped passes, so the
-// event routing — including gio's hit-testing of nested and overlapping
-// input areas — is exercised exactly as in the running app.
 package ui
 
 import (
@@ -86,11 +78,9 @@ func seedTracks(a *App, n int) {
 	a.ensureRowEditWidgets()
 }
 
-// TestTableWheelScrollsOneRowPerNotch locks in the wheel-scroll speed: one
-// wheel notch (10 scroll units) must advance the table about one row — not
-// gio's built-in fixed 10 dp step, and not the scaled delta plus the list's
-// own raw step on top. Overscrolling clamps at both ends.
 func TestTableWheelScrollsOneRowPerNotch(t *testing.T) {
+	// One notch (10 scroll units) must advance about one row: not gio's fixed 10
+	// dp step, nor the scaled delta plus the list's own step.
 	a := newTestApp(t, config.Config{})
 	goOnline(a)
 	const n = 40
@@ -101,8 +91,10 @@ func TestTableWheelScrollsOneRowPerNotch(t *testing.T) {
 
 	rowPx := float32(a.w.trackList.Position.Length) / n
 	if rowPx <= 0 {
-		t.Fatalf("list Length = %d, want a positive content estimate after layout",
-			a.w.trackList.Position.Length)
+		t.Fatalf(
+			"list Length = %d, want a positive content estimate after layout",
+			a.w.trackList.Position.Length,
+		)
 	}
 	// Absolute scroll position: the list normalizes Position across layout
 	// (a full row consumed turns Offset into First), so Offset alone is
@@ -114,23 +106,32 @@ func TestTableWheelScrollsOneRowPerNotch(t *testing.T) {
 	pos := f32.Pt(sidebarWidthDp+200, 400) // over the table rows
 	tick := time.Duration(0)
 	burst := func(dir float32, k int) {
-		for i := 0; i < k; i++ {
+		for range k {
 			tick += 10 * time.Millisecond
-			et.r.Queue(pointer.Event{
-				Kind:     pointer.Scroll,
-				Source:   pointer.Mouse,
-				Position: pos,
-				Scroll:   f32.Pt(0, wheelNotchUnits*dir),
-				Time:     tick,
-			})
+			et.r.Queue(
+				pointer.Event{
+					Kind:     pointer.Scroll,
+					Source:   pointer.Mouse,
+					Position: pos,
+					Scroll:   f32.Pt(0, wheelNotchUnits*dir),
+					Time:     tick,
+				},
+			)
 		}
 	}
 	offsetWithin := func(want, tol float32, what string) {
 		t.Helper()
 		got := absPos()
 		if d := got - want; d < -tol || d > tol {
-			t.Errorf("%s: scroll position = %.1f, want %.1f (±%.0f) (First=%d Offset=%d)",
-				what, got, want, tol, a.w.trackList.Position.First, a.w.trackList.Position.Offset)
+			t.Errorf(
+				"%s: scroll position = %.1f, want %.1f (±%.0f) (First=%d Offset=%d)",
+				what,
+				got,
+				want,
+				tol,
+				a.w.trackList.Position.First,
+				a.w.trackList.Position.Offset,
+			)
 		}
 	}
 
@@ -150,8 +151,11 @@ func TestTableWheelScrollsOneRowPerNotch(t *testing.T) {
 	burst(1, 500)
 	et.frame()
 	if p := a.w.trackList.Position; p.First+p.Count != n {
-		t.Errorf("after overscroll First+Count = %d, want %d (list clamped at the end)",
-			p.First+p.Count, n)
+		t.Errorf(
+			"after overscroll First+Count = %d, want %d (list clamped at the end)",
+			p.First+p.Count,
+			n,
+		)
 	} else if p.First == 0 {
 		t.Error("after overscroll First = 0, want the list to have scrolled")
 	}
@@ -230,8 +234,7 @@ func newRowHarness(t *testing.T, a *App) *rowHarness {
 		}
 		a.ensureRowEditWidgets()
 		a.handleTableRowEvents(*gtx)
-		d := a.layoutTrackRow(*gtx, 0)
-		h.rowH = d.Size.Y
+		h.rowH = a.layoutTrackRow(*gtx, 0).Size.Y
 		h.et.r.Frame(gtx.Ops)
 	}
 	// First pass lays the row so the harness learns its height and the
@@ -248,34 +251,29 @@ func newRowHarness(t *testing.T, a *App) *rowHarness {
 // pointer it has seen enter the area.
 func (h *rowHarness) click(p f32.Point) {
 	h.tick += 50 * time.Millisecond
-	h.et.r.Queue(pointer.Event{
-		Kind: pointer.Move, Source: pointer.Mouse,
-		Position: p, Time: h.tick,
-	})
+	h.et.r.Queue(
+		pointer.Event{
+			Kind: pointer.Move, Source: pointer.Mouse,
+			Position: p, Time: h.tick,
+		},
+	)
 	h.tick += 50 * time.Millisecond
-	h.et.r.Queue(pointer.Event{
-		Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary,
-		Position: p, Time: h.tick,
-	})
+	h.et.r.Queue(
+		pointer.Event{
+			Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary,
+			Position: p, Time: h.tick,
+		},
+	)
 	h.tick += 50 * time.Millisecond
-	h.et.r.Queue(pointer.Event{
-		Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary,
-		Position: p, Time: h.tick,
-	})
+	h.et.r.Queue(
+		pointer.Event{
+			Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary,
+			Position: p, Time: h.tick,
+		},
+	)
 	h.pass()
 }
 
-// TestTableRowClicksPlayButEditClicksDoNot is the regression guard for the
-// clickable table love/rating controls: clicking a row's heart or stars
-// edits that row's track optimistically (and on the server), while a click
-// on any other part of the row plays from it. Because gio delivers nested
-// pointer areas' events to parents too, an edit click also completes the
-// row's own click — which must be suppressed, or loving a track would
-// start playing it.
-//
-// TestTableRowsWithWheelInterceptorRouteAllPointerTargets lays out the full
-// table (including the pass-through wheel interceptor), then exercises a row
-// play click, love/rating controls, and scrollbar drag through the real router.
 func TestTableRowsWithWheelInterceptorRouteAllPointerTargets(t *testing.T) {
 	a, s, _ := newScrobbleApp(t)
 	seedTracks(a, 40)
@@ -306,25 +304,35 @@ func TestTableRowsWithWheelInterceptorRouteAllPointerTargets(t *testing.T) {
 		t.Fatal("pointer target not found in table")
 		return f32.Point{}
 	}
-	click(findTarget(861, func() bool {
-		for i := range a.w.rowLoveBtns {
-			if a.w.rowLoveBtns[i].Hovered() {
-				return true
-			}
-		}
-		return false
-	}))
-	waitFor(t, "full-table heart", func() bool { return s.starRequests.Load() == 1 })
-	click(findTarget(938, func() bool {
-		for i := range a.w.rowStarsBtns {
-			for k := range a.w.rowStarsBtns[i] {
-				if a.w.rowStarsBtns[i][k].Hovered() {
-					return true
+	click(
+		findTarget(
+			861,
+			func() bool {
+				for i := range a.w.rowLoveBtns {
+					if a.w.rowLoveBtns[i].Hovered() {
+						return true
+					}
 				}
-			}
-		}
-		return false
-	}))
+				return false
+			},
+		),
+	)
+	waitFor(t, "full-table heart", func() bool { return s.starRequests.Load() == 1 })
+	click(
+		findTarget(
+			938,
+			func() bool {
+				for i := range a.w.rowStarsBtns {
+					for k := range a.w.rowStarsBtns[i] {
+						if a.w.rowStarsBtns[i][k].Hovered() {
+							return true
+						}
+					}
+				}
+				return false
+			},
+		),
+	)
 	waitFor(t, "full-table rating", func() bool { return s.ratingRequests.Load() == 1 })
 	if plays.Load() != 1 {
 		t.Fatal("editing metadata started playback")
@@ -342,7 +350,14 @@ func TestTableRowsWithWheelInterceptorRouteAllPointerTargets(t *testing.T) {
 		t.Fatal("scrollbar indicator is not reachable")
 	}
 	before := a.w.trackList.Position
-	et.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: indicator})
+	et.r.Queue(
+		pointer.Event{
+			Kind:     pointer.Press,
+			Source:   pointer.Mouse,
+			Buttons:  pointer.ButtonPrimary,
+			Position: indicator,
+		},
+	)
 	et.frame()
 	end := indicator.Add(f32.Pt(0, 200))
 	et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: end})
@@ -359,17 +374,24 @@ func TestTableRowsWithWheelInterceptorRouteAllPointerTargets(t *testing.T) {
 }
 
 func TestTableRowClicksPlayButEditClicksDoNot(t *testing.T) {
+	// Gio delivers nested pointer areas' events to parents too, so an edit click
+	// also completes the row's click. That click must be suppressed, or loving a
+	// track would start playing it.
 	a, s, _ := newScrobbleApp(t)
 	seedTracks(a, 2)
 	h := newRowHarness(t, a)
 
 	// Heart click: loved, edited on the server, and not played.
 	h.click(h.heart)
-	waitFor(t, "heart click starred row 0", func() bool {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return len(a.st.tracks) > 0 && a.st.tracks[0].IsStarred()
-	})
+	waitFor(
+		t,
+		"heart click starred row 0",
+		func() bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return len(a.st.tracks) > 0 && a.st.tracks[0].IsStarred()
+		},
+	)
 	waitFor(t, "heart click sent a star request", func() bool { return s.starRequests.Load() == 1 })
 	time.Sleep(30 * time.Millisecond)
 	if calls, _ := h.playCount(); calls != 0 {
@@ -379,18 +401,26 @@ func TestTableRowClicksPlayButEditClicksDoNot(t *testing.T) {
 	// Star click: rating 5 applied optimistically and sent; clicking the
 	// current rating's star again clears it.
 	h.click(h.star5)
-	waitFor(t, "star click rated row 0", func() bool {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return len(a.st.tracks) > 0 && a.st.tracks[0].Rating == 5
-	})
+	waitFor(
+		t,
+		"star click rated row 0",
+		func() bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return len(a.st.tracks) > 0 && a.st.tracks[0].Rating == 5
+		},
+	)
 	waitFor(t, "star click sent a rating request", func() bool { return s.ratingRequests.Load() == 1 })
 	h.click(h.star5)
-	waitFor(t, "same star click cleared the rating", func() bool {
-		a.mu.Lock()
-		defer a.mu.Unlock()
-		return len(a.st.tracks) > 0 && a.st.tracks[0].Rating == 0
-	})
+	waitFor(
+		t,
+		"same star click cleared the rating",
+		func() bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return len(a.st.tracks) > 0 && a.st.tracks[0].Rating == 0
+		},
+	)
 	waitFor(t, "clearing sent a second rating request", func() bool { return s.ratingRequests.Load() == 2 })
 	time.Sleep(30 * time.Millisecond)
 	if calls, _ := h.playCount(); calls != 0 {
@@ -399,10 +429,14 @@ func TestTableRowClicksPlayButEditClicksDoNot(t *testing.T) {
 
 	// Anywhere else on the row plays from it, with no extra edit requests.
 	h.click(h.title)
-	waitFor(t, "title click played row 0", func() bool {
-		calls, _ := h.playCount()
-		return calls == 1
-	})
+	waitFor(
+		t,
+		"title click played row 0",
+		func() bool {
+			calls, _ := h.playCount()
+			return calls == 1
+		},
+	)
 	time.Sleep(30 * time.Millisecond)
 	if _, index := h.playCount(); index != 0 {
 		t.Errorf("row click played index %d, want 0", index)
@@ -415,11 +449,9 @@ func TestTableRowClicksPlayButEditClicksDoNot(t *testing.T) {
 	}
 }
 
-// TestSpaceTogglesPlaybackWithoutHijackingTextEntry covers the Space
-// shortcut end to end through the input pipeline. transportPause is
-// replaced with a counting stub (the same seam pattern as playQueue), so
-// dispatch is observable without a real mpv player.
 func TestSpaceTogglesPlaybackWithoutHijackingTextEntry(t *testing.T) {
+	// transportPause is replaced with a counting stub so dispatch is observable
+	// without a real mpv player.
 	a, _, _ := newScrobbleApp(t)
 	a.mu.Lock()
 	a.st.ps = player.State{Queue: scrobbleQueue(), Index: 0}

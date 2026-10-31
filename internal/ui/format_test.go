@@ -51,8 +51,6 @@ func TestPlaylistSummary(t *testing.T) {
 	}
 }
 
-// TestTrackPositionTag covers the album column's position tag: "#N" when
-// the position is known, nothing when it is not.
 func TestTrackPositionTag(t *testing.T) {
 	cases := []struct {
 		n    int
@@ -176,7 +174,7 @@ func TestFriendlyPlayerError(t *testing.T) {
 		t.Errorf("friendlyPlayerError(missing mpv) = %q, want prefix %q", got, want)
 	}
 
-	err = fmt.Errorf("open failed: https://host/stream?t=secret busy")
+	err = errors.New("open failed: https://host/stream?t=secret busy")
 	got = friendlyPlayerError(err)
 	if got != "open failed: <url> busy" {
 		t.Errorf("friendlyPlayerError(url leak) = %q, want redacted", got)
@@ -280,11 +278,9 @@ func TestItoa64(t *testing.T) {
 	}
 }
 
-// nowPlayingID and nowPlayingTrack follow the effective programme: a
-// temporary play-next track while one is current, the source entry
-// otherwise — and, while stopped, the parked entry that keeps the
-// transport bar and desktop surfaces showing the last track.
 func TestNowPlayingTempRun(t *testing.T) {
+	// While stopped, the parked entry keeps the transport bar and desktop
+	// surfaces showing the last track.
 	ps := player.State{
 		Queue:       []player.Track{{ID: "t1", Title: "One", Artist: "Duo"}},
 		Index:       0,

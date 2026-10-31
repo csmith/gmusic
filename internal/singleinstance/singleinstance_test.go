@@ -3,6 +3,7 @@
 package singleinstance
 
 import (
+	"context"
 	"net"
 	"os"
 	"path/filepath"
@@ -21,12 +22,15 @@ var soon = 5 * time.Second
 
 func TestSessionDirRejectsRelativeBase(t *testing.T) {
 	for _, variable := range []string{"XDG_RUNTIME_DIR", "XDG_CONFIG_HOME"} {
-		t.Run(variable, func(t *testing.T) {
-			t.Setenv("XDG_RUNTIME_DIR", "")
-			t.Setenv(variable, "./run")
-			_, err := sessionDir()
-			require.Error(t, err)
-		})
+		t.Run(
+			variable,
+			func(t *testing.T) {
+				t.Setenv("XDG_RUNTIME_DIR", "")
+				t.Setenv(variable, "./run")
+				_, err := sessionDir()
+				require.Error(t, err)
+			},
+		)
 	}
 }
 
@@ -38,7 +42,7 @@ func TestAcquireIsExclusive(t *testing.T) {
 	defer inst.Close()
 
 	_, err = acquireAt(dir)
-	assert.ErrorIs(t, err, ErrActive, "second acquire while the lock is held must report the active owner")
+	require.ErrorIs(t, err, ErrActive, "second acquire while the lock is held must report the active owner")
 
 	// The socket now exists for secondaries to find.
 	_, err = os.Stat(filepath.Join(dir, sockName))
@@ -52,13 +56,13 @@ func TestConcurrentAcquireHasSingleWinner(t *testing.T) {
 	var wg sync.WaitGroup
 	wins := make(chan *Instance, 1)
 	for range starters {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			if inst, err := acquireAt(dir); err == nil {
-				wins <- inst
-			}
-		}()
+		wg.Go(
+			func() {
+				if inst, err := acquireAt(dir); err == nil {
+					wins <- inst
+				}
+			},
+		)
 	}
 	wg.Wait()
 	close(wins)
@@ -104,37 +108,40 @@ func TestNotifyRaisesOwner(t *testing.T) {
 
 func TestNotifyWaitsForOwnerSocket(t *testing.T) {
 	for _, stale := range []bool{false, true} {
-		t.Run(map[bool]string{false: "absent", true: "stale"}[stale], func(t *testing.T) {
-			dir := t.TempDir()
-			if stale {
-				ln, err := net.Listen("unix", filepath.Join(dir, sockName))
+		t.Run(
+			map[bool]string{false: "absent", true: "stale"}[stale],
+			func(t *testing.T) {
+				dir := t.TempDir()
+				if stale {
+					ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", filepath.Join(dir, sockName))
+					require.NoError(t, err)
+					ln.(*net.UnixListener).SetUnlinkOnClose(false)
+					require.NoError(t, ln.Close())
+				}
+				result := make(chan error, 1)
+				go func() { result <- notifyAt(dir, soon) }()
+				// A notification must remain pending while the owner starts.
+				select {
+				case err := <-result:
+					t.Fatalf("notification returned before socket publication: %v", err)
+				case <-time.After(50 * time.Millisecond):
+				}
+				inst, err := acquireAt(dir)
 				require.NoError(t, err)
-				ln.(*net.UnixListener).SetUnlinkOnClose(false)
-				require.NoError(t, ln.Close())
-			}
-			result := make(chan error, 1)
-			go func() { result <- notifyAt(dir, soon) }()
-			// A notification must remain pending while the owner starts.
-			select {
-			case err := <-result:
-				t.Fatalf("notification returned before socket publication: %v", err)
-			case <-time.After(50 * time.Millisecond):
-			}
-			inst, err := acquireAt(dir)
-			require.NoError(t, err)
-			defer inst.Close()
-			select {
-			case err := <-result:
-				require.NoError(t, err)
-			case <-time.After(soon):
-				t.Fatal("notification did not finish")
-			}
-			select {
-			case <-inst.Activations():
-			default:
-				t.Fatal("activation was not queued")
-			}
-		})
+				defer inst.Close()
+				select {
+				case err := <-result:
+					require.NoError(t, err)
+				case <-time.After(soon):
+					t.Fatal("notification did not finish")
+				}
+				select {
+				case <-inst.Activations():
+				default:
+					t.Fatal("activation was not queued")
+				}
+			},
+		)
 	}
 }
 
@@ -146,19 +153,21 @@ func TestNotifyBoundedWhenOwnerDeaf(t *testing.T) {
 	lock, err := os.OpenFile(filepath.Join(dir, lockName), os.O_CREATE|os.O_RDWR, 0o600)
 	require.NoError(t, err)
 	require.NoError(t, syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB))
-	t.Cleanup(func() {
-		syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
-		lock.Close()
-	})
+	t.Cleanup(
+		func() {
+			syscall.Flock(int(lock.Fd()), syscall.LOCK_UN)
+			lock.Close()
+		},
+	)
 	// A dead socket file: connect must fail, not hang.
-	ln, err := net.Listen("unix", filepath.Join(dir, sockName))
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", filepath.Join(dir, sockName))
 	require.NoError(t, err)
 	ln.(*net.UnixListener).SetUnlinkOnClose(false)
 	ln.Close()
 
 	start := time.Now()
 	err = notifyAt(dir, time.Second)
-	assert.Error(t, err, "a deaf owner must fail the request, not hang")
+	require.Error(t, err, "a deaf owner must fail the request, not hang")
 	assert.Less(t, time.Since(start), 10*time.Second, "the wait must stay bounded")
 }
 
@@ -168,7 +177,7 @@ func TestNotifyWithoutOwnerFails(t *testing.T) {
 	// No socket file ever appears: stop retrying at the deadline.
 	start := time.Now()
 	err := notifyAt(dir, 50*time.Millisecond)
-	assert.Error(t, err)
+	require.Error(t, err)
 	assert.Less(t, time.Since(start), time.Second)
 }
 
@@ -178,7 +187,7 @@ func TestStaleSocketReclaimedUnderLock(t *testing.T) {
 	// A crash leftover: a socket file whose owner is long gone. Closing a
 	// listener normally removes the file, so keep it via SetUnlinkOnClose
 	// to reproduce what a killed process leaves behind.
-	ln, err := net.Listen("unix", filepath.Join(dir, sockName))
+	ln, err := (&net.ListenConfig{}).Listen(context.Background(), "unix", filepath.Join(dir, sockName))
 	require.NoError(t, err)
 	ln.(*net.UnixListener).SetUnlinkOnClose(false)
 	ln.Close()
@@ -216,7 +225,7 @@ func TestUnknownCommandRejectedWithoutActivation(t *testing.T) {
 	conn, err := d.Dial("unix", filepath.Join(dir, sockName))
 	require.NoError(t, err)
 	defer conn.Close()
-	assert.NoError(t, conn.SetDeadline(time.Now().Add(commandTimeout)))
+	require.NoError(t, conn.SetDeadline(time.Now().Add(commandTimeout)))
 	_, err = conn.Write([]byte("quit\n"))
 	require.NoError(t, err)
 	reply, err := readCommand(conn)
@@ -238,7 +247,7 @@ func TestActivationsCoalesce(t *testing.T) {
 	defer inst.Close()
 
 	for range activationQueue + 3 {
-		assert.NoError(t, notifyAt(dir, 3*time.Second))
+		require.NoError(t, notifyAt(dir, 3*time.Second))
 	}
 
 	// The queue holds at most activationQueue requests; every delivery
@@ -296,7 +305,7 @@ func TestOversizedCommandRefused(t *testing.T) {
 	conn, err := d.Dial("unix", filepath.Join(dir, sockName))
 	require.NoError(t, err)
 	defer conn.Close()
-	assert.NoError(t, conn.SetDeadline(time.Now().Add(commandTimeout)))
+	require.NoError(t, conn.SetDeadline(time.Now().Add(commandTimeout)))
 	_, err = conn.Write([]byte(string(make([]byte, maxCommandLen+1)) + "\n"))
 	require.NoError(t, err)
 	_, err = readCommand(conn)

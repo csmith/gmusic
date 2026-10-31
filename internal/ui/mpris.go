@@ -100,26 +100,10 @@ func mediaPlayActionFor(ps player.State) mediaPlayAction {
 	}
 }
 
-// mediaPauseOp and mediaResumeOp are the definite pause-state operations
-// media keys map to. The player's Pause is a toggle — what the transport
-// button wants — but media keys must be idempotent: a Pause key pressed
-// twice must not resume, and a Play key must never pause. SetPaused gives
-// that guarantee atomically: even when the snapshot the decision was made
-// from has gone stale by the time the command runs, the outcome is a
-// redundant no-op, never an inverted state.
+// mediaPauseOp and mediaResumeOp set the pause state outright instead of
+// toggling it, so a media key acting on a stale snapshot is at worst a no-op.
 func mediaPauseOp(p *player.Player, ctx context.Context) error  { return p.SetPaused(ctx, true) }
 func mediaResumeOp(p *player.Player, ctx context.Context) error { return p.SetPaused(ctx, false) }
-
-// command issues a transport command through the app's playerOp machinery —
-// or records it on the test sink when one is installed (ui tests never
-// spawn mpv, so they cannot invoke player methods).
-func (m *mediaAdapter) command(name string, op func(*player.Player, context.Context) error) {
-	if m.transport != nil {
-		m.transport(name, op)
-		return
-	}
-	m.app.playerOp(name, op)
-}
 
 // Play resumes a paused player; when stopped it restarts the retained
 // player queue at the current track — or, if nothing was ever played,
@@ -183,13 +167,9 @@ func (a *App) restartQueueAtCurrentTrack() {
 	go a.handQueueRestart(p, queue, idx, seq, gen)
 }
 
-// handQueueRestart re-checks under the lock — like playFrom's resolver, so
-// a newer transport play or a reconnect that landed since the snapshot
-// supersedes the restart — and hands the retained queue back to the player
-// at idx. The re-check and the handover share handoverMu with the other
-// programme handovers, so the check is effective rather than a check-to-use
-// race. Split from restartQueueAtCurrentTrack so tests can drive the
-// staleness re-check deterministically.
+// handQueueRestart hands the retained queue back to the player at idx unless
+// a newer play or a reconnect superseded it. The check and handover share
+// handoverMu with the other programme handovers.
 func (a *App) handQueueRestart(p *player.Player, queue []player.Track, idx, seq, gen int) {
 	a.handoverMu.Lock()
 	defer a.handoverMu.Unlock()
@@ -204,9 +184,7 @@ func (a *App) handQueueRestart(p *player.Player, queue []player.Track, idx, seq,
 	}
 }
 
-// Pause pauses playback idempotently: unlike the transport's pause button
-// (a toggle), a Pause key on an already paused player must keep it paused.
-// SetPaused(true) no-ops when nothing is loaded.
+// Pause pauses playback; unlike the transport's toggle it never resumes.
 func (m *mediaAdapter) Pause(ctx context.Context) error {
 	m.command("pause", mediaPauseOp)
 	return nil
@@ -268,6 +246,16 @@ func (m *mediaAdapter) Next(ctx context.Context) error {
 func (m *mediaAdapter) Previous(ctx context.Context) error {
 	m.command("previous", (*player.Player).Previous)
 	return nil
+}
+
+// command issues a transport command through the app's playerOp, or records
+// it on the test sink when one is installed.
+func (m *mediaAdapter) command(name string, op func(*player.Player, context.Context) error) {
+	if m.transport != nil {
+		m.transport(name, op)
+		return
+	}
+	m.app.playerOp(name, op)
 }
 
 // secondsDur converts a player-reported second count to a time.Duration.
