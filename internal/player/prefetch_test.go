@@ -230,6 +230,8 @@ func TestPrefetchCancelledOnQueueReplacement(t *testing.T) {
 		func(cfg *testConfig) {
 			cfg.Opts.CacheDir = t.TempDir()
 			cfg.Seams.client = ts.Client()
+			// Only the player's cancellation may end the slow request.
+			cfg.Seams.tune.dlTimeout = time.Minute
 		},
 	)
 	ctx := context.Background()
@@ -249,19 +251,22 @@ func TestPrefetchCancelledOnQueueReplacement(t *testing.T) {
 	queueB := sampleQueue(ts.URL+"-b", 2)
 	queueB[1].URL = ts.URL + "/fast"
 	require.NoError(t, env.p.Play(ctx, queueB, 0), "Play B")
+
+	// The server only sees the cancellation once it notices the closed
+	// connection, so the slow body stays gated until then: releasing it
+	// earlier races the handler's select against that notice.
+	assert.Eventually(
+		t,
+		slowCanceled.Load,
+		3*time.Second,
+		5*time.Millisecond,
+		"in-flight prefetch was not cancelled on queue replacement",
+	)
 	close(gate) // if not cancelled, the slow body would complete now
 
 	data, err := os.ReadFile(waitForCacheHit(t, env.p, queueB[1].URL))
 	require.NoError(t, err)
 	require.Equal(t, "FASTDATA", string(data), "fast prefetch")
-
-	assert.Eventually(
-		t,
-		slowCanceled.Load,
-		500*time.Millisecond,
-		5*time.Millisecond,
-		"in-flight prefetch was not cancelled on queue replacement",
-	)
 	slowKey := env.p.cache.path(cacheKey(ts.URL + "/slow"))
 	assert.NoFileExists(t, slowKey, "cancelled download must not land in the cache")
 	// No tmp litter left behind.
