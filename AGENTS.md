@@ -61,9 +61,9 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
     back to 0 dB, so they are never attenuated
 - `internal/ui/` — the Gio window: playlist sidebar, track table (rows
   play on click, with loved/rating edits and a queue-to-play-next action
-  per row), transport bar, a search overlay (Ctrl+K: debounced track
-  search with Play/Queue actions per result), and a window title that
-  follows playback (▶/⏸ + current track, app name when idle)
+  per row), transport bar, a search overlay (sidebar icon, Ctrl+K, Ctrl+F
+  or /: debounced track search with Play/Queue actions per result), and a
+  window title that follows playback (▶/⏸ + current track, app name when idle)
 
 ## Key details
 
@@ -133,9 +133,10 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   `currentOrParkedTrack` (transport text, MPRIS metadata: keeps showing
   the interrupted temp track / parked source entry after Stop); the
   window title follows `Current`
-- The search overlay (`internal/ui/search.go`): Ctrl+K opens it over the
-  online browser and focuses its field; typing is debounced (250 ms) before
-  hitting `SearchTracks`, Enter searches immediately, Escape closes. Each
+- The search overlay (`internal/ui/search.go`): the sidebar search icon,
+  Ctrl+K, Ctrl+F or / open it over the online browser and focus its
+  field (never while a text field has focus); typing is debounced (250 ms)
+  before hitting `SearchTracks`, Enter searches immediately, Escape closes. Each
   query's sequence + generation token is assigned when it is scheduled, not
   when the debounce fires, so an edit clears the displayed results at once
   and a close or reconnect cancels the pending dispatch and the in-flight

@@ -468,13 +468,16 @@ func (a *App) layoutSidebarHeader(gtx layout.Context) layout.Dimensions {
 	)
 }
 
-// sidebarHeaderActions returns the header's trailing buttons: the playlist
-// refresh and — where the old "Server…" footer button used to sit — the
-// server settings cog. Both are square icon buttons with semantic
-// descriptions; the settings button keeps the exact behaviour of the
-// former footer button (open the connection form over the live session).
+// sidebarHeaderActions returns the header's trailing buttons: track
+// search, the playlist refresh and — where the old "Server…" footer button
+// used to sit — the server settings cog. All are square icon buttons with
+// semantic descriptions; the settings button keeps the exact behaviour of
+// the former footer button (open the connection form over the live session).
 func (a *App) sidebarHeaderActions() []layout.Widget {
 	return []layout.Widget{
+		func(gtx layout.Context) layout.Dimensions {
+			return a.iconButton(gtx, &a.w.searchBtn, iconSearch, a.cols.secondary, "Search tracks")
+		},
 		func(gtx layout.Context) layout.Dimensions {
 			if a.snap.playlistsLoading {
 				return material.Loader(a.theme).Layout(gtx)

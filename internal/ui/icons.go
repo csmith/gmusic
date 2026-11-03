@@ -28,6 +28,7 @@ const (
 	iconStar
 	iconPlus
 	iconDisc
+	iconSearch
 )
 
 const (
@@ -191,6 +192,14 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 		// An album: an outer disc ring with a centre hole.
 		stroke(circle(12, 12, 8.2), 1.8*px)
 		tri(f32.Pt(10.6, 10.6), f32.Pt(13.4, 12), f32.Pt(10.6, 13.4))
+	case iconSearch:
+		// A magnifying glass: a stroked lens with a handle to the bottom right.
+		stroke(circle(10, 10, 5.8), 2.2*px)
+		var p clip.Path
+		p.Begin(gtx.Ops)
+		p.MoveTo(f32.Pt(14.4*px, 14.4*px))
+		p.LineTo(f32.Pt(19.5*px, 19.5*px))
+		stroke(p.End(), 2.8*px)
 	}
 	return layout.Dimensions{Size: image.Pt(sz, sz)}
 }

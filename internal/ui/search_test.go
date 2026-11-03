@@ -738,6 +738,25 @@ func TestCtrlKOpensAndEscapeClosesSearch(t *testing.T) {
 	// Without the Ctrl modifier, K is left alone.
 	press("K", 0)
 	require.False(t, a.searchOpen, "plain K opened the search overlay")
+
+	press("F", key.ModCtrl)
+	require.True(t, a.searchOpen, "Ctrl+F did not open the search overlay")
+	press(key.NameEscape, 0)
+
+	// The slash opens the overlay without landing in the field: its text
+	// event is routed before the focus moves to the editor.
+	et.r.Queue(
+		key.Event{Name: "/", State: key.Press},
+		key.EditEvent{Text: "/"},
+		key.Event{Name: "/", State: key.Release},
+	)
+	et.frame()
+	require.True(t, a.searchOpen, "/ did not open the search overlay")
+	assert.Empty(t, a.w.searchEd.Text(), "the opening slash was typed into the field")
+	press(key.NameEscape, 0)
+
+	press("/", key.ModShift)
+	require.True(t, a.searchOpen, "Shift+/ did not open the search overlay")
 }
 
 func TestSearchResultSub(t *testing.T) {

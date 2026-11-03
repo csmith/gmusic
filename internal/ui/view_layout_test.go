@@ -546,7 +546,7 @@ func TestPaintIconRendersEveryShape(t *testing.T) {
 	// A kind missing from paintIcon's switch would render an empty box. Gio
 	// exposes no recorded ops to tests, so the pixel check is the Xvfb smoke
 	// test.
-	for kind := iconPlay; kind <= iconDisc; kind++ {
+	for kind := iconPlay; kind <= iconSearch; kind++ {
 		var ops op.Ops
 		d := paintIcon(headlessContext(&ops, 64, 64), color.NRGBA{A: 0xff}, unit.Dp(20), kind)
 		assert.Equal(t, image.Pt(20, 20), d.Size, "icon %d size", kind)
@@ -558,7 +558,7 @@ func TestSidebarHeaderActionsRender(t *testing.T) {
 	goOnline(a)
 
 	actions := a.sidebarHeaderActions()
-	require.Len(t, actions, 2, "sidebar header actions (refresh + settings)")
+	require.Len(t, actions, 3, "sidebar header actions (search + refresh + settings)")
 	var m unit.Metric
 	want := image.Pt(m.Dp(iconButtonSizeDp), m.Dp(iconButtonSizeDp))
 	for k, action := range actions {
@@ -576,10 +576,10 @@ func TestSidebarHeaderActionsRender(t *testing.T) {
 	actions = a.sidebarHeaderActions()
 	var ops op.Ops
 	gtx := rigidSlotContext(&ops, sidebarWidthDp, windowHeightDp)
-	loader := actions[0](gtx)
+	loader := actions[1](gtx)
 	assert.Positive(t, loader.Size.X, "loading slot must render a loader")
 	assert.Positive(t, loader.Size.Y, "loading slot must render a loader")
-	assert.Equal(t, want, actions[1](gtx).Size, "settings cog while loading")
+	assert.Equal(t, want, actions[2](gtx).Size, "settings cog while loading")
 }
 
 func TestRootFrameNarrowLayouts(t *testing.T) {

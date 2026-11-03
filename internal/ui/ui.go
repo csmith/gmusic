@@ -145,6 +145,7 @@ type widgets struct {
 	pauseBtn              widget.Clickable
 	nextBtn               widget.Clickable
 	settingsBtn           widget.Clickable
+	searchBtn             widget.Clickable
 	loveBtn               widget.Clickable
 	ratingBtns            [5]widget.Clickable
 	volume                widget.Float
@@ -500,8 +501,8 @@ func (a *App) snapshotState() {
 
 func (a *App) handleEvents(gtx layout.Context) {
 	a.handleEscapeKey(gtx)
-	// Ctrl+K opens the search overlay over the online browser and focuses
-	// its text field.
+	// Ctrl+K, Ctrl+F and / open the search overlay over the online browser
+	// and focus its text field.
 	a.handleSearchKeys(gtx)
 	// Space toggles transport play/pause unless text is being entered or
 	// the connection form covers the app.
@@ -588,6 +589,9 @@ func (a *App) handleButtons(gtx layout.Context) {
 		a.invalidate()
 	}
 
+	for a.w.searchBtn.Clicked(gtx) {
+		a.openSearch(gtx)
+	}
 	for a.w.refreshBtn.Clicked(gtx) {
 		a.fetchPlaylists()
 	}
