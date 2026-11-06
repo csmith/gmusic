@@ -88,14 +88,17 @@ func (g *Generator) Generate(w Weights, seedID string, exclude []string, n int) 
 	return picks
 }
 
-// SetLibrary replaces the library snapshot. The cooldown history is kept.
+// SetLibrary replaces the library snapshot. The cooldown history is kept, and
+// any later play the server reports is merged into it.
 func (g *Generator) SetLibrary(songs []navidrome.Track) {
 	g.songs = songs
 	g.byID = make(map[string]int, len(songs))
 	total := int64(0)
+	now := g.now()
 	for i, s := range songs {
 		g.byID[s.ID] = i
 		total += s.PlayCount
+		g.seedCooldown(s, now)
 	}
 	g.averagePlays = 0
 	if len(songs) > 0 {
@@ -162,6 +165,18 @@ func (g *Generator) pick(w Weights, seedID string, excluded map[string]bool) (na
 func (g *Generator) cooling(id string, now time.Time) bool {
 	at, ok := g.played[id]
 	return ok && now.Sub(at) < cooldown
+}
+
+// seedCooldown ignores a future time: kept, it would cool the track until long
+// after that time arrives, and would outrank later local marks.
+func (g *Generator) seedCooldown(s navidrome.Track, now time.Time) {
+	at := s.Played.Time
+	if at.After(now) || now.Sub(at) >= cooldown {
+		return
+	}
+	if at.After(g.played[s.ID]) {
+		g.played[s.ID] = at
+	}
 }
 
 func trackWeight(w Weights, averagePlays float64, seed, s *navidrome.Track) float64 {

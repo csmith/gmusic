@@ -166,13 +166,15 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   cursor, chaining from the queue's end. It replaces that tail when it no longer
   reflects the listener: when a play-next track starts, so the mix follows
   what was actually played, or once a weight slider settles. Every track that
-  plays starts its cooldown, whichever programme it came from; the cooldown
-  history lasts for the session. Resume records only that a mix was playing
-  (`Resume.Mix`): startup reselects the row and cues nothing. While a live mix
-  plays, the view lists the last few tracks, the current one and the generated
-  tail, derived from the player state on each frame (`newMixQueue`). Play-next
-  tracks show as history only while their run exists, as the player drops the
-  run when it drains
+  plays starts its cooldown, whichever programme it came from. Those local marks
+  last for the session; each scan also merges the server's `played` time, so
+  recorded plays stay cooling across restarts and include other clients. The
+  newer time wins, and missing, unreadable or future values are ignored. Resume
+  records only that a mix was playing (`Resume.Mix`): startup reselects the row
+  and cues nothing. While a live mix plays, the view lists the last few tracks,
+  the current one and the generated tail, derived from the player state on each
+  frame (`newMixQueue`). Play-next tracks show as history only while their run
+  exists, as the player drops the run when it drains
 - Scrobbling keys off the player's `State.PlaySeq` (bumped once per file
   load the player starts): any change is a new play occurrence — now-playing
   (`scrobble`, submission=false) fires once the track actually plays,

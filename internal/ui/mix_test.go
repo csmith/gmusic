@@ -428,6 +428,24 @@ func TestConnectLoadsAndPeriodicallyRefreshesLibrary(t *testing.T) {
 	waitFor(t, "refreshed library", func() bool { return librarySize(a) == 7 })
 }
 
+func TestServerPlaysCoolDownAfterConnect(t *testing.T) {
+	s := mixTestServer(t)
+	songs := numberedSongs(5)
+	for i := range songs[:4] {
+		songs[i].Played = navidrome.Timestamp{Time: time.Now().Add(-time.Hour)}
+	}
+	s.librarySongs = songs
+	a := newTestApp(t, config.Config{})
+	a.connect(s.URL(), "alice", "")
+	waitFor(t, "library", func() bool { return librarySize(a) == 5 })
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	picks := a.mixGen.Generate(mix.DefaultWeights(), "", nil, 1)
+	require.Len(t, picks, 1)
+	assert.Equal(t, "s4", picks[0].ID)
+}
+
 func TestLibraryFailureIsReportedThenRetried(t *testing.T) {
 	s := mixTestServer(t)
 	s.failLibrary.Store(true)

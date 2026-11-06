@@ -56,10 +56,29 @@ type Track struct {
 	AlbumID   string `json:"albumId"`    // id of the track's album; its cover is a fallback
 	ArtistID  string `json:"artistId"`   // id of the track's artist, "" when unknown
 	Genre     string `json:"genre"`      // the track's genre, "" when unknown
+
+	Played Timestamp `json:"played"` // when the account last played it, zero when never or unknown
 }
 
 // IsStarred reports whether the track is loved (starred) on the server.
 func (t Track) IsStarred() bool { return t.Starred != "" }
+
+// Timestamp is an optional server date. A value it cannot read decodes to the
+// zero time, so one odd entry never fails the response with it.
+type Timestamp struct{ time.Time }
+
+// UnmarshalJSON implements json.Unmarshaler and never returns an error.
+func (t *Timestamp) UnmarshalJSON(b []byte) error {
+	t.Time = time.Time{}
+	var s string
+	if json.Unmarshal(b, &s) != nil {
+		return nil
+	}
+	if parsed, err := time.Parse(time.RFC3339, s); err == nil {
+		t.Time = parsed
+	}
+	return nil
+}
 
 // Client talks to a Navidrome (Subsonic-compatible) server. It is safe for
 // concurrent use.

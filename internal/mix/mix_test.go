@@ -156,3 +156,81 @@ func TestSetLibraryKeepsCooldownHistory(t *testing.T) {
 	g.SetLibrary([]navidrome.Track{{ID: "a"}, {ID: "b"}})
 	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 1)))
 }
+
+func playedAt(id string, at time.Time) navidrome.Track {
+	return navidrome.Track{ID: id, Played: navidrome.Timestamp{Time: at}}
+}
+
+func TestServerPlayCoolsTrackUntilCooldownEnds(t *testing.T) {
+	g, c := newGen(0)
+	g.SetLibrary([]navidrome.Track{playedAt("a", c.t.Add(-time.Hour)), {ID: "b"}})
+	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 1)), "a is cooling")
+
+	c.t = c.t.Add(cooldown - time.Hour)
+	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 1)), "cooled, measured from the play")
+}
+
+func TestOldServerPlayDoesNotCool(t *testing.T) {
+	g, c := newGen(0)
+	g.SetLibrary([]navidrome.Track{playedAt("a", c.t.Add(-cooldown)), {ID: "b"}})
+	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 1)))
+}
+
+func TestMissingServerPlayFallsBackToLocalMarks(t *testing.T) {
+	g, _ := newGen(0)
+	g.SetLibrary([]navidrome.Track{{ID: "a"}, {ID: "b"}})
+	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 1)), "nothing is cooling")
+
+	g.MarkPlayed("a")
+	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 1)))
+}
+
+func TestOlderServerPlayKeepsLocalMark(t *testing.T) {
+	g, c := newGen(0)
+	g.SetLibrary([]navidrome.Track{{ID: "a"}, {ID: "b"}})
+	g.MarkPlayed("a")
+	markedAt := c.t
+
+	c.t = c.t.Add(5 * time.Hour)
+	g.SetLibrary([]navidrome.Track{playedAt("a", markedAt.Add(-30*time.Minute)), {ID: "b"}})
+
+	c.t = markedAt.Add(cooldown - 15*time.Minute)
+	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 1)), "the server play has cooled, the mark has not")
+
+	c.t = markedAt.Add(cooldown)
+	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 1)), "the mark ran its full length")
+}
+
+func TestNewerServerPlayExtendsLocalMark(t *testing.T) {
+	g, c := newGen(0)
+	g.SetLibrary([]navidrome.Track{{ID: "a"}, {ID: "b"}})
+	g.MarkPlayed("a")
+
+	c.t = c.t.Add(5 * time.Hour)
+	g.SetLibrary([]navidrome.Track{playedAt("a", c.t), {ID: "b"}})
+
+	c.t = c.t.Add(cooldown - time.Hour)
+	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 1)), "cools from the other client's play")
+}
+
+func TestFutureServerPlayIsIgnored(t *testing.T) {
+	g, c := newGen(0)
+	future := playedAt("a", c.t.AddDate(10, 0, 0))
+	g.SetLibrary([]navidrome.Track{future, {ID: "b"}})
+	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 1)), "does not cool")
+
+	g.MarkPlayed("a")
+	markedAt := c.t
+	c.t = c.t.Add(time.Hour)
+	g.SetLibrary([]navidrome.Track{future, {ID: "b"}})
+	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 1)), "local mark survives")
+
+	c.t = markedAt.Add(cooldown)
+	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 1)), "local mark still expires")
+}
+
+func TestSmallLibraryRelaxesServerCooldown(t *testing.T) {
+	g, c := newGen(0)
+	g.SetLibrary([]navidrome.Track{playedAt("only", c.t.Add(-time.Minute))})
+	assert.Equal(t, []string{"only", "only"}, ids(g.Generate(neutral(), "", nil, 2)))
+}

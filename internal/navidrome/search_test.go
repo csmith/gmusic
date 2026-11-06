@@ -354,6 +354,45 @@ func TestLibrarySongsPagesUntilShortPage(t *testing.T) {
 	assert.Equal(t, "Jazz", songs[0].Genre)
 }
 
+func TestLibrarySongsDecodesPlayed(t *testing.T) {
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				respond(
+					t,
+					w,
+					map[string]any{
+						"status": "ok",
+						"searchResult3": map[string]any{
+							"song": []map[string]any{
+								{"id": "nanos", "played": "2026-03-26T22:27:46.123456789Z"},
+								{"id": "offset", "played": "2026-03-26T23:27:46+01:00"},
+								{"id": "missing"},
+								{"id": "null", "played": nil},
+								{"id": "garbage", "played": "last tuesday"},
+								{"id": "number", "played": 1774564066},
+							},
+						},
+					},
+				)
+			},
+		),
+	)
+	defer srv.Close()
+
+	c, err := New(srv.URL, testUser, testPassword)
+	require.NoError(t, err)
+	songs, err := c.LibrarySongs(context.Background())
+	require.NoError(t, err)
+	require.Len(t, songs, 6)
+
+	assert.True(t, time.Date(2026, 3, 26, 22, 27, 46, 123456789, time.UTC).Equal(songs[0].Played.Time))
+	assert.True(t, time.Date(2026, 3, 26, 22, 27, 46, 0, time.UTC).Equal(songs[1].Played.Time))
+	for _, s := range songs[2:] {
+		assert.True(t, s.Played.IsZero(), s.ID)
+	}
+}
+
 func TestLibrarySongsEmptyAndFailure(t *testing.T) {
 	fail := false
 	srv := httptest.NewServer(
