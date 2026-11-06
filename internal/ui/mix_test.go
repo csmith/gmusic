@@ -243,6 +243,130 @@ func TestMixFollowsPlayNextTrackOnce(t *testing.T) {
 	assert.Len(t, h.extendCalls(), 1, "regenerated only once per play-next track")
 }
 
+// playTwoRuns plays a mix through two drained play-next runs, leaving the
+// player on the source track after the second, with the tail refilled. States
+// follow what the player publishes.
+func playTwoRuns(h *mixHarness) {
+	h.setState(
+		func(ps *player.State) {
+			ps.Index, ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = 1, []player.Track{{ID: "old"}}, 0, true
+		},
+	)
+	h.a.refillMix()
+	h.setState(
+		func(ps *player.State) {
+			ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = nil, -1, false
+			ps.PlayNextPlayed = map[int][]player.Track{1: {{ID: "old"}}}
+		},
+	)
+	h.a.refillMix()
+	h.setState(
+		func(ps *player.State) {
+			ps.Index, ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = 2, []player.Track{{ID: "new"}}, 0, true
+		},
+	)
+	h.a.refillMix()
+	h.setState(
+		func(ps *player.State) {
+			ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = nil, -1, false
+			ps.PlayNextPlayed = map[int][]player.Track{1: {{ID: "old"}}, 2: {{ID: "new"}}}
+		},
+	)
+	h.a.refillMix()
+}
+
+// walkBackToOldRun steps Previous from the source track after the second run
+// to the start of the first, which merges the two runs.
+func walkBackToOldRun(h *mixHarness) {
+	h.setState(
+		func(ps *player.State) {
+			ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = []player.Track{{ID: "new"}}, 0, true
+			ps.PlayNextPlayed = map[int][]player.Track{1: {{ID: "old"}}}
+		},
+	)
+	h.a.refillMix()
+	h.setState(func(ps *player.State) { ps.Index, ps.PlayNextActive = 1, false })
+	h.a.refillMix()
+	h.setState(
+		func(ps *player.State) {
+			ps.PlayNext = []player.Track{{ID: "old"}, {ID: "new"}}
+			ps.PlayNextActive = true
+			ps.PlayNextPlayed = nil
+		},
+	)
+	h.a.refillMix()
+}
+
+func TestMixPreviousIntoOlderRunKeepsTail(t *testing.T) {
+	h := newMixHarness(t, numberedSongs(50)...)
+	h.start(t)
+	playTwoRuns(h)
+	source := h.state().Queue[1].ID
+	h.a.mu.Lock()
+	// As it would be in a real session, so a regeneration can't pick it again.
+	h.a.mixGen.MarkPlayed(source)
+	h.a.mu.Unlock()
+	queue := playerTrackIDs(h.state().Queue)
+	extends := len(h.extendCalls())
+
+	walkBackToOldRun(h)
+	assert.Len(t, h.extendCalls(), extends, "walking back generates nothing")
+
+	h.setState(func(ps *player.State) { ps.PlayNextPos = 1 })
+	h.a.refillMix()
+	assert.Len(t, h.extendCalls(), extends, "nor does walking forward through what was heard")
+
+	h.setState(
+		func(ps *player.State) {
+			ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = nil, -1, false
+			ps.PlayNextPlayed = map[int][]player.Track{1: {{ID: "old"}, {ID: "new"}}}
+		},
+	)
+	h.a.refillMix()
+	assert.Equal(t, source, h.state().Queue[1].ID, "the source track comes back")
+	assert.Equal(t, queue, playerTrackIDs(h.state().Queue))
+}
+
+func TestMixFollowsTrackQueuedAfterWalkingBack(t *testing.T) {
+	h := newMixHarness(t, numberedSongs(50)...)
+	h.start(t)
+	playTwoRuns(h)
+	walkBackToOldRun(h)
+	extends := len(h.extendCalls())
+
+	// A track queued now joins the run behind the ones already heard.
+	h.setState(
+		func(ps *player.State) {
+			ps.PlayNext = []player.Track{{ID: "old"}, {ID: "new"}, {ID: "newest"}}
+			ps.PlayNextPos = 2
+		},
+	)
+	h.a.refillMix()
+	calls := h.extendCalls()
+	require.Len(t, calls, extends+1)
+	assert.Equal(t, 1, calls[extends].from)
+	assert.Len(t, calls[extends].ids, mixLookahead)
+
+	h.a.refillMix()
+	assert.Len(t, h.extendCalls(), extends+1, "regenerated only once")
+}
+
+func TestMixRestartForgetsHeardRuns(t *testing.T) {
+	h := newMixHarness(t, numberedSongs(50)...)
+	h.start(t)
+	playTwoRuns(h)
+
+	h.start(t)
+	extends := len(h.extendCalls())
+	h.setState(
+		func(ps *player.State) {
+			ps.Index, ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = 1, []player.Track{{ID: "temp"}}, 0, true
+		},
+	)
+	h.a.refillMix()
+	assert.Len(t, h.extendCalls(), extends+1, "the new mix follows its first play-next track")
+}
+
 func TestMixWeightChangeRegeneratesTail(t *testing.T) {
 	h := newMixHarness(t, numberedSongs(20)...)
 	h.start(t)

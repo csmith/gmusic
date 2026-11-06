@@ -177,10 +177,11 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   query); a failed refresh keeps the previous snapshot. Player snapshots wake
   one refill pump, which keeps `mixLookahead` generated tracks after the
   cursor, chaining from the queue's end. It replaces that tail when it no longer
-  reflects the listener: when a play-next track starts, so the mix follows
-  what was actually played, or once a weight slider settles. Every track that
-  plays starts its cooldown, whichever programme it came from. Those local marks
-  last for the session; each scan also merges the server's `played` time, so
+  reflects the listener: when a play-next track first starts, so the mix follows
+  what was actually played (Previous back into a run keeps the tail, as it
+  holds the source tracks stepped back from), or once a weight slider settles.
+  Every track that plays starts its cooldown, whichever programme it came from.
+  Those local marks last for the session; each scan also merges the server's `played` time, so
   recorded plays stay cooling across restarts and include other clients. The
   newer time wins, and missing, unreadable or future values are ignored. Resume
   records only that a mix was playing (`Resume.Mix`): startup reselects the row

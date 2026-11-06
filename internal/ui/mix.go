@@ -131,7 +131,7 @@ func (a *App) playMixRow(s *snapshot, i int) {
 		tracks = append(tracks, a.mixTrackLocked(t))
 	}
 	tracks = append(tracks, s.tracks[i])
-	a.mixRegen, a.mixDry, a.mixSeed = false, false, ""
+	a.mixRegen, a.mixDry = false, false
 	a.mu.Unlock()
 	a.handOverQueue(tracks, "", true, len(tracks)-1, 0, s.gen)
 }
@@ -166,7 +166,7 @@ func (a *App) startMix() {
 	a.mixGen.Reshuffle()
 	picks := a.mixGen.Generate(a.st.mixWeights, lastPlayedID(a.st.ps), nil, 0, mixLookahead+1)
 	gen := a.st.gen
-	a.mixRegen, a.mixDry, a.mixSeed = false, false, ""
+	a.mixRegen, a.mixDry = false, false
 	a.mu.Unlock()
 	if len(picks) == 0 {
 		a.setOpErr("mix: no tracks match the weights")
@@ -322,8 +322,8 @@ func (a *App) refillMix() {
 	a.mu.Lock()
 	switch {
 	case err == nil:
-		if t, temp := ps.PlayNextCurrent(); temp {
-			a.mixSeed = t.ID
+		if _, temp := ps.PlayNextCurrent(); temp {
+			a.mixHeard = max(a.mixHeard, playNextOrdinal(ps)+1)
 		}
 	case plan.regen:
 		a.mixRegen = true
@@ -346,8 +346,10 @@ type mixRefillPlan struct {
 
 // planRefillLocked decides what the queue needs. Generated tracks normally
 // chain from each other, but they are thrown away and regenerated when they no
-// longer reflect the listener: a play-next track has started, so the next
-// track should follow it, or the weights have changed. Call with a.mu held.
+// longer reflect the listener: a play-next track has started for the first
+// time, so the next track should follow it, or the weights have changed.
+// Previous walking back to a run's track changes nothing, as the tail holds the
+// source tracks the listener stepped back from. Call with a.mu held.
 func (a *App) planRefillLocked(ps player.State) mixRefillPlan {
 	next := ps.Index + 1
 	if ps.PlayNextActive {
@@ -356,8 +358,8 @@ func (a *App) planRefillLocked(ps player.State) mixRefillPlan {
 	next = max(min(next, len(ps.Queue)), 0)
 	lastPlayed := lastPlayedID(ps)
 
-	temp, isTemp := ps.PlayNextCurrent()
-	if a.mixRegen || (isTemp && temp.ID != a.mixSeed) {
+	_, isTemp := ps.PlayNextCurrent()
+	if a.mixRegen || (isTemp && playNextOrdinal(ps) >= a.mixHeard) {
 		return mixRefillPlan{from: next, seedID: lastPlayed, count: mixLookahead, regen: true}
 	}
 	tail := len(ps.Queue) - next
@@ -396,6 +398,17 @@ func (a *App) mixWeightsSettled() {
 	a.mu.Unlock()
 	a.saveConfig()
 	a.signalMix()
+}
+
+// playNextOrdinal is the current run track's place among every play-next track
+// of the programme. Previous moves drained runs back into the active one but
+// never reorders them, so a track keeps its place however the listener walks.
+func playNextOrdinal(ps player.State) int {
+	ordinal := ps.PlayNextPos
+	for _, run := range ps.PlayNextPlayed {
+		ordinal += len(run)
+	}
+	return ordinal
 }
 
 func lastPlayedID(ps player.State) string {

@@ -298,12 +298,12 @@ type App struct {
 
 	// Mix generation (a.mu-guarded). mixGen is per session, nil before the
 	// first connect. mixRegen asks the pump to replace the generated tail
-	// (weights changed), mixSeed is the play-next track the tail was last
-	// regenerated from, and mixDry parks the pump while the weights exclude
-	// every track. libraryInterval and libraryRetry are shrunk by tests.
+	// (weights changed), mixHeard counts the programme's play-next tracks the
+	// tail has already followed, and mixDry parks the pump while the weights
+	// exclude every track. libraryInterval and libraryRetry are shrunk by tests.
 	mixGen          *mix.Generator
 	mixRegen        bool
-	mixSeed         string
+	mixHeard        int
 	mixDry          bool
 	mixWeightTimer  *time.Timer
 	libraryCancel   context.CancelFunc
@@ -933,7 +933,7 @@ func (a *App) resetSessionLocked() {
 		a.libraryCancel = nil
 	}
 	a.mixGen = mix.NewGenerator(rand.Uint64, time.Now)
-	a.mixRegen, a.mixDry, a.mixSeed = false, false, ""
+	a.mixRegen, a.mixDry, a.mixHeard = false, false, 0
 	a.st.mixSelected = false
 	a.st.librarySongs, a.st.librarySeconds = 0, 0
 	a.st.libraryLoading = false
@@ -1247,6 +1247,7 @@ func (a *App) handOverQueue(tracks []navidrome.Track, plID string, isMix bool, i
 			a.st.playGen = gen
 			a.st.playPlaylist = plID
 			a.st.playMix = isMix
+			a.mixHeard = 0
 		}
 		a.mu.Unlock()
 		if stale {
