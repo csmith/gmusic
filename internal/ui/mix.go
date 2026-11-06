@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"math"
+	"slices"
 	"strconv"
 	"time"
 
@@ -55,6 +56,38 @@ var mixSliders = []mixSlider{
 	{"Album position", "Tracks 4–6", func(w *mix.Weights) *float64 { return &w.MiddleTrack }},
 	{"Album position", "Tracks 7–10", func(w *mix.Weights) *float64 { return &w.LateTrack }},
 	{"Album position", "Tracks 11+", func(w *mix.Weights) *float64 { return &w.ExtendedTrack }},
+}
+
+// mixHistoryRows is how many already-played tracks the mix view keeps on show.
+const mixHistoryRows = 3
+
+// mixQueue is the mix view's tracks around the cursor. Pending play-next tracks
+// aren't generated, and the sidebar already lists them, so they're left out.
+type mixQueue struct {
+	previous []player.Track
+	current  *player.Track
+	upcoming []player.Track
+}
+
+// newMixQueue splits a player state around its cursor. While a play-next track
+// is loaded the source cursor hasn't played yet, so it's still to come, and the
+// run's earlier tracks are the most recently played.
+func newMixQueue(ps player.State) mixQueue {
+	var q mixQueue
+	if t, ok := currentOrParkedTrack(ps); ok {
+		q.current = &t
+	}
+	cursor := max(min(ps.Index, len(ps.Queue)), 0)
+	next := min(cursor+1, len(ps.Queue))
+	played := ps.Queue[:cursor]
+	if ps.PlayNextActive {
+		next = cursor
+		pos := max(min(ps.PlayNextPos, len(ps.PlayNext)), 0)
+		played = append(slices.Clip(played), ps.PlayNext[:pos]...)
+	}
+	q.previous = played[max(len(played)-mixHistoryRows, 0):]
+	q.upcoming = ps.Queue[next:]
+	return q
 }
 
 // selectMix shows the mix view in place of a playlist.

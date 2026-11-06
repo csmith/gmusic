@@ -168,7 +168,11 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   what was actually played, or once a weight slider settles. Every track that
   plays starts its cooldown, whichever programme it came from; the cooldown
   history lasts for the session. Resume records only that a mix was playing
-  (`Resume.Mix`): startup reselects the row and cues nothing
+  (`Resume.Mix`): startup reselects the row and cues nothing. While a live mix
+  plays, the view lists the last few tracks, the current one and the generated
+  tail, derived from the player state on each frame (`newMixQueue`). Play-next
+  tracks show as history only while their run exists, as the player drops the
+  run when it drains
 - Scrobbling keys off the player's `State.PlaySeq` (bumped once per file
   load the player starts): any change is a new play occurrence — now-playing
   (`scrobble`, submission=false) fires once the track actually plays,

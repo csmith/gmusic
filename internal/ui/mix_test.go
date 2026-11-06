@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/op"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -569,4 +570,155 @@ func TestMixViewRenders(t *testing.T) {
 	rec, _ := laySidebarContent(a, windowHeightDp)
 	assert.Positive(t, rec.dims["mix"].Size.Y)
 	assert.NotPanics(t, func() { frameApp(a, windowWidthDp, windowHeightDp) })
+}
+
+func TestNewMixQueue(t *testing.T) {
+	queue := []player.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}, {ID: "e"}, {ID: "f"}}
+	run := []player.Track{{ID: "x"}, {ID: "y"}, {ID: "z"}}
+
+	cases := []struct {
+		name     string
+		ps       player.State
+		previous []string
+		current  string
+		upcoming []string
+	}{
+		{
+			name:     "first track has no history",
+			ps:       player.State{Queue: queue, Index: 0, Playing: true, PlayNextPos: -1},
+			current:  "a",
+			upcoming: []string{"b", "c", "d", "e", "f"},
+		},
+		{
+			name:     "history is capped to the most recent tracks",
+			ps:       player.State{Queue: queue, Index: 4, Playing: true, PlayNextPos: -1},
+			previous: []string{"b", "c", "d"},
+			current:  "e",
+			upcoming: []string{"f"},
+		},
+		{
+			name: "cursor is still to come during a play-next track",
+			ps: player.State{
+				Queue: queue, Index: 2, Playing: true,
+				PlayNext: run, PlayNextPos: 0, PlayNextActive: true,
+			},
+			previous: []string{"a", "b"},
+			current:  "x",
+			upcoming: []string{"c", "d", "e", "f"},
+		},
+		{
+			name: "earlier run tracks are the latest history",
+			ps: player.State{
+				Queue: queue, Index: 3, Playing: true,
+				PlayNext: run, PlayNextPos: 2, PlayNextActive: true,
+			},
+			previous: []string{"c", "x", "y"},
+			current:  "z",
+			upcoming: []string{"d", "e", "f"},
+		},
+		{
+			name: "an inactive run doesn't count as played",
+			ps: player.State{
+				Queue: queue, Index: 1, Playing: true,
+				PlayNext: run, PlayNextPos: 1,
+			},
+			previous: []string{"a"},
+			current:  "b",
+			upcoming: []string{"c", "d", "e", "f"},
+		},
+		{
+			name:     "stopped keeps the parked track",
+			ps:       player.State{Queue: queue, Index: 1, PlayNextPos: -1},
+			previous: []string{"a"},
+			current:  "b",
+			upcoming: []string{"c", "d", "e", "f"},
+		},
+		{
+			name:     "cursor past the end has nothing current",
+			ps:       player.State{Queue: queue[:2], Index: 2, PlayNextPos: -1},
+			previous: []string{"a", "b"},
+		},
+		{
+			name: "empty player",
+			ps:   player.State{Index: -1, PlayNextPos: -1},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(
+			tc.name,
+			func(t *testing.T) {
+				q := newMixQueue(tc.ps)
+				assert.Equal(t, tc.previous, nilIfEmpty(playerTrackIDs(q.previous)))
+				assert.Equal(t, tc.upcoming, nilIfEmpty(playerTrackIDs(q.upcoming)))
+				if tc.current == "" {
+					assert.Nil(t, q.current)
+					return
+				}
+				require.NotNil(t, q.current)
+				assert.Equal(t, tc.current, q.current.ID)
+			},
+		)
+	}
+}
+
+func TestNewMixQueueLeavesPlayerStateIntact(t *testing.T) {
+	queue := []player.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}}
+	newMixQueue(
+		player.State{
+			Queue: queue, Index: 1, Playing: true,
+			PlayNext: []player.Track{{ID: "x"}, {ID: "y"}}, PlayNextPos: 1, PlayNextActive: true,
+		},
+	)
+	assert.Equal(t, []string{"a", "b", "c", "d"}, playerTrackIDs(queue))
+}
+
+func TestMixQueueShownOnlyForALiveMix(t *testing.T) {
+	cases := []struct {
+		name      string
+		mutate    func(s *state)
+		wantShown bool
+	}{
+		{"mix playing", func(*state) {}, true},
+		{"another programme", func(s *state) { s.playMix = false }, false},
+		{"previous session's queue", func(s *state) { s.playGen = s.gen - 1 }, false},
+		{"handover resolving", func(s *state) { s.resolving = true }, false},
+	}
+	for _, tc := range cases {
+		t.Run(
+			tc.name,
+			func(t *testing.T) {
+				a := newTestApp(t, config.Config{})
+				goOnline(a)
+				a.selectMix()
+				a.update(
+					func(s *state) {
+						s.gen = 2
+						s.playGen = 2
+						s.playMix = true
+						s.ps = player.State{
+							Queue:       []player.Track{{ID: "a", Title: "A"}, {ID: "b", Title: "B"}, {ID: "c", Title: "C"}},
+							Index:       1,
+							Playing:     true,
+							PlayNextPos: -1,
+						}
+						tc.mutate(s)
+					},
+				)
+				a.snapshotState()
+				d := a.layoutMixQueue(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp))
+				if tc.wantShown {
+					assert.Positive(t, d.Size.Y)
+				} else {
+					assert.Zero(t, d.Size.Y)
+				}
+			},
+		)
+	}
+}
+
+func nilIfEmpty(ids []string) []string {
+	if len(ids) == 0 {
+		return nil
+	}
+	return ids
 }

@@ -603,8 +603,9 @@ func (a *App) layoutSidebarRow(
 	)
 }
 
-// layoutMix replaces the track table while the mix is selected: its Play button
-// and the weights it picks tracks by.
+// layoutMix replaces the track table while the mix is selected: its Play button,
+// the weights it picks tracks by and, while it plays, the tracks around the
+// cursor.
 func (a *App) layoutMix(gtx layout.Context) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(
 		gtx,
@@ -615,13 +616,89 @@ func (a *App) layoutMix(gtx layout.Context) layout.Dimensions {
 			func(gtx layout.Context) layout.Dimensions {
 				return material.List(a.theme, &a.w.mixList).Layout(
 					gtx,
-					1,
-					func(gtx layout.Context, _ int) layout.Dimensions {
+					2,
+					func(gtx layout.Context, i int) layout.Dimensions {
+						if i == 1 {
+							return a.layoutMixQueue(gtx)
+						}
 						return layout.UniformInset(unit.Dp(16)).Layout(gtx, a.layoutMixSliders)
 					},
 				)
 			},
 		),
+	)
+}
+
+func (a *App) layoutMixQueue(gtx layout.Context) layout.Dimensions {
+	if !a.snap.mixPlaying {
+		return layout.Dimensions{}
+	}
+	q := newMixQueue(a.snap.ps)
+	children := make([]layout.FlexChild, 0, len(q.previous)+len(q.upcoming)+2)
+	children = append(
+		children,
+		layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Inset{Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(gtx, a.mixGroupHeading("Tracks", true))
+			},
+		),
+	)
+	addRows := func(tracks []player.Track, bg, fg color.NRGBA) {
+		for _, tr := range tracks {
+			children = append(
+				children,
+				layout.Rigid(
+					func(gtx layout.Context) layout.Dimensions {
+						return a.layoutMixQueueRow(gtx, tr, bg, fg)
+					},
+				),
+			)
+		}
+	}
+	addRows(q.previous, color.NRGBA{}, a.cols.muted)
+	if q.current != nil {
+		addRows([]player.Track{*q.current}, a.cols.playingBg, a.cols.primary)
+	}
+	addRows(q.upcoming, color.NRGBA{}, a.cols.secondary)
+	return layout.Inset{Bottom: unit.Dp(16)}.Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+		},
+	)
+}
+
+func (a *App) layoutMixQueueRow(gtx layout.Context, tr player.Track, bg, fg color.NRGBA) layout.Dimensions {
+	return fillRow(
+		gtx,
+		bg,
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(
+				gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					return layout.Flex{Alignment: layout.Middle}.Layout(
+						gtx,
+						layout.Flexed(
+							1,
+							func(gtx layout.Context) layout.Dimensions {
+								t := material.Body2(a.theme, trackLine(tr.Title, tr.Artist))
+								t.Color = fg
+								t.MaxLines = 1
+								t.Truncator = "…"
+								return t.Layout(gtx)
+							},
+						),
+						layout.Rigid(
+							func(gtx layout.Context) layout.Dimensions {
+								t := material.Caption(a.theme, formatDuration(tr.Duration))
+								t.Color = fg
+								return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, t.Layout)
+							},
+						),
+					)
+				},
+			)
+		},
 	)
 }
 

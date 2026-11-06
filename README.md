@@ -25,7 +25,8 @@ browse your playlists and play them through local mpv playback in a single
   library, generated as it goes. Tracks are picked at random, weighted by
   rating, play count, album position and how well they follow the last track
   played, and don't repeat for 6 hours. Selecting the row shows a slider for
-  each weight, from Off through 0.1 to 10
+  each weight, from Off through 0.1 to 10, and while the mix plays, the last
+  few tracks, the current one and those coming up
 - The window title follows playback — ▶ or ⏸ plus the current track's
   name and artist (a queued temp track when that is what plays) — and
   shows the plain app name when nothing is playing

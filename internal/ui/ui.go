@@ -147,6 +147,7 @@ type snapshot struct {
 	searchLoading    bool
 	mixSelected      bool
 	mixWeights       mix.Weights
+	mixPlaying       bool // ps describes a live mix, not a programme being replaced
 	librarySongs     int
 	librarySeconds   int
 	libraryLoading   bool
@@ -559,6 +560,7 @@ func (a *App) snapshotState() {
 		searchLoading:    a.st.searchLoading,
 		mixSelected:      a.st.mixSelected,
 		mixWeights:       a.st.mixWeights,
+		mixPlaying:       a.st.playMix && a.st.playGen == a.st.gen && !a.st.resolving,
 		librarySongs:     a.st.librarySongs,
 		librarySeconds:   a.st.librarySeconds,
 		libraryLoading:   a.st.libraryLoading,
