@@ -32,13 +32,13 @@ const (
 	mixSliderOffZone = 0.04
 )
 
-// mixSlider is one adjustable weight in the mix view.
+// mixSlider is one adjustable weight in the mix config overlay.
 type mixSlider struct {
 	group, label string
 	field        func(*mix.Weights) *float64
 }
 
-// mixColumnBreak is the index of the first slider in the view's second column.
+// mixColumnBreak is the index of the first slider in the overlay's second column.
 const mixColumnBreak = 9
 
 var mixSliders = []mixSlider{
@@ -433,6 +433,22 @@ func (a *App) planRefillLocked(ps player.State) mixRefillPlan {
 		plan.seedID = t.ID
 	}
 	return plan
+}
+
+// The mix config overlay's state is frame-goroutine-only. Its sliders keep their
+// values while it's closed, and a pending weight change settles on its own timer.
+func (a *App) openMixConfig() {
+	if !a.searchOpen {
+		a.mixConfigOpen = true
+	}
+}
+
+// dropStaleMixConfig closes the overlay once what it was opened over has gone,
+// so it doesn't reappear when the settings form is dismissed.
+func (a *App) dropStaleMixConfig() {
+	if a.mixConfigOpen && (a.showForm() || !a.snap.mixSelected) {
+		a.mixConfigOpen = false
+	}
 }
 
 // applyMixWeight records a slider change. Called on the frame goroutine.

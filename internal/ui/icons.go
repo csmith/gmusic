@@ -29,6 +29,7 @@ const (
 	iconPlus
 	iconDisc
 	iconSearch
+	iconSliders
 )
 
 const (
@@ -200,6 +201,16 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 		p.MoveTo(f32.Pt(14.4*px, 14.4*px))
 		p.LineTo(f32.Pt(19.5*px, 19.5*px))
 		stroke(p.End(), 2.8*px)
+	case iconSliders:
+		// Three horizontal tracks, each with a knob at a different position.
+		for _, s := range []struct{ y, knob float32 }{{6, 15.5}, {12, 8}, {18, 14}} {
+			var p clip.Path
+			p.Begin(gtx.Ops)
+			p.MoveTo(f32.Pt(3.5*px, s.y*px))
+			p.LineTo(f32.Pt(20.5*px, s.y*px))
+			stroke(p.End(), 1.8*px)
+			fill(circle(s.knob, s.y, 2.8))
+		}
 	}
 	return layout.Dimensions{Size: image.Pt(sz, sz)}
 }

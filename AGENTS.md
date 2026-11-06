@@ -81,7 +81,8 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 - `internal/ui/` — the Gio window: playlist sidebar, track table (rows
   play on click, with loved/rating edits and a queue-to-play-next action
   per row), transport bar, a search overlay (sidebar icon, Ctrl+K, Ctrl+F
-  or /: debounced track search with Play/Queue actions per result), and a
+  or /: debounced track search with Play/Queue actions per result), a mix config
+  overlay (the mix's weight sliders, opened from the mix view's header), and a
   window title that follows playback (▶/⏸ + current track, app name when idle)
 
 ## Key details
@@ -174,6 +175,12 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   generation), never on async-mutated live indices. Ad-hoc session inserts
   (search results about to play or queue) merge into the metadata index
   without overwriting entries the session already knows
+- Overlays are modal, one at a time, and share `layoutOverlay`/`layoutDialog`:
+  Escape or a click on the dim backdrop closes them. Gio's hit testing passes
+  through areas without a handler, so the backdrop's click handler and a tag on
+  the panel are what keep pointer events from the browser beneath; the panel is
+  the backdrop's sibling, as a parent also gets its children's events. Global
+  shortcuts stand down while one is up
 - The mix (`internal/ui/mix.go`) is a synthetic sidebar row, not a playlist:
   `mixSelected` stands in for a selection and `playMix`, committed with the
   programme handovers under `handoverMu`, marks the queue as extendable. Each
@@ -194,9 +201,12 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   recorded plays stay cooling across restarts and include other clients. The
   newer time wins, and missing, unreadable or future values are ignored. Resume
   records only that a mix was playing (`Resume.Mix`): startup reselects the row
-  and cues nothing. While a live mix plays, the view lists the last few tracks,
-  the current one and the generated tail, derived from the player state on each
-  frame (`newMixQueue`). They use the playlist's track table: rows resolve
+  and cues nothing. The weight sliders live in the mix config overlay, which
+  closes if the settings form appears or the mix stops being selected; their
+  events are drained every frame, and a move settles on its own timer, so closing
+  it mid-debounce loses nothing. While a live mix plays, the view lists the last
+  few tracks, the current one and the generated tail, derived from the player
+  state on each frame (`newMixQueue`). They use the playlist's track table: rows resolve
   through `metaByID`, so edits need no row bookkeeping, and clicks act on the
   rows the previous frame drew (`App.shown`), as a mix's rows shift when it
   advances. Clicking a row plays that track, keeping the history behind it and

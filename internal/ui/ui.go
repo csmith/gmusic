@@ -192,6 +192,12 @@ type widgets struct {
 	mixRow          widget.Clickable
 	mixList         widget.List
 	mixSliders      []widget.Float // parallel to the package's mixSliders
+	mixConfigBtn    widget.Clickable
+	mixConfigList   widget.List
+	// The modal overlays' shared input areas: the dim backdrop, and a tag that
+	// stops pointer events on the panel from reaching whatever lies beneath it.
+	overlayBackdrop widget.Clickable
+	overlayPanel    struct{ _ byte }
 }
 
 // App is the gmusic window. Only the frame goroutine touches widgets;
@@ -274,6 +280,7 @@ type App struct {
 	// cancellation and title record are a.mu-guarded because debounce timer
 	// and shutdown goroutines touch them. searchDebounce is shrunk by tests.
 	searchOpen     bool           // the overlay is up over the browser
+	mixConfigOpen  bool           // the mix config overlay is up over the browser
 	searchSeq      int            // only the newest query stores results
 	searchTimer    *time.Timer    // pending debounced dispatch
 	searchCancel   *searchRequest // in-flight request's cancellation handle
@@ -384,6 +391,7 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 		a.st.mixWeights = *cfg.Mix
 	}
 	a.w.mixList.Axis = layout.Vertical
+	a.w.mixConfigList.Axis = layout.Vertical
 	a.w.mixSliders = make([]widget.Float, len(mixSliders))
 	for i, s := range mixSliders {
 		a.w.mixSliders[i].Value = weightToSlider(*s.field(&a.st.mixWeights))
@@ -661,10 +669,11 @@ func (a *App) handleEvents(gtx layout.Context) {
 	a.handleButtons(gtx)
 	a.handleEditButtons(gtx)
 	a.handleBrowserEvents(gtx)
+	a.dropStaleMixConfig()
 }
 
-// handleEscapeKey closes the search overlay when it is up, else the settings
-// overlay (abandoning any reconnect it started).
+// handleEscapeKey closes whichever overlay is up, else the settings form
+// (abandoning any reconnect it started).
 func (a *App) handleEscapeKey(gtx layout.Context) {
 	for {
 		ev, ok := gtx.Event(key.Filter{Name: key.NameEscape})
@@ -672,13 +681,22 @@ func (a *App) handleEscapeKey(gtx layout.Context) {
 			return
 		}
 		if e, ok := ev.(key.Event); ok && e.State == key.Press {
-			if a.searchOpen {
-				a.closeSearch()
+			if a.overlayOpen() {
+				a.closeOverlay()
 			} else {
 				a.closeSettings()
 			}
 		}
 	}
+}
+
+func (a *App) overlayOpen() bool {
+	return a.searchOpen || a.mixConfigOpen
+}
+
+func (a *App) closeOverlay() {
+	a.closeSearch()
+	a.mixConfigOpen = false
 }
 
 func (a *App) handleFormEditors(gtx layout.Context) {
@@ -740,6 +758,12 @@ func (a *App) handleButtons(gtx layout.Context) {
 
 	for a.w.searchBtn.Clicked(gtx) {
 		a.openSearch(gtx)
+	}
+	for a.w.mixConfigBtn.Clicked(gtx) {
+		a.openMixConfig()
+	}
+	for a.w.overlayBackdrop.Clicked(gtx) {
+		a.closeOverlay()
 	}
 	for a.w.refreshBtn.Clicked(gtx) {
 		a.fetchPlaylists()

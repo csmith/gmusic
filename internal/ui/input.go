@@ -34,7 +34,7 @@ func (a *App) handleSpaceKey(gtx layout.Context) {
 		if !ok || e.State != key.Press {
 			continue
 		}
-		if a.showForm() || a.searchOpen || a.textEntryFocused(gtx) || !a.spaceMayToggle() {
+		if a.showForm() || a.overlayOpen() || a.textEntryFocused(gtx) || !a.spaceMayToggle() {
 			continue
 		}
 		a.transportPause()

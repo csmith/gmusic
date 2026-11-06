@@ -71,9 +71,9 @@ type searchRequest struct {
 }
 
 // handleSearchKeys opens the overlay on Ctrl+K, Ctrl+F or / — browser only:
-// the connection form (first run or settings) covers the app, and search
-// over a dead session has no client to ask. Shift is optional on / for
-// layouts that need it to type a slash.
+// the connection form (first run or settings) covers the app, search over a
+// dead session has no client to ask, and only one overlay is up at a time.
+// Shift is optional on / for layouts that need it to type a slash.
 func (a *App) handleSearchKeys(gtx layout.Context) {
 	for {
 		ev, ok := gtx.Event(
@@ -85,7 +85,7 @@ func (a *App) handleSearchKeys(gtx layout.Context) {
 			return
 		}
 		e, ok := ev.(key.Event)
-		if !ok || e.State != key.Press || a.showForm() || a.textEntryFocused(gtx) {
+		if !ok || e.State != key.Press || a.showForm() || a.mixConfigOpen || a.textEntryFocused(gtx) {
 			continue
 		}
 		a.openSearch(gtx)

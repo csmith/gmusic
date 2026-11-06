@@ -1,0 +1,447 @@
+package ui
+
+import (
+	"image"
+	"path/filepath"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"gioui.org/f32"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/op"
+	"gioui.org/widget"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	"chameth.com/gmusic/internal/config"
+)
+
+// overlayHarness drives an online app with the mix selected and playing through
+// a real input router.
+type overlayHarness struct {
+	*eventTest
+	t       *testing.T
+	cfgPath string
+	tick    time.Duration
+}
+
+func newOverlayHarness(t *testing.T) *overlayHarness {
+	t.Helper()
+	cfgPath := filepath.Join(t.TempDir(), "config.json")
+	a := newTestAppAt(t, config.Config{}, cfgPath)
+	goOnline(a)
+	liveMixApp(a, abcdeQueue(1))
+	h := &overlayHarness{eventTest: newEventTest(t, a), t: t, cfgPath: cfgPath}
+	h.frame()
+	return h
+}
+
+func (h *overlayHarness) pointer(kind pointer.Kind, p f32.Point, buttons pointer.Buttons) {
+	h.tick += 50 * time.Millisecond
+	h.r.Queue(pointer.Event{Kind: kind, Source: pointer.Mouse, Buttons: buttons, Position: p, Time: h.tick})
+	h.frame()
+}
+
+func (h *overlayHarness) press(p f32.Point) {
+	h.pointer(pointer.Move, p, 0)
+	h.pointer(pointer.Press, p, pointer.ButtonPrimary)
+}
+
+func (h *overlayHarness) release(p f32.Point) {
+	h.pointer(pointer.Release, p, 0)
+}
+
+func (h *overlayHarness) click(p f32.Point) {
+	h.press(p)
+	h.release(p)
+	// Double-click detection: keep successive clicks apart.
+	h.tick += time.Second
+}
+
+func (h *overlayHarness) key(name key.Name, mod key.Modifiers) {
+	h.r.Queue(
+		key.Event{Name: name, Modifiers: mod, State: key.Press},
+		key.Event{Name: name, Modifiers: mod, State: key.Release},
+	)
+	h.frame()
+}
+
+// locate moves the pointer over the window until cl reports a hover.
+func (h *overlayHarness) locate(cl *widget.Clickable) f32.Point {
+	h.t.Helper()
+	for y := 2; y < windowHeightDp; y += 6 {
+		for x := 2; x < windowWidthDp; x += 6 {
+			p := f32.Pt(float32(x), float32(y))
+			h.pointer(pointer.Move, p, 0)
+			if cl.Hovered() {
+				return p
+			}
+		}
+	}
+	require.FailNow(h.t, "widget not found under the pointer")
+	return f32.Point{}
+}
+
+func (h *overlayHarness) openMixConfig() {
+	h.t.Helper()
+	h.click(h.locate(&h.a.w.mixConfigBtn))
+	require.True(h.t, h.a.mixConfigOpen, "the header button did not open the mix config")
+	h.frame()
+}
+
+func panelOrigin(w, h int) f32.Point {
+	return f32.Pt(float32(windowWidthDp-w)/2, float32(windowHeightDp-h)/2)
+}
+
+// locateFirstSlider presses down the panel until the first weight slider moves,
+// and returns the point it was pressed at, still held down.
+func (h *overlayHarness) locateFirstSlider() f32.Point {
+	h.t.Helper()
+	origin := panelOrigin(mixConfigPanelWidthDp, mixConfigPanelHeightDp)
+	start := h.a.w.mixSliders[0].Value
+	for dy := float32(0); dy < mixConfigPanelHeightDp; dy += 2 {
+		p := origin.Add(f32.Pt(180, dy))
+		h.press(p)
+		if h.a.w.mixSliders[0].Value != start {
+			return p
+		}
+		h.release(p)
+	}
+	require.FailNow(h.t, "first weight slider not found")
+	return f32.Point{}
+}
+
+func (h *overlayHarness) starredWeight() float64 {
+	h.a.mu.Lock()
+	defer h.a.mu.Unlock()
+	return h.a.st.mixWeights.Starred
+}
+
+var overlayKinds = []struct {
+	name         string
+	open         func(*overlayHarness)
+	isOpen       func(*App) bool
+	panelW, panH int
+}{
+	{
+		name:   "mix config",
+		open:   (*overlayHarness).openMixConfig,
+		isOpen: func(a *App) bool { return a.mixConfigOpen },
+		panelW: mixConfigPanelWidthDp,
+		panH:   mixConfigPanelHeightDp,
+	},
+	{
+		name: "search",
+		open: func(h *overlayHarness) {
+			h.key("K", key.ModCtrl)
+			h.frame()
+		},
+		isOpen: func(a *App) bool { return a.searchOpen },
+		panelW: searchPanelWidthDp,
+		panH:   searchPanelHeightDp,
+	},
+}
+
+func TestOverlayClosing(t *testing.T) {
+	for _, kind := range overlayKinds {
+		t.Run(
+			kind.name,
+			func(t *testing.T) {
+				h := newOverlayHarness(t)
+				kind.open(h)
+				require.True(t, kind.isOpen(h.a))
+
+				h.key(key.NameEscape, 0)
+				assert.False(t, kind.isOpen(h.a), "Escape must close it")
+				h.frame()
+
+				kind.open(h)
+				h.click(panelOrigin(kind.panelW, kind.panH).Add(f32.Pt(float32(kind.panelW)-30, 20)))
+				assert.True(t, kind.isOpen(h.a), "a click inside the panel must not close it")
+
+				h.click(f32.Pt(5, 5))
+				assert.False(t, kind.isOpen(h.a), "a click on the backdrop must close it")
+			},
+		)
+	}
+}
+
+func TestOverlayBlocksPointerFromBrowser(t *testing.T) {
+	for _, kind := range overlayKinds {
+		t.Run(
+			kind.name,
+			func(t *testing.T) {
+				h := newOverlayHarness(t)
+				a := h.a
+				settings := h.locate(&a.w.settingsBtn)
+				play := h.locate(&a.w.playBtn)
+				row := h.locate(&a.w.trackRows[0])
+				h.pointer(pointer.Move, f32.Pt(5, 5), 0)
+				kind.open(h)
+
+				var hovered []string
+				check := func(name string, cl *widget.Clickable) {
+					if cl.Hovered() {
+						hovered = append(hovered, name)
+					}
+				}
+				for y := 2; y < windowHeightDp; y += 20 {
+					for x := 2; x < windowWidthDp; x += 20 {
+						h.pointer(pointer.Move, f32.Pt(float32(x), float32(y)), 0)
+						check("settings", &a.w.settingsBtn)
+						check("search", &a.w.searchBtn)
+						check("mix row", &a.w.mixRow)
+						check("play", &a.w.playBtn)
+						check("config", &a.w.mixConfigBtn)
+						check("track row", &a.w.trackRows[0])
+					}
+				}
+				assert.Empty(t, hovered, "browser widgets reacted beneath the overlay")
+
+				a.mu.Lock()
+				playSeq := a.playSeq
+				a.mu.Unlock()
+				for _, p := range []f32.Point{settings, play, row} {
+					// A click outside the panel closes the overlay; it must still
+					// act on nothing beneath.
+					if !kind.isOpen(a) {
+						kind.open(h)
+					}
+					h.click(p)
+				}
+				a.mu.Lock()
+				settingsOpen, playSeqAfter := a.settingsOpen, a.playSeq
+				a.mu.Unlock()
+				assert.False(t, settingsOpen, "a click reached the settings button")
+				assert.Equal(t, playSeq, playSeqAfter, "a click started playback")
+			},
+		)
+	}
+}
+
+func TestOverlayShortcuts(t *testing.T) {
+	for _, kind := range overlayKinds {
+		t.Run(
+			kind.name,
+			func(t *testing.T) {
+				h := newOverlayHarness(t)
+				var toggles atomic.Int32
+				h.a.transportPause = func() { toggles.Add(1) }
+				kind.open(h)
+
+				h.pressSpace()
+				h.frame()
+				assert.Zero(t, toggles.Load(), "Space toggled playback beneath the overlay")
+
+				h.key(key.NameEscape, 0)
+				h.frame()
+				h.pressSpace()
+				h.frame()
+				assert.EqualValues(t, 1, toggles.Load(), "Space must work again once closed")
+			},
+		)
+	}
+}
+
+func TestOnlyOneOverlayAtATime(t *testing.T) {
+	h := newOverlayHarness(t)
+	h.openMixConfig()
+	for _, chord := range []struct {
+		name key.Name
+		mod  key.Modifiers
+	}{{"K", key.ModCtrl}, {"F", key.ModCtrl}, {"/", 0}} {
+		h.key(chord.name, chord.mod)
+		assert.False(t, h.a.searchOpen, "%s opened search over the mix config", chord.name)
+		assert.True(t, h.a.mixConfigOpen)
+	}
+	h.key(key.NameEscape, 0)
+
+	h.key("K", key.ModCtrl)
+	require.True(t, h.a.searchOpen)
+	h.a.openMixConfig()
+	assert.False(t, h.a.mixConfigOpen, "the mix config opened over search")
+}
+
+func TestMixConfigDoesNotLinger(t *testing.T) {
+	cases := []struct {
+		name  string
+		leave func(*App)
+		back  func(*App)
+	}{
+		{
+			name: "settings form",
+			leave: func(a *App) {
+				a.mu.Lock()
+				a.settingsOpen = true
+				a.mu.Unlock()
+			},
+			back: func(a *App) {
+				a.mu.Lock()
+				a.settingsOpen = false
+				a.mu.Unlock()
+			},
+		},
+		{
+			name:  "connection lost",
+			leave: func(a *App) { a.update(func(s *state) { s.conn = connForm }) },
+			back:  func(a *App) { a.update(func(s *state) { s.conn = connOnline }) },
+		},
+		{
+			name:  "mix deselected",
+			leave: func(a *App) { a.update(func(s *state) { s.mixSelected = false }) },
+			back:  func(a *App) { a.update(func(s *state) { s.mixSelected = true }) },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(
+			tc.name,
+			func(t *testing.T) {
+				h := newOverlayHarness(t)
+				h.openMixConfig()
+				tc.leave(h.a)
+				h.frame()
+				assert.False(t, h.a.mixConfigOpen)
+				tc.back(h.a)
+				h.frame()
+				assert.False(t, h.a.mixConfigOpen, "the overlay came back")
+			},
+		)
+	}
+}
+
+func TestMixSlidersOnlyInTheOverlay(t *testing.T) {
+	h := newOverlayHarness(t)
+	h.a.update(func(s *state) { s.playMix = false })
+	h.frame()
+	before := h.a.w.mixSliders[0].Value
+	for dy := 0; dy < windowHeightDp; dy += 12 {
+		p := f32.Pt(sidebarWidthDp+200, float32(dy))
+		h.press(p)
+		h.release(p)
+	}
+	assert.InDelta(t, before, h.a.w.mixSliders[0].Value, 0, "the mix view must not lay the sliders out")
+}
+
+func TestMixWeightEditSurvivesClosingMidDebounce(t *testing.T) {
+	h := newOverlayHarness(t)
+	h.openMixConfig()
+
+	p := h.locateFirstSlider()
+	h.pointer(pointer.Move, p.Add(f32.Pt(30, 0)), pointer.ButtonPrimary)
+	h.release(p.Add(f32.Pt(30, 0)))
+	dragged := h.a.w.mixSliders[0].Value
+	want := sliderToWeight(dragged)
+	assert.InDelta(t, want, h.starredWeight(), 1e-9, "the drag must apply")
+
+	h.key(key.NameEscape, 0)
+	require.False(t, h.a.mixConfigOpen)
+
+	// The save happens while closed, once the debounce runs out.
+	waitFor(
+		t,
+		"the weight to settle and persist",
+		func() bool {
+			cfg, err := config.Load(h.cfgPath)
+			return err == nil && cfg.Mix != nil && cfg.Mix.Starred == want
+		},
+	)
+	h.a.mu.Lock()
+	regen := h.a.mixRegen
+	h.a.mu.Unlock()
+	assert.True(t, regen, "settling must ask for the mix's tail to be regenerated")
+
+	h.frame()
+	h.openMixConfig()
+	assert.InDelta(t, dragged, h.a.w.mixSliders[0].Value, 0, "the slider must keep its position on reopening")
+}
+
+func TestMixSliderDragEndingOnBackdropKeepsOverlayOpen(t *testing.T) {
+	h := newOverlayHarness(t)
+	h.openMixConfig()
+
+	h.locateFirstSlider()
+	backdrop := f32.Pt(5, 5)
+	h.pointer(pointer.Move, backdrop, pointer.ButtonPrimary)
+	h.release(backdrop)
+
+	assert.True(t, h.a.mixConfigOpen, "finishing a drag over the backdrop is not a click on it")
+	assert.Zero(t, h.a.w.mixSliders[0].Value, "the drag clamps at the slider's start")
+	assert.Zero(t, h.starredWeight())
+}
+
+func TestMixSliderWorksAfterClosingMidDrag(t *testing.T) {
+	h := newOverlayHarness(t)
+	h.openMixConfig()
+
+	p := h.locateFirstSlider()
+	h.key(key.NameEscape, 0)
+	require.False(t, h.a.mixConfigOpen)
+	h.frame()
+	h.release(p)
+	h.frame()
+	assert.False(t, h.a.w.mixSliders[0].Dragging())
+	held := h.a.w.mixSliders[0].Value
+
+	h.openMixConfig()
+	target := p.Add(f32.Pt(-40, 0))
+	h.press(target)
+	h.release(target)
+	assert.Less(t, h.a.w.mixSliders[0].Value, held, "the slider must respond after being reopened")
+	assert.InDelta(t, sliderToWeight(h.a.w.mixSliders[0].Value), h.starredWeight(), 1e-9)
+}
+
+func TestMixConfigPanelFits(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	goOnline(a)
+	a.selectMix()
+	a.snapshotState()
+
+	lay := func(w, h int) image.Point {
+		var ops op.Ops
+		gtx := headlessContext(&ops, w, h)
+		gtx.Constraints.Min = image.Point{}
+		return a.layoutMixConfigPanel(gtx).Size
+	}
+
+	assert.Equal(t, image.Pt(mixConfigPanelWidthDp, mixConfigPanelHeightDp), lay(windowWidthDp, windowHeightDp))
+	assert.GreaterOrEqual(
+		t,
+		a.w.mixConfigList.Position.OffsetLast,
+		0,
+		"every slider must show without scrolling in the default window",
+	)
+
+	assert.Equal(t, image.Pt(300, 250), lay(300, 250), "the panel must clamp to a small window")
+	assert.Negative(t, a.w.mixConfigList.Position.OffsetLast, "what doesn't fit must scroll")
+}
+
+func TestMixSlidersStackWhenNarrow(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	goOnline(a)
+	a.snapshotState()
+
+	height := func(w int) int {
+		var ops op.Ops
+		return a.layoutMixSliders(rigidSlotContext(&ops, w, layoutListInf)).Size.Y
+	}
+	wide := height(2*mixColumnMinWidthDp + mixColumnGapDp)
+	narrow := height(2*mixColumnMinWidthDp + mixColumnGapDp - 1)
+	assert.Greater(t, narrow, wide, "one column holds every slider")
+}
+
+func TestOverlaysSurviveTinyWindows(t *testing.T) {
+	for _, kind := range overlayKinds {
+		t.Run(
+			kind.name,
+			func(t *testing.T) {
+				h := newOverlayHarness(t)
+				kind.open(h)
+				for _, sz := range []image.Point{{X: 700, Y: 300}, {X: 300, Y: 160}, {X: 40, Y: 40}} {
+					assert.Equal(t, sz, frameApp(h.a, sz.X, sz.Y).Size)
+				}
+			},
+		)
+	}
+}

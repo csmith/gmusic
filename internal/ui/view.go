@@ -28,18 +28,28 @@ func (a *App) layoutRoot(gtx layout.Context) layout.Dimensions {
 	if a.showForm() {
 		return a.layoutForm(gtx)
 	}
-	if a.searchOpen {
-		return layout.Stack{Alignment: layout.NW}.Layout(
-			gtx,
-			layout.Expanded(a.layoutBrowser),
-			layout.Stacked(a.layoutSearchOverlay),
-		)
+	var panel layout.Widget
+	switch {
+	case a.searchOpen:
+		panel = a.layoutSearchPanel
+	case a.mixConfigOpen:
+		panel = a.layoutMixConfigPanel
+	default:
+		return a.layoutBrowser(gtx)
 	}
-	return a.layoutBrowser(gtx)
+	return layout.Stack{Alignment: layout.NW}.Layout(
+		gtx,
+		layout.Expanded(a.layoutBrowser),
+		layout.Stacked(
+			func(gtx layout.Context) layout.Dimensions {
+				return a.layoutOverlay(gtx, panel)
+			},
+		),
+	)
 }
 
 // layoutBrowser is the online main view: sidebar + track table over a
-// transport bar. The search overlay stacks over it when open.
+// transport bar. An overlay stacks over it when open.
 func (a *App) layoutBrowser(gtx layout.Context) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(
 		gtx,
@@ -603,9 +613,8 @@ func (a *App) layoutSidebarRow(
 	)
 }
 
-// layoutMix replaces the track table while the mix is selected: its Play button,
-// the weights it picks tracks by and, while it plays, the tracks around the
-// cursor.
+// layoutMix replaces the track table while the mix is selected: its Play and
+// config buttons and, while it plays, the tracks around the cursor.
 func (a *App) layoutMix(gtx layout.Context) layout.Dimensions {
 	return layout.Flex{Axis: layout.Vertical}.Layout(
 		gtx,
@@ -616,12 +625,9 @@ func (a *App) layoutMix(gtx layout.Context) layout.Dimensions {
 			func(gtx layout.Context) layout.Dimensions {
 				return material.List(a.theme, &a.w.mixList).Layout(
 					gtx,
-					2,
-					func(gtx layout.Context, i int) layout.Dimensions {
-						if i == 1 {
-							return a.layoutMixQueue(gtx)
-						}
-						return layout.UniformInset(unit.Dp(16)).Layout(gtx, a.layoutMixSliders)
+					1,
+					func(gtx layout.Context, _ int) layout.Dimensions {
+						return a.layoutMixQueue(gtx)
 					},
 				)
 			},
@@ -634,8 +640,8 @@ func (a *App) layoutMixQueue(gtx layout.Context) layout.Dimensions {
 	if n == 0 {
 		return layout.Dimensions{}
 	}
-	children := make([]layout.FlexChild, 0, n+2)
-	children = append(children, layout.Rigid(a.hDivider), layout.Rigid(a.layoutTableHeader))
+	children := make([]layout.FlexChild, 0, n+1)
+	children = append(children, layout.Rigid(a.layoutTableHeader))
 	for i := range n {
 		children = append(
 			children,
@@ -699,6 +705,12 @@ func (a *App) layoutMixHeader(gtx layout.Context) layout.Dimensions {
 				),
 				layout.Rigid(
 					func(gtx layout.Context) layout.Dimensions {
+						return a.iconButton(gtx, &a.w.mixConfigBtn, iconSliders, a.cols.secondary, "Mix weights")
+					},
+				),
+				layout.Rigid(spacer(8)),
+				layout.Rigid(
+					func(gtx layout.Context) layout.Dimensions {
 						if s.librarySongs == 0 || s.resolving {
 							gtx = gtx.Disabled()
 						}
@@ -713,14 +725,58 @@ func (a *App) layoutMixHeader(gtx layout.Context) layout.Dimensions {
 	)
 }
 
+const (
+	mixConfigPanelWidthDp  = 680
+	mixConfigPanelHeightDp = 380
+	mixColumnGapDp         = 24
+	// Below this width a column's sliders get too short to use, so the columns
+	// stack and the panel scrolls.
+	mixColumnMinWidthDp = 220
+)
+
+func (a *App) layoutMixConfigPanel(gtx layout.Context) layout.Dimensions {
+	return a.layoutDialog(
+		gtx,
+		mixConfigPanelWidthDp,
+		mixConfigPanelHeightDp,
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Axis: layout.Vertical}.Layout(
+				gtx,
+				layout.Rigid(
+					func(gtx layout.Context) layout.Dimensions {
+						t := material.H6(a.theme, "Mix weights")
+						t.Color = a.cols.primary
+						return layout.Inset{Bottom: unit.Dp(8)}.Layout(gtx, t.Layout)
+					},
+				),
+				layout.Flexed(
+					1,
+					func(gtx layout.Context) layout.Dimensions {
+						return material.List(a.theme, &a.w.mixConfigList).Layout(
+							gtx,
+							1,
+							func(gtx layout.Context, _ int) layout.Dimensions {
+								return a.layoutMixSliders(gtx)
+							},
+						)
+					},
+				),
+			)
+		},
+	)
+}
+
 func (a *App) layoutMixSliders(gtx layout.Context) layout.Dimensions {
+	if gtx.Constraints.Max.X < gtx.Dp(2*mixColumnMinWidthDp+mixColumnGapDp) {
+		return a.layoutMixColumn(gtx, 0, len(mixSliders))
+	}
 	return layout.Flex{Spacing: layout.SpaceBetween}.Layout(
 		gtx,
 		layout.Flexed(
 			1,
 			func(gtx layout.Context) layout.Dimensions { return a.layoutMixColumn(gtx, 0, mixColumnBreak) },
 		),
-		layout.Rigid(spacer(24)),
+		layout.Rigid(spacer(mixColumnGapDp)),
 		layout.Flexed(
 			1,
 			func(gtx layout.Context) layout.Dimensions {
@@ -1628,11 +1684,11 @@ const (
 	searchPanelHeightDp = 480
 )
 
-// layoutSearchOverlay dims the browser and centers the search panel over
-// the whole window: the query field, a status line (loader, error or
-// result count) and the result rows, each with explicit Play and Queue
-// actions.
-func (a *App) layoutSearchOverlay(gtx layout.Context) layout.Dimensions {
+// layoutOverlay dims the browser and centers a panel over the whole window. A
+// clip area alone doesn't stop gio's hit testing, so the backdrop's click handler
+// is what keeps pointer events from the browser. It's the panel's sibling, not
+// its parent, as parents also receive their children's events.
+func (a *App) layoutOverlay(gtx layout.Context, panel layout.Widget) layout.Dimensions {
 	// Dim the whole browser behind the panel.
 	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 	paint.Fill(gtx.Ops, a.cols.overlay)
@@ -1642,15 +1698,24 @@ func (a *App) layoutSearchOverlay(gtx layout.Context) layout.Dimensions {
 	// it to the full window so the dialog centres over everything,
 	// transport bar included.
 	gtx.Constraints.Min = gtx.Constraints.Max
-	return layout.Center.Layout(gtx, a.layoutSearchPanel)
+	a.w.overlayBackdrop.Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Dimensions{Size: gtx.Constraints.Max}
+		},
+	)
+	return layout.Center.Layout(gtx, panel)
 }
 
-// layoutSearchPanel is the dialog itself: a bordered surface clamped to
-// the window in narrow layouts, holding the search body inside a 12 dp
-// inset.
 func (a *App) layoutSearchPanel(gtx layout.Context) layout.Dimensions {
-	w := min(gtx.Dp(searchPanelWidthDp), gtx.Constraints.Max.X)
-	h := min(gtx.Dp(searchPanelHeightDp), gtx.Constraints.Max.Y)
+	return a.layoutDialog(gtx, searchPanelWidthDp, searchPanelHeightDp, a.layoutSearchBody)
+}
+
+// layoutDialog is a bordered surface clamped to the window in narrow layouts,
+// holding body inside a 12 dp inset.
+func (a *App) layoutDialog(gtx layout.Context, widthDp, heightDp unit.Dp, body layout.Widget) layout.Dimensions {
+	w := min(gtx.Dp(widthDp), gtx.Constraints.Max.X)
+	h := min(gtx.Dp(heightDp), gtx.Constraints.Max.Y)
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
 	return widget.Border{
@@ -1661,8 +1726,9 @@ func (a *App) layoutSearchPanel(gtx layout.Context) layout.Dimensions {
 		gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
+			event.Op(gtx.Ops, &a.w.overlayPanel)
 			paint.Fill(gtx.Ops, a.cols.surface)
-			return layout.UniformInset(unit.Dp(12)).Layout(gtx, a.layoutSearchBody)
+			return layout.UniformInset(unit.Dp(12)).Layout(gtx, body)
 		},
 	)
 }
