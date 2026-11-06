@@ -1266,3 +1266,25 @@ func TestPlayAndCueDropPlayedRuns(t *testing.T) {
 	st = waitFor(t, env.p, "cued", func(s State) bool { return s.PlaySeq == seq+1 && !s.Loading })
 	assert.Equal(t, []string{"t0", "t1"}, trackIDs(st.Played()))
 }
+
+func TestPreviousReturnsIntoDrainedQueuedOnlyRun(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	ctx := context.Background()
+	_, run := playNextQueue("http://media.invalid", 0, 2)
+	require.NoError(t, env.p.PlayNext(ctx, run))
+	require.NoError(t, env.p.Next(ctx))
+	waitFor(t, env.p, "x0", func(s State) bool { return s.PlaySeq == 1 && s.Playing && !s.Loading })
+	env.mpv.EndFile("eof")
+	waitFor(t, env.p, "x1", func(s State) bool { return s.PlaySeq == 2 && s.Playing && !s.Loading })
+	env.mpv.EndFile("eof")
+
+	st := waitFor(t, env.p, "ran out", func(s State) bool { return !s.Playing && !s.PlayNextActive })
+	assert.Empty(t, st.Queue)
+	assert.Empty(t, st.PlayNext)
+	assert.False(t, st.HasNext())
+	assert.Equal(t, []string{"x0", "x1"}, trackIDs(st.Played()))
+
+	st = stepPrevious(t, env)
+	assertCurrent(t, st, "x1", true)
+	assert.Equal(t, []string{"x0"}, trackIDs(st.Played()))
+}

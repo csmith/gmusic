@@ -41,7 +41,7 @@ func (m *mediaAdapter) Status() media.Status {
 	// HasNext covers the temporary play-next run too: while it is pending
 	// or current, Next plays it (then resumes the source at its cursor).
 	st.CanNext = ps.HasNext()
-	st.CanPrevious = len(ps.Queue) > 0 || len(ps.PlayNext) > 0
+	st.CanPrevious = canGoPrevious(ps)
 	switch {
 	case ps.Playing && ps.Paused:
 		st.State = media.Paused

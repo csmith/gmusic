@@ -8,6 +8,8 @@ import (
 	"testing"
 	"time"
 
+	"gioui.org/f32"
+	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/op"
 	"gioui.org/op/paint"
@@ -725,4 +727,81 @@ func TestTransportProgrammeGates(t *testing.T) {
 	assert.False(t, hasProgramme(player.State{}), "empty state gated on")
 	run := player.State{PlayNext: []player.Track{{ID: "x1"}}, PlayNextPos: 0}
 	assert.True(t, hasProgramme(run), "armed run must arm the transport")
+}
+
+func TestTransportGatesAfterQueuedOnlyRunDrains(t *testing.T) {
+	x := player.Track{ID: "x1"}
+	cases := []struct {
+		name              string
+		ready             bool
+		ps                player.State
+		prev, pause, next bool
+	}{
+		{name: "idle", ready: true, ps: player.State{PlayNextPos: -1}},
+		{
+			name:  "drained queued-only run",
+			ready: true,
+			ps:    player.State{PlayNextPos: -1, PlayNextPlayed: map[int][]player.Track{0: {x}}},
+			prev:  true,
+		},
+		{
+			name: "player not ready",
+			ps:   player.State{PlayNextPos: -1, PlayNextPlayed: map[int][]player.Track{0: {x}}},
+		},
+		{
+			name:  "source queue",
+			ready: true,
+			ps:    player.State{Queue: []player.Track{x}, PlayNextPos: -1},
+			prev:  true, pause: true, next: true,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(
+			tc.name,
+			func(t *testing.T) {
+				a := newTestApp(t, config.Config{})
+				setPS(a, tc.ready, tc.ps)
+				a.snapshotState()
+
+				prev, pause, next := transportButtonsEnabled(t, a)
+				assert.Equal(t, tc.prev, prev, "previous button")
+				assert.Equal(t, tc.pause, pause, "play/pause button")
+				assert.Equal(t, tc.next, next, "next button")
+				assert.Equal(t, tc.pause, a.spaceMayToggle(), "space shortcut")
+				assert.Equal(t, tc.prev, (&mediaAdapter{app: a}).Status().CanPrevious, "MPRIS CanGoPrevious")
+			},
+		)
+	}
+}
+
+// transportButtonsEnabled hovers each transport button: a disabled one never
+// sees the pointer.
+func transportButtonsEnabled(t *testing.T, a *App) (prev, pause, next bool) {
+	t.Helper()
+	et := newEventTest(t, a)
+	pass := func() {
+		et.gtx.Reset()
+		et.gtx.Metric = unit.Metric{}
+		et.gtx.Now = time.Now()
+		et.gtx.Constraints = layout.Constraints{Max: image.Pt(windowWidthDp, windowHeightDp)}
+		a.layoutTransport(et.gtx)
+		et.r.Frame(et.gtx.Ops)
+	}
+	pass()
+	hovered := func(slot int, cl *widget.Clickable) bool {
+		const inset, top, gap = 12, 8, 2
+		et.r.Queue(
+			pointer.Event{
+				Kind:   pointer.Move,
+				Source: pointer.Mouse,
+				Position: f32.Pt(
+					float32(inset+slot*(iconButtonSizeDp+gap)+iconButtonSizeDp/2),
+					float32(top+iconButtonSizeDp/2),
+				),
+			},
+		)
+		pass()
+		return cl.Hovered()
+	}
+	return hovered(0, &a.w.prevBtn), hovered(1, &a.w.pauseBtn), hovered(2, &a.w.nextBtn)
 }

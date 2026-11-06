@@ -1292,7 +1292,7 @@ func (a *App) layoutTransport(gtx layout.Context) layout.Dimensions {
 										gtx,
 										layout.Rigid(
 											func(gtx layout.Context) layout.Dimensions {
-												if !s.playerReady || !hasProgramme(s.ps) {
+												if !s.playerReady || !canGoPrevious(s.ps) {
 													gtx = gtx.Disabled()
 												}
 												return a.iconButton(gtx, &a.w.prevBtn, iconPrev, a.cols.primary, "Previous track")
@@ -1863,6 +1863,12 @@ func nowPlayingTrack(ps player.State) *player.Track {
 // play-next run.
 func hasProgramme(ps player.State) bool {
 	return len(ps.Queue) > 0 || len(ps.PlayNext) > 0
+}
+
+// canGoPrevious also holds once a queued-only run has drained: no programme
+// is left, but Previous can still walk back into what played.
+func canGoPrevious(ps player.State) bool {
+	return hasProgramme(ps) || len(ps.Played()) > 0
 }
 
 // volumePercent rounds a 0..100 volume for display.
