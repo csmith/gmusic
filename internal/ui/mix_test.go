@@ -638,6 +638,16 @@ func TestNewMixQueue(t *testing.T) {
 			upcoming: []string{"d", "e", "f"},
 		},
 		{
+			name: "a drained run stays where it played",
+			ps: player.State{
+				Queue: queue, Index: 3, Playing: true, PlayNextPos: -1,
+				PlayNextPlayed: map[int][]player.Track{2: run[:2]},
+			},
+			previous: []string{"x", "y", "c"},
+			current:  "d",
+			upcoming: []string{"e", "f"},
+		},
+		{
 			name: "an inactive run doesn't count as played",
 			ps: player.State{
 				Queue: queue, Index: 1, Playing: true,
@@ -890,6 +900,18 @@ func TestMixRowClickPlaysTrackAndKeepsHistory(t *testing.T) {
 			},
 		)
 	}
+}
+
+func TestMixRowClickKeepsDrainedRunInTheHistory(t *testing.T) {
+	h := newMixHarness(t, numberedSongs(10)...)
+	ps := abcdeQueue(2)
+	ps.PlayNextPlayed = map[int][]player.Track{1: {{ID: "x"}}}
+	liveMixApp(h.a, ps)
+
+	h.a.playMixRow(&h.a.snap, len(h.a.snap.tracks)-1)
+	waitFor(t, "handover", func() bool { return h.state().Queue != nil })
+
+	assert.Equal(t, []string{"a", "x", "b", "c", "e"}, playerTrackIDs(h.state().Queue))
 }
 
 func TestMixRefillsAfterRowClick(t *testing.T) {

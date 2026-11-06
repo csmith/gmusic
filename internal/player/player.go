@@ -5,10 +5,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 	"time"
 )
@@ -53,6 +55,10 @@ type State struct {
 	// mid-run; the current-track helpers gate on Playing/Paused/Loading,
 	// where "current" is meaningful at all.
 	PlayNextActive bool
+	// PlayNextPlayed holds the runs that have drained, keyed by the source
+	// index they played before. Previous walks back into them. Replaced rather
+	// than mutated, so snapshots can share it.
+	PlayNextPlayed map[int][]Track
 
 	// PlaySeq identifies the current play occurrence. The player bumps it
 	// once for every file load it actually starts — a Play handover, Next,
@@ -108,6 +114,23 @@ func (s State) PlayNextPending() []Track {
 		return nil
 	}
 	return s.PlayNext[from:]
+}
+
+// Played returns the tracks behind the current one in the order they played,
+// the last being where Previous goes.
+func (s State) Played() []Track {
+	cursor := max(min(s.Index, len(s.Queue)), 0)
+	played := make([]Track, 0, cursor)
+	for i := 0; i <= cursor; i++ {
+		played = append(played, s.PlayNextPlayed[i]...)
+		if i < cursor {
+			played = append(played, s.Queue[i])
+		}
+	}
+	if s.PlayNextActive {
+		played = append(played, s.PlayNext[:max(min(s.PlayNextPos, len(s.PlayNext)), 0)]...)
+	}
+	return played
 }
 
 // HasNext reports whether a Next command has somewhere to go: a Play-Next
@@ -214,6 +237,7 @@ type Player struct {
 	pnRun    []Track
 	pnPos    int
 	pnActive bool
+	pnPlayed map[int][]Track // published as State.PlayNextPlayed
 
 	// drained records that playback stopped because nothing was left to play,
 	// as opposed to a user Stop, so Extend knows to pick playback back up.
@@ -534,7 +558,7 @@ func (p *Player) Play(ctx context.Context, tracks []Track, index int) error {
 			p.cancelPrefetch()
 			// Play replaces the whole programme: the previous queue, cursor and
 			// any pending Play-Next run are dropped together.
-			p.pnRun, p.pnPos, p.pnActive = nil, -1, false
+			p.pnRun, p.pnPos, p.pnActive, p.pnPlayed = nil, -1, false, nil
 			// mpv keeps its pause property across loadfile; make sure the new
 			// queue actually starts playing.
 			_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
@@ -595,7 +619,7 @@ func (p *Player) Cue(ctx context.Context, tracks []Track, index int, position fl
 			p.cancelPrefetch()
 			// Like Play, Cue replaces the whole programme: a stale Play-Next run
 			// must never follow a freshly restored queue.
-			p.pnRun, p.pnPos, p.pnActive = nil, -1, false
+			p.pnRun, p.pnPos, p.pnActive, p.pnPlayed = nil, -1, false, nil
 			p.mutate(
 				func(st *State) {
 					st.Queue = q
@@ -733,13 +757,14 @@ func (p *Player) Next(ctx context.Context) error {
 	)
 }
 
-// Previous goes back one track in effective play order; at the first track
-// it restarts it. While a Play-Next run is active it first walks back
-// through the run itself, then — at the run's first track — returns to the
+// Previous goes back one track in effective play order (State.Played); at the
+// first track it restarts it. While a Play-Next run is active it first walks
+// back through the run itself, then — at the run's first track — returns to the
 // source track the run displaced (Queue[Index-1]), leaving the run armed so
-// it resumes at its cursor on the next natural end-of-file or Next. At the
-// run's start with no earlier source track (no source queue, or cursor at
-// 0) the current Play-Next track restarts.
+// it resumes at its cursor on the next natural end-of-file or Next. A run that
+// already drained before the cursor comes back as the active run, at its last
+// track, ahead of any armed tracks. At the run's start with no earlier source
+// track (no source queue, or cursor at 0) the current Play-Next track restarts.
 func (p *Player) Previous(ctx context.Context) error {
 	return p.call(
 		ctx,
@@ -749,6 +774,19 @@ func (p *Player) Previous(ctx context.Context) error {
 			p.mu.RUnlock()
 			if p.pnRun != nil && p.pnPos > 0 {
 				p.pnPos--
+				p.mutate(
+					func(st *State) {
+						p.publishPN(st)
+						st.Position = 0
+						st.Duration = 0
+					},
+				)
+				return p.loadTemp()
+			}
+			if run := p.pnPlayed[index]; len(run) > 0 {
+				p.pnRun, p.pnPos, p.pnActive = slices.Concat(run, p.pnRun), len(run)-1, true
+				p.pnPlayed = maps.Clone(p.pnPlayed)
+				delete(p.pnPlayed, index)
 				p.mutate(
 					func(st *State) {
 						p.publishPN(st)
@@ -1291,7 +1329,7 @@ func (p *Player) advanceEOF() {
 			_ = p.loadTemp()
 			return
 		}
-		p.pnRun, p.pnPos, p.pnActive = nil, -1, false
+		p.retireRun(index)
 		if index >= 0 && index < n {
 			p.mutate(
 				func(st *State) {
@@ -1372,7 +1410,7 @@ func (p *Player) nextInRun(index, n int, stopped bool) error {
 	// Skipping the last Play-Next track consumes the run. The source resumes
 	// at the cursor; with nothing left, stop rather than leave the temporary
 	// track playing with no current track.
-	p.pnRun, p.pnPos, p.pnActive = nil, -1, false
+	p.retireRun(index)
 	if index >= 0 && index < n {
 		p.mutate(
 			func(st *State) {
@@ -1388,6 +1426,16 @@ func (p *Player) nextInRun(index, n int, stopped bool) error {
 	}
 	p.drained = true
 	return nil
+}
+
+// retireRun files a run that has played out under the source index it played
+// before. Runs for one index merge, as Previous can bring one back to run again.
+func (p *Player) retireRun(at int) {
+	played := make(map[int][]Track, len(p.pnPlayed)+1)
+	maps.Copy(played, p.pnPlayed)
+	played[at] = slices.Concat(played[at], p.pnRun)
+	p.pnPlayed = played
+	p.pnRun, p.pnPos, p.pnActive = nil, -1, false
 }
 
 // startRun activates an armed Play-Next run. The source cursor moves past
@@ -1562,6 +1610,7 @@ func (p *Player) publishPN(st *State) {
 	st.PlayNext = p.pnRun
 	st.PlayNextPos = p.pnPos
 	st.PlayNextActive = p.pnActive
+	st.PlayNextPlayed = p.pnPlayed
 }
 
 // command sends one IPC command and waits for its correlated reply. Engine

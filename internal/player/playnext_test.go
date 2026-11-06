@@ -1094,3 +1094,175 @@ func TestPlayNextLoadFailureSurfacesError(t *testing.T) {
 		},
 	)
 }
+
+// runPlayedThrough plays source from its start with run queued, up to the
+// source track after the run has drained.
+func runPlayedThrough(t *testing.T, env *testEnv, source, run []Track) State {
+	t.Helper()
+	ctx := context.Background()
+	require.NoError(t, env.p.Play(ctx, source, 0))
+	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing && !s.Loading })
+	require.NoError(t, env.p.PlayNext(ctx, run))
+	for range run {
+		seq := env.p.Snapshot().PlaySeq
+		env.mpv.EndFile("eof")
+		waitFor(t, env.p, "run track", func(s State) bool { return s.PlaySeq == seq+1 && s.Playing && !s.Loading })
+	}
+	seq := env.p.Snapshot().PlaySeq
+	env.mpv.EndFile("eof")
+	return waitFor(t, env.p, "source resumed", func(s State) bool { return s.PlaySeq == seq+1 && s.Playing && !s.Loading })
+}
+
+func stepPrevious(t *testing.T, env *testEnv) State {
+	t.Helper()
+	seq := env.p.Snapshot().PlaySeq
+	require.NoError(t, env.p.Previous(context.Background()))
+	return waitFor(t, env.p, "previous", func(s State) bool { return s.PlaySeq == seq+1 && s.Playing && !s.Loading })
+}
+
+func TestPlayedKeepsDrainedRunInPlayOrder(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	source, run := playNextQueue("http://media.invalid", 3, 2)
+
+	st := runPlayedThrough(t, env, source, run)
+	assertRunCleared(t, st)
+	assertCurrent(t, st, "t1", false)
+	assert.Equal(t, []string{"t0", "x0", "x1"}, trackIDs(st.Played()))
+
+	seq := st.PlaySeq
+	env.mpv.EndFile("eof")
+	st = waitFor(t, env.p, "t2", func(s State) bool { return s.PlaySeq == seq+1 && !s.Loading })
+	assert.Equal(t, []string{"t0", "x0", "x1", "t1"}, trackIDs(st.Played()))
+}
+
+func TestPreviousWalksThePlayedList(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	source, run := playNextQueue("http://media.invalid", 3, 2)
+	st := runPlayedThrough(t, env, source, run)
+
+	for len(st.Played()) > 0 {
+		played := trackIDs(st.Played())
+		st = stepPrevious(t, env)
+		cur, _, ok := st.Current()
+		require.True(t, ok)
+		assert.Equal(t, played[len(played)-1], cur.ID, "Previous goes to the list's last track")
+		assert.Equal(t, played[:len(played)-1], trackIDs(st.Played()))
+	}
+	assertCurrent(t, st, "t0", false)
+}
+
+func TestPreviousIntoDrainedRunThenForwardAgain(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	ctx := context.Background()
+	source, run := playNextQueue("http://media.invalid", 3, 2)
+	runPlayedThrough(t, env, source, run)
+
+	st := stepPrevious(t, env)
+	assertCurrent(t, st, "x1", true)
+	assert.Equal(t, 1, st.Index, "the source still resumes where it was")
+
+	seq := st.PlaySeq
+	require.NoError(t, env.p.Next(ctx))
+	st = waitFor(t, env.p, "back on the source", func(s State) bool { return s.PlaySeq == seq+1 && !s.Loading })
+	assertCurrent(t, st, "t1", false)
+	assertRunCleared(t, st)
+	assert.Equal(t, []string{"t0", "x0", "x1"}, trackIDs(st.Played()), "no duplicates from replaying the run")
+}
+
+func TestPreviousIntoDrainedRunKeepsArmedTracks(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	ctx := context.Background()
+	source, run := playNextQueue("http://media.invalid", 3, 1)
+	runPlayedThrough(t, env, source, run)
+	armed := Track{ID: "y0", URL: "http://media.invalid/y0.mp3"}
+	require.NoError(t, env.p.PlayNext(ctx, []Track{armed}))
+
+	st := stepPrevious(t, env)
+	assertCurrent(t, st, "x0", true)
+	assert.Equal(t, []string{"y0"}, trackIDs(st.PlayNextPending()))
+
+	seq := st.PlaySeq
+	env.mpv.EndFile("eof")
+	st = waitFor(t, env.p, "armed track", func(s State) bool { return s.PlaySeq == seq+1 && !s.Loading })
+	assertCurrent(t, st, "y0", true)
+	assert.Equal(t, []string{"t0", "x0"}, trackIDs(st.Played()))
+}
+
+func TestPreviousFromLaterRunReachesDrainedRunAtSameCursor(t *testing.T) {
+	// Past the end of the queue the cursor can't move, so a new run starts at
+	// the index where the last one drained.
+	env := newTestPlayer(t, nil)
+	ctx := context.Background()
+	source, run := playNextQueue("http://media.invalid", 1, 1)
+	require.NoError(t, env.p.Play(ctx, source, 0))
+	waitFor(t, env.p, "playing", func(s State) bool { return s.PlaySeq == 1 && s.Playing && !s.Loading })
+	require.NoError(t, env.p.PlayNext(ctx, run))
+	env.mpv.EndFile("eof")
+	waitFor(t, env.p, "x0", func(s State) bool { return s.PlaySeq == 2 && s.Playing && !s.Loading })
+	env.mpv.EndFile("eof")
+	waitFor(t, env.p, "ran out", func(s State) bool { return !s.Playing && !s.PlayNextActive })
+
+	require.NoError(t, env.p.PlayNext(ctx, []Track{{ID: "y0", URL: "http://media.invalid/y0.mp3"}}))
+	require.NoError(t, env.p.Next(ctx))
+	st := waitFor(t, env.p, "y0", func(s State) bool { return s.PlaySeq == 3 && s.Playing && !s.Loading })
+	assertCurrent(t, st, "y0", true)
+	assert.Equal(t, []string{"t0", "x0"}, trackIDs(st.Played()))
+
+	st = stepPrevious(t, env)
+	assertCurrent(t, st, "x0", true)
+	assert.Equal(t, []string{"t0"}, trackIDs(st.Played()))
+	assert.Equal(t, []string{"y0"}, trackIDs(st.PlayNextPending()))
+}
+
+func TestSkippingOutOfRunKeepsItPlayed(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	ctx := context.Background()
+	source, run := playNextQueue("http://media.invalid", 2, 1)
+	require.NoError(t, env.p.Play(ctx, source, 0))
+	waitFor(t, env.p, "playing", func(s State) bool { return s.PlaySeq == 1 && s.Playing && !s.Loading })
+	require.NoError(t, env.p.PlayNext(ctx, run))
+	require.NoError(t, env.p.Next(ctx))
+	waitFor(t, env.p, "x0", func(s State) bool { return s.PlaySeq == 2 && s.Playing && !s.Loading })
+
+	require.NoError(t, env.p.Next(ctx))
+	st := waitFor(t, env.p, "t1", func(s State) bool { return s.PlaySeq == 3 && s.Playing && !s.Loading })
+	assert.Equal(t, []string{"t0", "x0"}, trackIDs(st.Played()))
+}
+
+func TestRunDrainedAtQueueEndPrecedesExtendedTracks(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	ctx := context.Background()
+	source, run := playNextQueue("http://media.invalid", 1, 1)
+	require.NoError(t, env.p.Play(ctx, source, 0))
+	waitFor(t, env.p, "playing", func(s State) bool { return s.PlaySeq == 1 && s.Playing && !s.Loading })
+	require.NoError(t, env.p.PlayNext(ctx, run))
+	env.mpv.EndFile("eof")
+	waitFor(t, env.p, "x0", func(s State) bool { return s.PlaySeq == 2 && s.Playing && !s.Loading })
+	env.mpv.EndFile("eof")
+	st := waitFor(t, env.p, "ran out", func(s State) bool { return !s.Playing && !s.PlayNextActive })
+	assert.Equal(t, []string{"t0", "x0"}, trackIDs(st.Played()))
+
+	extra := Track{ID: "n0", URL: "http://media.invalid/n0.mp3"}
+	require.NoError(t, env.p.Extend(ctx, len(source), []Track{extra}))
+	st = waitFor(t, env.p, "n0", func(s State) bool { return s.PlaySeq == 3 && s.Playing && !s.Loading })
+	assertCurrent(t, st, "n0", false)
+	assert.Equal(t, []string{"t0", "x0"}, trackIDs(st.Played()))
+}
+
+func TestPlayAndCueDropPlayedRuns(t *testing.T) {
+	env := newTestPlayer(t, nil)
+	ctx := context.Background()
+	source, run := playNextQueue("http://media.invalid", 3, 1)
+
+	runPlayedThrough(t, env, source, run)
+	seq := env.p.Snapshot().PlaySeq
+	require.NoError(t, env.p.Play(ctx, source, 2))
+	st := waitFor(t, env.p, "replaced", func(s State) bool { return s.PlaySeq == seq+1 && !s.Loading })
+	assert.Equal(t, []string{"t0", "t1"}, trackIDs(st.Played()))
+
+	runPlayedThrough(t, env, source, run)
+	seq = env.p.Snapshot().PlaySeq
+	require.NoError(t, env.p.Cue(ctx, source, 2, 0))
+	st = waitFor(t, env.p, "cued", func(s State) bool { return s.PlaySeq == seq+1 && !s.Loading })
+	assert.Equal(t, []string{"t0", "t1"}, trackIDs(st.Played()))
+}

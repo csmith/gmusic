@@ -70,8 +70,7 @@ type mixQueue struct {
 }
 
 // newMixQueue splits a player state around its cursor. While a play-next track
-// is loaded the source cursor hasn't played yet, so it's still to come, and the
-// run's earlier tracks are the most recently played.
+// is loaded the source cursor hasn't played yet, so it's still to come.
 func newMixQueue(ps player.State) mixQueue {
 	var q mixQueue
 	if t, ok := currentOrParkedTrack(ps); ok {
@@ -82,19 +81,10 @@ func newMixQueue(ps player.State) mixQueue {
 	if ps.PlayNextActive {
 		next = cursor
 	}
-	played := mixPlayedTracks(ps)
+	played := ps.Played()
 	q.previous = played[max(len(played)-mixHistoryRows, 0):]
 	q.upcoming = ps.Queue[next:]
 	return q
-}
-
-func mixPlayedTracks(ps player.State) []player.Track {
-	played := ps.Queue[:max(min(ps.Index, len(ps.Queue)), 0)]
-	if ps.PlayNextActive {
-		pos := max(min(ps.PlayNextPos, len(ps.PlayNext)), 0)
-		played = append(slices.Clip(played), ps.PlayNext[:pos]...)
-	}
-	return played
 }
 
 // mixRowsLocked derives the track table's rows from the player state. Their
@@ -131,9 +121,9 @@ func (a *App) playMixRow(s *snapshot, i int) {
 	if i >= len(s.tracks) {
 		return
 	}
-	played := mixPlayedTracks(s.ps)
+	played := s.ps.Played()
 	if cur, ok := currentOrParkedTrack(s.ps); ok && i != s.mixCurrent {
-		played = append(slices.Clip(played), cur)
+		played = append(played, cur)
 	}
 	a.mu.Lock()
 	tracks := make([]navidrome.Track, 0, len(played)+1)

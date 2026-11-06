@@ -45,8 +45,9 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   - Temporary play-next run: `PlayNext` appends tracks that play before
     the source queue resumes at its preserved cursor. `State.Current`
     resolves the loaded track, temporary ones included;
-    `State.PlayNextPending` lists what is still to come. The run is never
-    persisted, and Play/Cue replace it.
+    `State.PlayNextPending` lists what is still to come. Runs are never
+    persisted, and Play/Cue replace them; one that has drained stays behind
+    the cursor, where Previous brings it back.
   - Queue extension: `Extend` replaces the source queue from an upcoming
     position (appending at its end). A position that is no longer upcoming
     fails with `ErrQueueMoved`, and a player that ran out of tracks, unlike
@@ -185,8 +186,10 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   through `metaByID`, so edits need no row bookkeeping, and clicks act on the
   rows the previous frame drew (`App.shown`), as a mix's rows shift when it
   advances. Clicking a row plays that track, keeping the history behind it and
-  generating a new tail from it. Play-next tracks show as history only while
-  their run exists, as the player drops the run when it drains
+  generating a new tail from it. The history is `State.Played`, which the
+  player also walks for Previous, so the list and the command agree: drained
+  runs stay in `State.PlayNextPlayed`, placed by the source index they played
+  before, for every programme
 - Scrobbling keys off the player's `State.PlaySeq` (bumped once per file
   load the player starts): any change is a new play occurrence — now-playing
   (`scrobble`, submission=false) fires once the track actually plays,
