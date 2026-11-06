@@ -456,7 +456,7 @@ func (a *App) layoutSidebarHeader(gtx layout.Context) layout.Dimensions {
 				layout.Flexed(
 					1,
 					func(gtx layout.Context) layout.Dimensions {
-						t := material.Body2(a.theme, "Playlists")
+						t := material.Body2(a.theme, "gmusic")
 						t.Color = a.cols.secondary
 						return t.Layout(gtx)
 					},
