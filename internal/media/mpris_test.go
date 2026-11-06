@@ -5,7 +5,6 @@ import (
 	"log/slog"
 	"os"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -14,10 +13,8 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// fakeController records transport commands and serves a programmable state.
+// fakeController records transport commands and serves a stopped state.
 type fakeController struct {
-	mu    sync.Mutex
-	st    Status
 	calls chan string
 }
 
@@ -26,9 +23,7 @@ func newFakeController() *fakeController {
 }
 
 func (f *fakeController) Status() Status {
-	f.mu.Lock()
-	defer f.mu.Unlock()
-	return f.st
+	return Status{}
 }
 
 func (f *fakeController) Play(ctx context.Context) error      { return f.record("play") }
@@ -37,12 +32,6 @@ func (f *fakeController) PlayPause(ctx context.Context) error { return f.record(
 func (f *fakeController) Stop(ctx context.Context) error      { return f.record("stop") }
 func (f *fakeController) Next(ctx context.Context) error      { return f.record("next") }
 func (f *fakeController) Previous(ctx context.Context) error  { return f.record("previous") }
-
-func (f *fakeController) set(st Status) {
-	f.mu.Lock()
-	f.st = st
-	f.mu.Unlock()
-}
 
 func (f *fakeController) record(name string) error {
 	f.calls <- name
