@@ -451,10 +451,10 @@ func TestAlbumCell(t *testing.T) {
 	require.Less(t, share, tableW, "album column share must be a bounded flexed share")
 
 	for name, cell := range map[string]layout.Widget{
-		"album+position": a.albumCell("Wavetable", 3),
-		"album-only":     a.albumCell("Wavetable", 0),
-		"position-only":  a.albumCell("", 7),
-		"empty":          a.albumCell("", 0),
+		"album+position": a.albumCell("Wavetable", 3, a.cols.secondary),
+		"album-only":     a.albumCell("Wavetable", 0, a.cols.secondary),
+		"position-only":  a.albumCell("", 7, a.cols.secondary),
+		"empty":          a.albumCell("", 0, a.cols.secondary),
 	} {
 		var ops op.Ops
 		gtx := headlessContext(&ops, windowWidthDp, windowHeightDp)
@@ -471,7 +471,7 @@ func TestAlbumCell(t *testing.T) {
 	gtx = headlessContext(&longOps, windowWidthDp, windowHeightDp)
 	gtx.Constraints = ac
 	long := strings.Repeat("Wavetable ", 40)
-	assert.Equal(t, share, a.albumCell(long, 3)(gtx).Size.X, "long album width")
+	assert.Equal(t, share, a.albumCell(long, 3, a.cols.secondary)(gtx).Size.X, "long album width")
 }
 
 func TestAlbumArtSquareWithoutBorder(t *testing.T) {

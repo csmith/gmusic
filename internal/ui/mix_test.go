@@ -3,9 +3,12 @@ package ui
 import (
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"gioui.org/f32"
+	"gioui.org/io/pointer"
 	"gioui.org/op"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -723,6 +726,8 @@ func TestMixQueueShownOnlyForALiveMix(t *testing.T) {
 					},
 				)
 				a.snapshotState()
+				a.ensureRowWidgets()
+				a.ensureRowEditWidgets()
 				d := a.layoutMixQueue(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp))
 				if tc.wantShown {
 					assert.Positive(t, d.Size.Y)
@@ -739,4 +744,306 @@ func nilIfEmpty(ids []string) []string {
 		return nil
 	}
 	return ids
+}
+
+// liveMixApp puts a on the mix view with ps as the live mix's player state.
+func liveMixApp(a *App, ps player.State) {
+	a.selectMix()
+	a.update(
+		func(s *state) {
+			s.conn = connOnline
+			s.playMix = true
+			s.playGen = s.gen
+			s.ps = ps
+		},
+	)
+	a.snapshotState()
+	a.ensureRowWidgets()
+	a.ensureRowEditWidgets()
+}
+
+func abcdeQueue(index int) player.State {
+	return player.State{
+		Queue: []player.Track{
+			{ID: "a", Title: "A"}, {ID: "b", Title: "B"}, {ID: "c", Title: "C"}, {ID: "d", Title: "D"}, {ID: "e", Title: "E"},
+		},
+		Index:       index,
+		Playing:     true,
+		PlayNextPos: -1,
+	}
+}
+
+func TestMixRowsCarrySessionMetadata(t *testing.T) {
+	a := newPlayNextApp(t)
+	a.mu.Lock()
+	a.indexSessionTracksLocked(
+		[]navidrome.Track{
+			{ID: "a", Title: "A", Album: "One", TrackNum: 2, PlayCount: 7, Rating: 3, Starred: "2026-01-01T00:00:00Z"},
+			{ID: "b", Title: "B", Album: "Two", TrackNum: 4, PlayCount: 1, Rating: 5},
+		},
+	)
+	a.mu.Unlock()
+	liveMixApp(a, abcdeQueue(1))
+
+	assert.Equal(t, []string{"a", "b", "c", "d", "e"}, trackIDs(a.snap.tracks))
+	assert.Equal(t, 1, a.snap.mixPlayed)
+	assert.Equal(t, 1, a.snap.mixCurrent)
+	assert.Equal(t, 7, int(a.snap.tracks[0].PlayCount))
+	assert.Equal(t, 3, a.snap.tracks[0].Rating)
+	assert.True(t, a.snap.tracks[0].IsStarred())
+	assert.Equal(t, 2, a.snap.tracks[0].TrackNum)
+	assert.Equal(t, 5, a.snap.tracks[1].Rating)
+	assert.Equal(t, "C", a.snap.tracks[2].Title, "a track the index misses still shows what the player knows")
+}
+
+func TestMixHighlightsOnlyTheCurrentRow(t *testing.T) {
+	a := newPlayNextApp(t)
+	ps := abcdeQueue(1)
+	ps.Queue[0].ID = "b" // the same track played earlier
+	ps.Queue[3].ID = "b" // and is generated again
+	liveMixApp(a, ps)
+
+	var current []int
+	for i := range a.snap.tracks {
+		if a.rowIsCurrent(i) {
+			current = append(current, i)
+		}
+	}
+	assert.Equal(t, []int{1}, current)
+}
+
+func TestMixTableMatchesPlaylistTable(t *testing.T) {
+	a := newPlayNextApp(t)
+	goOnline(a)
+	rowHeight := func() int {
+		var ops op.Ops
+		return a.layoutTrackRow(rigidSlotContext(&ops, windowWidthDp-sidebarWidthDp, windowHeightDp), 0).Size.Y
+	}
+	playlistRow := rowHeight()
+
+	liveMixApp(a, abcdeQueue(2))
+	assert.Equal(t, playlistRow, rowHeight())
+
+	var ops op.Ops
+	gtx := rigidSlotContext(&ops, windowWidthDp-sidebarWidthDp, windowHeightDp)
+	gtx.Constraints.Max.Y = 1 << 20
+	d := a.layoutMixQueue(gtx)
+	assert.GreaterOrEqual(t, d.Size.Y, 5*playlistRow, "every row is laid out")
+	assert.Equal(t, windowWidthDp-sidebarWidthDp, d.Size.X, "as wide as the table it mirrors")
+}
+
+func TestMixRowClickPlaysTrackAndKeepsHistory(t *testing.T) {
+	cases := []struct {
+		name  string
+		ps    func() player.State
+		row   int
+		queue []string
+	}{
+		{
+			name:  "upcoming row skips what's between",
+			ps:    func() player.State { return abcdeQueue(1) },
+			row:   3,
+			queue: []string{"a", "b", "d"},
+		},
+		{
+			name:  "history row replays as the newest track",
+			ps:    func() player.State { return abcdeQueue(2) },
+			row:   0,
+			queue: []string{"a", "b", "c", "a"},
+		},
+		{
+			name:  "current row restarts without repeating it",
+			ps:    func() player.State { return abcdeQueue(2) },
+			row:   2,
+			queue: []string{"a", "b", "c"},
+		},
+		{
+			name: "play-next tracks that played stay in the history",
+			ps: func() player.State {
+				ps := abcdeQueue(1)
+				ps.PlayNext = []player.Track{{ID: "x"}, {ID: "y"}}
+				ps.PlayNextPos = 1
+				ps.PlayNextActive = true
+				return ps
+			},
+			row:   2, // a, x, then the current y
+			queue: []string{"a", "x", "y"},
+		},
+	}
+	for _, tc := range cases {
+		t.Run(
+			tc.name,
+			func(t *testing.T) {
+				h := newMixHarness(t, numberedSongs(10)...)
+				liveMixApp(h.a, tc.ps())
+
+				h.a.playMixRow(&h.a.snap, tc.row)
+				waitFor(t, "handover", func() bool { return h.state().Queue != nil })
+
+				ps := h.state()
+				assert.Equal(t, tc.queue, playerTrackIDs(ps.Queue))
+				assert.Equal(t, len(tc.queue)-1, ps.Index, "plays the clicked track")
+				h.a.mu.Lock()
+				defer h.a.mu.Unlock()
+				assert.True(t, h.a.st.playMix, "still a mix")
+				assert.Empty(t, h.a.st.playPlaylist)
+			},
+		)
+	}
+}
+
+func TestMixRefillsAfterRowClick(t *testing.T) {
+	h := newMixHarness(t, numberedSongs(10)...)
+	liveMixApp(h.a, abcdeQueue(1))
+	h.a.playMixRow(&h.a.snap, 4)
+	waitFor(t, "handover", func() bool { return h.state().Queue != nil })
+	waitFor(
+		t,
+		"handover committed",
+		func() bool { return stateOf(h.a, func(s *state) bool { return !s.resolving }) },
+	)
+
+	h.a.refillMix()
+
+	ps := h.state()
+	assert.Equal(t, []string{"a", "b", "e"}, playerTrackIDs(ps.Queue[:3]))
+	assert.Len(t, ps.Queue, 3+mixLookahead)
+}
+
+// mixTableTarget hovers down column x until a row reports hover, and returns
+// where.
+func mixTableTarget(t *testing.T, et *eventTest, hovered func() bool, x float32) f32.Point {
+	t.Helper()
+	for y := float32(0); y < windowHeightDp; y += 4 {
+		p := f32.Pt(x, y)
+		et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: p})
+		et.frame()
+		if hovered() {
+			return p
+		}
+	}
+	require.FailNow(t, "row is not on screen")
+	return f32.Point{}
+}
+
+// mixRowControl hovers along the row found by mixTableTarget until a control
+// reports hover, and returns where.
+func mixRowControl(t *testing.T, et *eventTest, row f32.Point, hovered func() bool) f32.Point {
+	t.Helper()
+	const rowTopToMiddle = 16 // mixTableTarget stops at the row's top edge
+	for x := float32(windowWidthDp - 1); x > sidebarWidthDp; x -= 2 {
+		p := f32.Pt(x, row.Y+rowTopToMiddle)
+		et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: p})
+		et.frame()
+		if hovered() {
+			return p
+		}
+	}
+	require.FailNow(t, "control is not on screen")
+	return f32.Point{}
+}
+
+func clickAt(et *eventTest, p f32.Point) {
+	et.r.Queue(
+		pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: p},
+		pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p},
+		pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p},
+	)
+	et.frame()
+}
+
+func TestMixRowClickActsOnTheRowItLandedOn(t *testing.T) {
+	h := newMixHarness(t, numberedSongs(10)...)
+	liveMixApp(h.a, abcdeQueue(1))
+	et := newEventTest(t, h.a)
+	et.frame()
+	p := mixTableTarget(t, et, func() bool { return h.a.w.trackRows[3].Hovered() }, sidebarWidthDp+80)
+
+	// The track ends between the frame the user saw and the one delivering the
+	// click, moving every row up by one.
+	h.a.update(func(s *state) { s.ps.Index = 2 })
+	clickAt(et, p)
+
+	waitFor(t, "handover", func() bool { return h.state().Queue != nil })
+	assert.Equal(t, []string{"a", "b", "d"}, playerTrackIDs(h.state().Queue), "the row under the pointer was d")
+}
+
+func TestMixRowEditsStayConsistent(t *testing.T) {
+	a, s, _ := newScrobbleApp(t)
+	var plays atomic.Int32
+	a.playQueue = func(*player.Player, []player.Track, int) error { plays.Add(1); return nil }
+	liveMixApp(
+		a,
+		player.State{
+			Queue:       []player.Track{{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}},
+			Index:       1,
+			Playing:     true,
+			PlayNextPos: -1,
+		},
+	)
+	et := newEventTest(t, a)
+	et.frame()
+	et.frame()
+
+	// A rating from the history row reaches the index, the row and the server.
+	clickAt(
+		et,
+		mixRowControl(
+			t,
+			et,
+			mixTableTarget(t, et, func() bool { return a.w.trackRows[0].Hovered() }, sidebarWidthDp+80),
+			func() bool { return a.w.rowStarsBtns[0][3].Hovered() },
+		),
+	)
+	waitFor(t, "rating sent", func() bool { return s.ratingRequests.Load() == 1 })
+	a.snapshotState()
+	assert.Equal(t, 4, a.snap.tracks[0].Rating, "row shows the edit")
+	meta, _ := editRatingOf(a)
+	assert.Equal(t, 4, meta, "index holds the edit")
+	assert.Zero(t, plays.Load(), "an edit never plays the row")
+
+	// The transport bar's edit of the current track shows on its row too.
+	a.editCurrentTrack(editRating, 2)
+	a.snapshotState()
+	assert.Equal(t, 2, a.snap.tracks[1].Rating)
+	assert.Equal(t, 2, a.snap.curMeta.Rating)
+
+	// A rejected row edit rolls back on the row as well.
+	waitFor(t, "second rating sent", func() bool { return s.ratingRequests.Load() == 2 })
+	s.setFailRating(true)
+	a.editTableRow(a.snap.tracks[0], a.snap.gen, editRating, 1)
+	a.snapshotState()
+	require.Equal(t, 1, a.snap.tracks[0].Rating, "optimistic")
+	waitFor(
+		t,
+		"rollback",
+		func() bool {
+			a.snapshotState()
+			return a.snap.tracks[0].Rating == 4
+		},
+	)
+}
+
+func TestMixRowQueueButtonQueuesWithoutPlaying(t *testing.T) {
+	h := newMixHarness(t, numberedSongs(10)...)
+	var queued atomic.Value
+	h.a.playNextHandover = func(_ *player.Player, tracks []player.Track) error {
+		queued.Store(playerTrackIDs(tracks))
+		return nil
+	}
+	liveMixApp(h.a, abcdeQueue(1))
+	et := newEventTest(t, h.a)
+	et.frame()
+	clickAt(
+		et,
+		mixRowControl(
+			t,
+			et,
+			mixTableTarget(t, et, func() bool { return h.a.w.trackRows[3].Hovered() }, sidebarWidthDp+80),
+			func() bool { return h.a.w.rowQueueBtns[3].Hovered() },
+		),
+	)
+	waitFor(t, "queued", func() bool { return queued.Load() != nil })
+	assert.Equal(t, []string{"d"}, queued.Load())
+	assert.Nil(t, h.state().Queue, "the row didn't play")
 }

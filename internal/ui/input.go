@@ -95,7 +95,7 @@ func (a *App) handleTableWheel(gtx layout.Context) {
 // on a row's loved heart or rating stars edits that row's track through
 // the same optimistic, sequenced edits as the transport bar, a click on
 // the queue control appends the track to the temporary play-next run, and
-// a click anywhere else on the row plays from it.
+// a click anywhere else on the row plays from it (in the mix, plays it).
 //
 // The controls are nested inside the row's clickable area, and gio
 // delivers pointer events to nested areas' parents as well, so a heart,
@@ -104,14 +104,17 @@ func (a *App) handleTableWheel(gtx layout.Context) {
 // dropped: loving or queueing a track must never start playing it.
 func (a *App) handleTableRowEvents(gtx layout.Context) {
 	a.ensureRowEditWidgets()
+	// A mix's rows can shift under the pointer, so clicks act on the rows they
+	// landed on rather than on this frame's newer ones.
+	s := &a.shown
 	consumed := make(map[int]bool)
 	for i := range a.w.rowLoveBtns {
 		for a.w.rowLoveBtns[i].Clicked(gtx) {
 			consumed[i] = true
-			if i >= len(a.snap.tracks) {
+			if i >= len(s.tracks) {
 				continue
 			}
-			a.editTableRow(a.snap.tracks[i], a.snap.gen, editStarred, starredToggleValue(a.snap.tracks[i].IsStarred()))
+			a.editTableRow(s.tracks[i], s.gen, editStarred, starredToggleValue(s.tracks[i].IsStarred()))
 		}
 	}
 	for i := range a.w.rowStarsBtns {
@@ -120,19 +123,19 @@ func (a *App) handleTableRowEvents(gtx layout.Context) {
 				continue
 			}
 			consumed[i] = true
-			if i >= len(a.snap.tracks) {
+			if i >= len(s.tracks) {
 				continue
 			}
-			a.editTableRow(a.snap.tracks[i], a.snap.gen, editRating, ratingToggleValue(k+1, a.snap.tracks[i].Rating))
+			a.editTableRow(s.tracks[i], s.gen, editRating, ratingToggleValue(k+1, s.tracks[i].Rating))
 		}
 	}
 	for i := range a.w.rowQueueBtns {
 		for a.w.rowQueueBtns[i].Clicked(gtx) {
 			consumed[i] = true
-			if i >= len(a.snap.tracks) {
+			if i >= len(s.tracks) {
 				continue
 			}
-			a.queueTracksNext([]navidrome.Track{a.snap.tracks[i]}, a.snap.gen)
+			a.queueTracksNext([]navidrome.Track{s.tracks[i]}, s.gen)
 		}
 	}
 	for i := range a.w.trackRows {
@@ -140,9 +143,17 @@ func (a *App) handleTableRowEvents(gtx layout.Context) {
 			if consumed[i] {
 				continue // a control's bubbled click: not a play request
 			}
-			a.playFrom(i)
+			a.playRow(s, i)
 		}
 	}
+}
+
+func (a *App) playRow(s *snapshot, i int) {
+	if s.mixSelected {
+		a.playMixRow(s, i)
+		return
+	}
+	a.playFrom(i)
 }
 
 // ensureRowEditWidgets keeps the per-row edit clickables in sync with the

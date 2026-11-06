@@ -402,6 +402,7 @@ func TestTableRowClicksPlayButEditClicksDoNot(t *testing.T) {
 		},
 	)
 	waitFor(t, "star click sent a rating request", func() bool { return s.ratingRequests.Load() == 1 })
+	h.pass() // the frame the edit's invalidate draws, which the next click lands on
 	h.click(h.star5)
 	waitFor(
 		t,

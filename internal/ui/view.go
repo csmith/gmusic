@@ -630,74 +630,26 @@ func (a *App) layoutMix(gtx layout.Context) layout.Dimensions {
 }
 
 func (a *App) layoutMixQueue(gtx layout.Context) layout.Dimensions {
-	if !a.snap.mixPlaying {
+	n := len(a.snap.tracks)
+	if n == 0 {
 		return layout.Dimensions{}
 	}
-	q := newMixQueue(a.snap.ps)
-	children := make([]layout.FlexChild, 0, len(q.previous)+len(q.upcoming)+2)
-	children = append(
-		children,
-		layout.Rigid(
-			func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(gtx, a.mixGroupHeading("Tracks", true))
-			},
-		),
-	)
-	addRows := func(tracks []player.Track, bg, fg color.NRGBA) {
-		for _, tr := range tracks {
-			children = append(
-				children,
-				layout.Rigid(
-					func(gtx layout.Context) layout.Dimensions {
-						return a.layoutMixQueueRow(gtx, tr, bg, fg)
-					},
-				),
-			)
-		}
+	children := make([]layout.FlexChild, 0, n+2)
+	children = append(children, layout.Rigid(a.hDivider), layout.Rigid(a.layoutTableHeader))
+	for i := range n {
+		children = append(
+			children,
+			layout.Rigid(
+				func(gtx layout.Context) layout.Dimensions {
+					return a.layoutTrackRow(gtx, i)
+				},
+			),
+		)
 	}
-	addRows(q.previous, color.NRGBA{}, a.cols.muted)
-	if q.current != nil {
-		addRows([]player.Track{*q.current}, a.cols.playingBg, a.cols.primary)
-	}
-	addRows(q.upcoming, color.NRGBA{}, a.cols.secondary)
 	return layout.Inset{Bottom: unit.Dp(16)}.Layout(
 		gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		},
-	)
-}
-
-func (a *App) layoutMixQueueRow(gtx layout.Context, tr player.Track, bg, fg color.NRGBA) layout.Dimensions {
-	return fillRow(
-		gtx,
-		bg,
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(
-				gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					return layout.Flex{Alignment: layout.Middle}.Layout(
-						gtx,
-						layout.Flexed(
-							1,
-							func(gtx layout.Context) layout.Dimensions {
-								t := material.Body2(a.theme, trackLine(tr.Title, tr.Artist))
-								t.Color = fg
-								t.MaxLines = 1
-								t.Truncator = "…"
-								return t.Layout(gtx)
-							},
-						),
-						layout.Rigid(
-							func(gtx layout.Context) layout.Dimensions {
-								t := material.Caption(a.theme, formatDuration(tr.Duration))
-								t.Color = fg
-								return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, t.Layout)
-							},
-						),
-					)
-				},
-			)
 		},
 	)
 }
@@ -1093,12 +1045,10 @@ func (a *App) trackListStyle() material.ListStyle {
 }
 
 func (a *App) layoutTrackRow(gtx layout.Context, i int) layout.Dimensions {
-	s := &a.snap
-	tr := s.tracks[i]
 	cl := &a.w.trackRows[i]
 	bg := color.NRGBA{}
 	switch {
-	case nowPlayingID(s.ps) == tr.ID:
+	case a.rowIsCurrent(i):
 		bg = a.cols.playingBg
 	case cl.Hovered():
 		bg = a.cols.hoverBg
@@ -1127,24 +1077,37 @@ func (a *App) layoutTrackRow(gtx layout.Context, i int) layout.Dimensions {
 	)
 }
 
+// rowIsCurrent goes by position in the mix, where the current track can also
+// sit in the history or the generated tail.
+func (a *App) rowIsCurrent(i int) bool {
+	if a.snap.mixSelected {
+		return i == a.snap.mixCurrent
+	}
+	return nowPlayingID(a.snap.ps) == a.snap.tracks[i].ID
+}
+
 // tableRowCells returns row i's column widgets. Index order matches
 // tableHeaderCells, and both layers go through tableColumns with identical
 // constraints, insets and cell padding, so each header sits exactly above
 // its column. The loved heart and rating stars are clickable edit controls
 // (handled in handleTableRowEvents); a click on any other cell plays from
-// the row.
+// the row, or in the mix plays that track.
 func (a *App) tableRowCells(i int) []layout.Widget {
 	tr := a.snap.tracks[i]
+	titleCol, detailCol := a.cols.primary, a.cols.secondary
+	if a.snap.mixSelected && i < a.snap.mixPlayed {
+		titleCol, detailCol = a.cols.muted, a.cols.muted
+	}
 	return []layout.Widget{
-		a.tableCell(tr.Title, a.cols.primary),
-		a.tableCell(tr.Artist, a.cols.secondary),
-		a.albumCell(tr.Album, tr.TrackNum),
+		a.tableCell(tr.Title, titleCol),
+		a.tableCell(tr.Artist, detailCol),
+		a.albumCell(tr.Album, tr.TrackNum, detailCol),
 		a.rowLoveCell(i, tr),
 		a.rowStarsCell(i, tr),
-		a.playsCell(tr.PlayCount),
+		a.playsCell(tr.PlayCount, detailCol),
 		func(gtx layout.Context) layout.Dimensions {
 			t := material.Caption(a.theme, formatDuration(tr.Duration))
-			t.Color = a.cols.secondary
+			t.Color = detailCol
 			t.Alignment = text.End
 			return cellPad.Layout(gtx, t.Layout)
 		},
@@ -1174,11 +1137,11 @@ func (a *App) rowQueueCell(i int) layout.Widget {
 // known position shows the album alone; an album-less one just its tag.
 // The name takes the column's full share and the tag is rigid after it so
 // the shared column grid keeps every later cell aligned with the header.
-func (a *App) albumCell(album string, trackNum int) layout.Widget {
+func (a *App) albumCell(album string, trackNum int, col color.NRGBA) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		tag := trackPositionTag(trackNum)
 		if tag == "" {
-			return a.tableCell(album, a.cols.secondary)(gtx)
+			return a.tableCell(album, col)(gtx)
 		}
 		tagW := func(gtx layout.Context) layout.Dimensions {
 			t := material.Caption(a.theme, tag)
@@ -1187,7 +1150,7 @@ func (a *App) albumCell(album string, trackNum int) layout.Widget {
 		}
 		albumW := func(gtx layout.Context) layout.Dimensions {
 			t := material.Body2(a.theme, album)
-			t.Color = a.cols.secondary
+			t.Color = col
 			t.MaxLines = 1
 			t.Truncator = "…"
 			return t.Layout(gtx)
@@ -1263,10 +1226,10 @@ func (a *App) rowStarsCell(i int, tr navidrome.Track) layout.Widget {
 
 // playsCell renders the server-provided play count. It is displayed exactly
 // as the server last reported it — never incremented locally.
-func (a *App) playsCell(count int64) layout.Widget {
+func (a *App) playsCell(count int64, col color.NRGBA) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
 		t := material.Caption(a.theme, itoa64(count))
-		t.Color = a.cols.secondary
+		t.Color = col
 		t.Alignment = text.End
 		return cellPad.Layout(gtx, t.Layout)
 	}

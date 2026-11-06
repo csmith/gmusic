@@ -131,7 +131,9 @@ type snapshot struct {
 	playlistsErr     string
 	playlistsLoading bool
 	selected         int
-	tracks           []navidrome.Track
+	tracks           []navidrome.Track // the table's rows: the playlist's, or a live mix's
+	mixPlayed        int               // the mix's first mixPlayed rows are its history
+	mixCurrent       int               // the mix's current row, -1 if none
 	tracksPlaylist   string
 	tracksErr        string
 	tracksLoading    bool
@@ -149,7 +151,6 @@ type snapshot struct {
 	searchLoading    bool
 	mixSelected      bool
 	mixWeights       mix.Weights
-	mixPlaying       bool // ps describes a live mix, not a programme being replaced
 	librarySongs     int
 	librarySeconds   int
 	libraryLoading   bool
@@ -216,6 +217,7 @@ type App struct {
 	saveMu       sync.Mutex // serializes config saves; each takes its snapshot under it
 	st           state
 	snap         snapshot
+	shown        snapshot // the previous frame's snap, which pointer events landed on
 	connectSeq   int
 	playlistsSeq int
 	tracksSeq    int
@@ -562,6 +564,13 @@ func (a *App) snapshotState() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	meta, metaOK, cover, art := a.currentArtLocked()
+	tracks, mixPlayed, mixCurrent := a.st.tracks, 0, -1
+	// Only for a live mix: otherwise ps describes another programme, or one being
+	// replaced.
+	if a.st.mixSelected && a.st.playMix && a.st.playGen == a.st.gen && !a.st.resolving {
+		tracks, mixPlayed, mixCurrent = a.mixRowsLocked()
+	}
+	a.shown = a.snap
 	a.snap = snapshot{
 		conn:             a.st.conn,
 		connecting:       a.st.connecting,
@@ -573,7 +582,9 @@ func (a *App) snapshotState() {
 		playlistsErr:     a.st.playlistsErr,
 		playlistsLoading: a.st.playlistsLoading,
 		selected:         a.st.selected,
-		tracks:           a.st.tracks,
+		tracks:           tracks,
+		mixPlayed:        mixPlayed,
+		mixCurrent:       mixCurrent,
 		tracksPlaylist:   a.st.tracksPlaylist,
 		tracksErr:        a.st.tracksErr,
 		tracksLoading:    a.st.tracksLoading,
@@ -591,7 +602,6 @@ func (a *App) snapshotState() {
 		searchLoading:    a.st.searchLoading,
 		mixSelected:      a.st.mixSelected,
 		mixWeights:       a.st.mixWeights,
-		mixPlaying:       a.st.playMix && a.st.playGen == a.st.gen && !a.st.resolving,
 		librarySongs:     a.st.librarySongs,
 		librarySeconds:   a.st.librarySeconds,
 		libraryLoading:   a.st.libraryLoading,

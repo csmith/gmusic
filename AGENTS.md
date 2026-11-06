@@ -181,8 +181,12 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   records only that a mix was playing (`Resume.Mix`): startup reselects the row
   and cues nothing. While a live mix plays, the view lists the last few tracks,
   the current one and the generated tail, derived from the player state on each
-  frame (`newMixQueue`). Play-next tracks show as history only while their run
-  exists, as the player drops the run when it drains
+  frame (`newMixQueue`). They use the playlist's track table: rows resolve
+  through `metaByID`, so edits need no row bookkeeping, and clicks act on the
+  rows the previous frame drew (`App.shown`), as a mix's rows shift when it
+  advances. Clicking a row plays that track, keeping the history behind it and
+  generating a new tail from it. Play-next tracks show as history only while
+  their run exists, as the player drops the run when it drains
 - Scrobbling keys off the player's `State.PlaySeq` (bumped once per file
   load the player starts): any change is a new play occurrence — now-playing
   (`scrobble`, submission=false) fires once the track actually plays,

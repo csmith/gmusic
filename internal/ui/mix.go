@@ -79,15 +79,71 @@ func newMixQueue(ps player.State) mixQueue {
 	}
 	cursor := max(min(ps.Index, len(ps.Queue)), 0)
 	next := min(cursor+1, len(ps.Queue))
-	played := ps.Queue[:cursor]
 	if ps.PlayNextActive {
 		next = cursor
-		pos := max(min(ps.PlayNextPos, len(ps.PlayNext)), 0)
-		played = append(slices.Clip(played), ps.PlayNext[:pos]...)
 	}
+	played := mixPlayedTracks(ps)
 	q.previous = played[max(len(played)-mixHistoryRows, 0):]
 	q.upcoming = ps.Queue[next:]
 	return q
+}
+
+func mixPlayedTracks(ps player.State) []player.Track {
+	played := ps.Queue[:max(min(ps.Index, len(ps.Queue)), 0)]
+	if ps.PlayNextActive {
+		pos := max(min(ps.PlayNextPos, len(ps.PlayNext)), 0)
+		played = append(slices.Clip(played), ps.PlayNext[:pos]...)
+	}
+	return played
+}
+
+// mixRowsLocked derives the track table's rows from the player state. Their
+// server metadata comes from the session index, so edits show up without the
+// rows being touched. Call with a.mu held.
+func (a *App) mixRowsLocked() (rows []navidrome.Track, played, current int) {
+	q := newMixQueue(a.st.ps)
+	played, current = len(q.previous), -1
+	queue := slices.Clone(q.previous)
+	if q.current != nil {
+		current = played
+		queue = append(queue, *q.current)
+	}
+	queue = append(queue, q.upcoming...)
+	rows = make([]navidrome.Track, len(queue))
+	for i, t := range queue {
+		rows[i] = a.mixTrackLocked(t)
+	}
+	return rows, played, current
+}
+
+func (a *App) mixTrackLocked(t player.Track) navidrome.Track {
+	if meta, ok := a.metaByID[t.ID]; ok {
+		return meta
+	}
+	return navidrome.Track{ID: t.ID, Title: t.Title, Artist: t.Artist, Album: t.Album, Duration: t.Duration}
+}
+
+// playMixRow plays a row's track now and lets the mix carry on from it. What
+// already played stays behind it, keeping the history and Previous; what was
+// still to come is dropped, and the refill pump generates a new tail. s is the
+// frame the row was clicked in.
+func (a *App) playMixRow(s *snapshot, i int) {
+	if i >= len(s.tracks) {
+		return
+	}
+	played := mixPlayedTracks(s.ps)
+	if cur, ok := currentOrParkedTrack(s.ps); ok && i != s.mixCurrent {
+		played = append(slices.Clip(played), cur)
+	}
+	a.mu.Lock()
+	tracks := make([]navidrome.Track, 0, len(played)+1)
+	for _, t := range played {
+		tracks = append(tracks, a.mixTrackLocked(t))
+	}
+	tracks = append(tracks, s.tracks[i])
+	a.mixRegen, a.mixDry, a.mixSeed = false, false, ""
+	a.mu.Unlock()
+	a.handOverQueue(tracks, "", true, len(tracks)-1, 0, s.gen)
 }
 
 // selectMix shows the mix view in place of a playlist.
