@@ -1,6 +1,8 @@
 package mix
 
 import (
+	"hash/fnv"
+	"math"
 	"time"
 
 	"chameth.com/gmusic/internal/navidrome"
@@ -51,33 +53,43 @@ func DefaultWeights() Weights {
 // concurrent use.
 type Generator struct {
 	songs        []navidrome.Track
+	idHashes     []uint64 // parallel to songs
 	byID         map[string]int
 	averagePlays float64
 	played       map[string]time.Time
-	random       func() float64
+	random       func() uint64
+	shuffle      uint64
 	now          func() time.Time
-	scratch      []float64
 }
 
-// NewGenerator creates a generator with an empty library. random returns
-// values in [0, 1).
-func NewGenerator(random func() float64, now func() time.Time) *Generator {
-	return &Generator{played: make(map[string]time.Time), random: random, now: now}
+// NewGenerator creates a generator with an empty library. random supplies the
+// seed for each shuffle.
+func NewGenerator(random func() uint64, now func() time.Time) *Generator {
+	return &Generator{played: make(map[string]time.Time), random: random, shuffle: random(), now: now}
 }
 
-// Generate picks up to n tracks. The first follows the track seedID, and each
-// later one follows the pick before it. Tracks in exclude and tracks on
-// cooldown are avoided, unless that leaves nothing to pick from: a library
-// shorter than the cooldown repeats rather than ending the mix. Fewer than n
-// tracks come back only when the weights exclude the whole library.
-func (g *Generator) Generate(w Weights, seedID string, exclude []string, n int) []navidrome.Track {
+// Reshuffle makes the following picks independent of the earlier ones.
+func (g *Generator) Reshuffle() {
+	g.shuffle = g.random()
+}
+
+// Generate picks up to n tracks for the queue positions from slot onwards. The
+// first follows the track seedID, and each later one follows the pick before it.
+// Tracks in exclude and tracks on cooldown are avoided, unless that leaves
+// nothing to pick from: a library shorter than the cooldown repeats rather than
+// ending the mix. Fewer than n tracks come back only when the weights exclude
+// the whole library.
+//
+// Until Reshuffle, the same inputs give the same picks, and changed weights only
+// change a pick that they actually change the winner of.
+func (g *Generator) Generate(w Weights, seedID string, exclude []string, slot, n int) []navidrome.Track {
 	excluded := make(map[string]bool, len(exclude)+n)
 	for _, id := range exclude {
 		excluded[id] = true
 	}
 	picks := make([]navidrome.Track, 0, n)
-	for range n {
-		pick, ok := g.pick(w, seedID, excluded)
+	for i := range n {
+		pick, ok := g.pick(w, seedID, excluded, slot+i)
 		if !ok {
 			break
 		}
@@ -92,10 +104,12 @@ func (g *Generator) Generate(w Weights, seedID string, exclude []string, n int) 
 // any later play the server reports is merged into it.
 func (g *Generator) SetLibrary(songs []navidrome.Track) {
 	g.songs = songs
+	g.idHashes = make([]uint64, len(songs))
 	g.byID = make(map[string]int, len(songs))
 	total := int64(0)
 	now := g.now()
 	for i, s := range songs {
+		g.idHashes[i] = hashID(s.ID)
 		g.byID[s.ID] = i
 		total += s.PlayCount
 		g.seedCooldown(s, now)
@@ -104,7 +118,6 @@ func (g *Generator) SetLibrary(songs []navidrome.Track) {
 	if len(songs) > 0 {
 		g.averagePlays = float64(total) / float64(len(songs))
 	}
-	g.scratch = make([]float64, len(songs))
 }
 
 // Size returns the number of tracks in the library snapshot.
@@ -123,43 +136,57 @@ func (g *Generator) UpdateTrack(t navidrome.Track) {
 	}
 }
 
-func (g *Generator) pick(w Weights, seedID string, excluded map[string]bool) (navidrome.Track, bool) {
+func (g *Generator) pick(w Weights, seedID string, excluded map[string]bool, slot int) (navidrome.Track, bool) {
 	var seed *navidrome.Track
 	if i, ok := g.byID[seedID]; ok {
 		seed = &g.songs[i]
 	}
 	now := g.now()
-	total := 0.0
-	for i := range g.songs {
-		s := &g.songs[i]
-		g.scratch[i] = 0
-		if !excluded[s.ID] && !g.cooling(s.ID, now) {
-			g.scratch[i] = trackWeight(w, g.averagePlays, seed, s)
-			total += g.scratch[i]
-		}
+	salt := mix64(g.shuffle + uint64(slot)*slotStride)
+	i := g.lowestScore(
+		w,
+		seed,
+		salt,
+		func(s *navidrome.Track) bool {
+			return !excluded[s.ID] && !g.cooling(s.ID, now)
+		},
+	)
+	if i < 0 {
+		i = g.lowestScore(w, seed, salt, func(*navidrome.Track) bool { return true })
 	}
-	if total == 0 {
-		for i := range g.songs {
-			g.scratch[i] = trackWeight(w, g.averagePlays, seed, &g.songs[i])
-			total += g.scratch[i]
-		}
-	}
-	if total == 0 {
+	if i < 0 {
 		return navidrome.Track{}, false
 	}
-	remaining := g.random() * total
-	last := -1
-	for i, weight := range g.scratch {
-		if weight == 0 {
+	return g.songs[i], true
+}
+
+// lowestScore runs a weighted draw that keeps its randomness per track. Each
+// track's exponential score, from a uniform value fixed for its ID and the salt,
+// is divided by its weight: the lowest wins with probability weight/total. A
+// running total over the library would do the same draw, but changing one
+// track's weight would then shift every track after it, so a fixed random value
+// would land on an unrelated song.
+func (g *Generator) lowestScore(
+	w Weights,
+	seed *navidrome.Track,
+	salt uint64,
+	eligible func(*navidrome.Track) bool,
+) int {
+	best, bestScore := -1, math.Inf(1)
+	for i := range g.songs {
+		s := &g.songs[i]
+		if !eligible(s) {
 			continue
 		}
-		last = i
-		remaining -= weight
-		if remaining < 0 {
-			break
+		weight := trackWeight(w, g.averagePlays, seed, s)
+		if weight <= 0 {
+			continue
+		}
+		if score := -math.Log(unitValue(mix64(g.idHashes[i]^salt))) / weight; score < bestScore {
+			best, bestScore = i, score
 		}
 	}
-	return g.songs[last], true
+	return best
 }
 
 func (g *Generator) cooling(id string, now time.Time) bool {
@@ -236,4 +263,26 @@ func positionWeight(w Weights, s *navidrome.Track) float64 {
 	default:
 		return w.ExtendedTrack
 	}
+}
+
+// slotStride is the increment of the SplitMix64 sequence, which spaces out the
+// salts of consecutive slots.
+const slotStride = 0x9e3779b97f4a7c15
+
+func hashID(id string) uint64 {
+	h := fnv.New64a()
+	_, _ = h.Write([]byte(id))
+	return h.Sum64()
+}
+
+// mix64 is the SplitMix64 finalizer.
+func mix64(x uint64) uint64 {
+	x = (x ^ (x >> 30)) * 0xbf58476d1ce4e5b9
+	x = (x ^ (x >> 27)) * 0x94d049bb133111eb
+	return x ^ (x >> 31)
+}
+
+// unitValue maps x to a value in (0, 1].
+func unitValue(x uint64) float64 {
+	return (float64(x>>11) + 1) / (1 << 53)
 }

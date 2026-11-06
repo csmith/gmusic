@@ -1,6 +1,7 @@
 package mix
 
 import (
+	"fmt"
 	"testing"
 	"time"
 
@@ -24,9 +25,16 @@ type clock struct{ t time.Time }
 
 func (c *clock) now() time.Time { return c.t }
 
-func newGen(random float64, songs ...navidrome.Track) (*Generator, *clock) {
+func newGen(songs ...navidrome.Track) (*Generator, *clock) {
 	c := &clock{t: time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)}
-	g := NewGenerator(func() float64 { return random }, c.now)
+	seed := uint64(0)
+	g := NewGenerator(
+		func() uint64 {
+			seed++
+			return seed
+		},
+		c.now,
+	)
 	g.SetLibrary(songs)
 	return g, c
 }
@@ -81,80 +89,83 @@ func TestTrackWeightFactors(t *testing.T) {
 func TestGenerateDrawIsProportionalToWeight(t *testing.T) {
 	w := neutral()
 	w.Rated[0], w.Rated[1] = 1, 3
-	songs := []navidrome.Track{{ID: "low", Rating: 1}, {ID: "high", Rating: 2}}
+	g, _ := newGen(navidrome.Track{ID: "low", Rating: 1}, navidrome.Track{ID: "high", Rating: 2})
 
-	low, _ := newGen(0.2, songs...)
-	assert.Equal(t, []string{"low"}, ids(low.Generate(w, "", nil, 1)))
-	high, _ := newGen(0.3, songs...)
-	assert.Equal(t, []string{"high"}, ids(high.Generate(w, "", nil, 1)))
+	const slots = 40000
+	high := 0
+	for slot := range slots {
+		if g.Generate(w, "", nil, slot, 1)[0].ID == "high" {
+			high++
+		}
+	}
+	assert.InDelta(t, 0.75, float64(high)/slots, 0.02)
 }
 
 func TestGenerateNeverPicksZeroWeightTrack(t *testing.T) {
 	w := neutral()
 	w.Rated[0] = 0
-	g, _ := newGen(0, navidrome.Track{ID: "banned", Rating: 1}, navidrome.Track{ID: "fine"})
-	assert.Equal(t, []string{"fine"}, ids(g.Generate(w, "", nil, 1)))
+	g, _ := newGen(navidrome.Track{ID: "banned", Rating: 1}, navidrome.Track{ID: "fine"})
+	assert.Equal(t, []string{"fine"}, ids(g.Generate(w, "", nil, 0, 1)))
 }
 
 func TestGenerateFollowsSeedThenItsOwnPicks(t *testing.T) {
 	w := neutral()
 	w.SameArtist, w.SameGenre = 1000, 1000
 	g, _ := newGen(
-		0.5,
 		navidrome.Track{ID: "seed", ArtistID: "a"},
 		navidrome.Track{ID: "other", ArtistID: "b"},
 		navidrome.Track{ID: "first", ArtistID: "a", Genre: "g"},
 		navidrome.Track{ID: "second", ArtistID: "z", Genre: "g"},
 	)
-	got := g.Generate(w, "seed", []string{"seed"}, 2)
+	got := g.Generate(w, "seed", []string{"seed"}, 0, 2)
 	assert.Equal(t, []string{"first", "second"}, ids(got))
 }
 
 func TestGenerateDoesNotRepeatWithinABatch(t *testing.T) {
-	g, _ := newGen(0, navidrome.Track{ID: "a"}, navidrome.Track{ID: "b"}, navidrome.Track{ID: "c"})
-	assert.ElementsMatch(t, []string{"a", "b", "c"}, ids(g.Generate(neutral(), "", nil, 3)))
+	g, _ := newGen(navidrome.Track{ID: "a"}, navidrome.Track{ID: "b"}, navidrome.Track{ID: "c"})
+	assert.ElementsMatch(t, []string{"a", "b", "c"}, ids(g.Generate(neutral(), "", nil, 0, 3)))
 }
 
 func TestCooldownExpires(t *testing.T) {
-	g, c := newGen(0, navidrome.Track{ID: "a"}, navidrome.Track{ID: "b"})
+	g, c := newGen(navidrome.Track{ID: "a"}, navidrome.Track{ID: "b"})
 	g.MarkPlayed("a")
-	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 1)), "a is cooling")
+	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "a is cooling")
 
 	c.t = c.t.Add(cooldown)
-	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 1)), "a has cooled")
+	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "a has cooled")
 }
 
 func TestSmallLibraryRepeatsRatherThanEnding(t *testing.T) {
-	g, _ := newGen(0, navidrome.Track{ID: "only"})
+	g, _ := newGen(navidrome.Track{ID: "only"})
 	g.MarkPlayed("only")
-	assert.Equal(t, []string{"only", "only"}, ids(g.Generate(neutral(), "", nil, 2)))
+	assert.Equal(t, []string{"only", "only"}, ids(g.Generate(neutral(), "", nil, 0, 2)))
 }
 
 func TestGenerateStopsWhenWeightsExcludeEverything(t *testing.T) {
 	w := neutral()
 	w.NeverPlayed = 0
-	g, _ := newGen(0.5, navidrome.Track{ID: "a"})
-	assert.Empty(t, g.Generate(w, "", nil, 3))
+	g, _ := newGen(navidrome.Track{ID: "a"})
+	assert.Empty(t, g.Generate(w, "", nil, 0, 3))
 
-	empty, _ := newGen(0.5)
-	assert.Empty(t, empty.Generate(neutral(), "", nil, 3))
+	empty, _ := newGen()
+	assert.Empty(t, empty.Generate(neutral(), "", nil, 0, 3))
 }
 
 func TestUpdateTrackAffectsLaterPicks(t *testing.T) {
 	w := neutral()
 	w.Rated[0] = 0
-	g, _ := newGen(0, navidrome.Track{ID: "a"}, navidrome.Track{ID: "b"})
+	g, _ := newGen(navidrome.Track{ID: "a"}, navidrome.Track{ID: "b"})
 	g.UpdateTrack(navidrome.Track{ID: "a", Rating: 1})
 	g.UpdateTrack(navidrome.Track{ID: "unknown"})
-	assert.Equal(t, []string{"b"}, ids(g.Generate(w, "", nil, 1)))
+	assert.Equal(t, []string{"b"}, ids(g.Generate(w, "", nil, 0, 1)))
 	require.Equal(t, 2, g.Size())
 }
 
 func TestSetLibraryKeepsCooldownHistory(t *testing.T) {
-	g, _ := newGen(0, navidrome.Track{ID: "a"}, navidrome.Track{ID: "b"})
+	g, _ := newGen(navidrome.Track{ID: "a"}, navidrome.Track{ID: "b"})
 	g.MarkPlayed("a")
 	g.SetLibrary([]navidrome.Track{{ID: "a"}, {ID: "b"}})
-	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 1)))
+	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 0, 1)))
 }
 
 func playedAt(id string, at time.Time) navidrome.Track {
@@ -162,31 +173,31 @@ func playedAt(id string, at time.Time) navidrome.Track {
 }
 
 func TestServerPlayCoolsTrackUntilCooldownEnds(t *testing.T) {
-	g, c := newGen(0)
+	g, c := newGen()
 	g.SetLibrary([]navidrome.Track{playedAt("a", c.t.Add(-time.Hour)), {ID: "b"}})
-	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 1)), "a is cooling")
+	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "a is cooling")
 
 	c.t = c.t.Add(cooldown - time.Hour)
-	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 1)), "cooled, measured from the play")
+	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "cooled, measured from the play")
 }
 
 func TestOldServerPlayDoesNotCool(t *testing.T) {
-	g, c := newGen(0)
+	g, c := newGen()
 	g.SetLibrary([]navidrome.Track{playedAt("a", c.t.Add(-cooldown)), {ID: "b"}})
-	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 1)))
+	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 0, 1)))
 }
 
 func TestMissingServerPlayFallsBackToLocalMarks(t *testing.T) {
-	g, _ := newGen(0)
+	g, _ := newGen()
 	g.SetLibrary([]navidrome.Track{{ID: "a"}, {ID: "b"}})
-	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 1)), "nothing is cooling")
+	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "nothing is cooling")
 
 	g.MarkPlayed("a")
-	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 1)))
+	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 0, 1)))
 }
 
 func TestOlderServerPlayKeepsLocalMark(t *testing.T) {
-	g, c := newGen(0)
+	g, c := newGen()
 	g.SetLibrary([]navidrome.Track{{ID: "a"}, {ID: "b"}})
 	g.MarkPlayed("a")
 	markedAt := c.t
@@ -195,14 +206,19 @@ func TestOlderServerPlayKeepsLocalMark(t *testing.T) {
 	g.SetLibrary([]navidrome.Track{playedAt("a", markedAt.Add(-30*time.Minute)), {ID: "b"}})
 
 	c.t = markedAt.Add(cooldown - 15*time.Minute)
-	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 1)), "the server play has cooled, the mark has not")
+	assert.Equal(
+		t,
+		[]string{"b"},
+		ids(g.Generate(neutral(), "", nil, 0, 1)),
+		"the server play has cooled, the mark has not",
+	)
 
 	c.t = markedAt.Add(cooldown)
-	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 1)), "the mark ran its full length")
+	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "the mark ran its full length")
 }
 
 func TestNewerServerPlayExtendsLocalMark(t *testing.T) {
-	g, c := newGen(0)
+	g, c := newGen()
 	g.SetLibrary([]navidrome.Track{{ID: "a"}, {ID: "b"}})
 	g.MarkPlayed("a")
 
@@ -210,27 +226,119 @@ func TestNewerServerPlayExtendsLocalMark(t *testing.T) {
 	g.SetLibrary([]navidrome.Track{playedAt("a", c.t), {ID: "b"}})
 
 	c.t = c.t.Add(cooldown - time.Hour)
-	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 1)), "cools from the other client's play")
+	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "cools from the other client's play")
 }
 
 func TestFutureServerPlayIsIgnored(t *testing.T) {
-	g, c := newGen(0)
+	g, c := newGen()
 	future := playedAt("a", c.t.AddDate(10, 0, 0))
 	g.SetLibrary([]navidrome.Track{future, {ID: "b"}})
-	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 1)), "does not cool")
+	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "does not cool")
 
 	g.MarkPlayed("a")
 	markedAt := c.t
 	c.t = c.t.Add(time.Hour)
 	g.SetLibrary([]navidrome.Track{future, {ID: "b"}})
-	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 1)), "local mark survives")
+	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "local mark survives")
 
 	c.t = markedAt.Add(cooldown)
-	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 1)), "local mark still expires")
+	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "local mark still expires")
 }
 
 func TestSmallLibraryRelaxesServerCooldown(t *testing.T) {
-	g, c := newGen(0)
+	g, c := newGen()
 	g.SetLibrary([]navidrome.Track{playedAt("only", c.t.Add(-time.Minute))})
-	assert.Equal(t, []string{"only", "only"}, ids(g.Generate(neutral(), "", nil, 2)))
+	assert.Equal(t, []string{"only", "only"}, ids(g.Generate(neutral(), "", nil, 0, 2)))
+}
+
+// library builds 100 albums of ten tracks by artists of three albums each, with
+// ratings and play counts varying across them.
+func library() []navidrome.Track {
+	songs := make([]navidrome.Track, 0, 1000)
+	for a := range 100 {
+		for n := range 10 {
+			songs = append(
+				songs,
+				navidrome.Track{
+					ID:        fmt.Sprintf("t%d-%d", a, n),
+					AlbumID:   fmt.Sprintf("al%d", a),
+					ArtistID:  fmt.Sprintf("ar%d", a/3),
+					Genre:     fmt.Sprintf("g%d", a%7),
+					TrackNum:  n + 1,
+					Rating:    (a + n) % 6,
+					PlayCount: int64((a * n) % 40),
+				},
+			)
+		}
+	}
+	return songs
+}
+
+func sharedPositions(a, b []navidrome.Track) int {
+	shared := 0
+	for i := range min(len(a), len(b)) {
+		if a[i].ID == b[i].ID {
+			shared++
+		}
+	}
+	return shared
+}
+
+func TestGenerateRepeatsUntilReshuffled(t *testing.T) {
+	g, _ := newGen(library()...)
+	w := DefaultWeights()
+	first := g.Generate(w, "", nil, 5, 10)
+
+	assert.Equal(t, ids(first), ids(g.Generate(w, "", nil, 5, 10)))
+	assert.Less(t, sharedPositions(first, g.Generate(w, "", nil, 6, 10)), 5, "another slot draws afresh")
+
+	g.Reshuffle()
+	assert.Less(t, sharedPositions(first, g.Generate(w, "", nil, 5, 10)), 5, "a reshuffle draws afresh")
+}
+
+func TestGenerateResumesFromAnySlot(t *testing.T) {
+	g, _ := newGen(library()...)
+	w := DefaultWeights()
+	all := g.Generate(w, "", nil, 0, 6)
+
+	tail := g.Generate(w, all[2].ID, ids(all[:3]), 3, 3)
+	assert.Equal(t, ids(all[3:]), ids(tail), "refilling a tail extends it as one long generate would")
+}
+
+func TestWeightChangeOnlyMovesPicksItAffects(t *testing.T) {
+	g, _ := newGen(library()...)
+	base := DefaultWeights()
+	before := g.Generate(base, "", nil, 0, 200)
+
+	nudged := base
+	nudged.Rated[2] *= 1.05
+	assert.Greater(t, sharedPositions(before, g.Generate(nudged, "", nil, 0, 200)), 60, "a nudge keeps most of the list")
+
+	// The library has no track past position 10.
+	unused := base
+	unused.ExtendedTrack = 50
+	assert.Equal(t, ids(before), ids(g.Generate(unused, "", nil, 0, 200)), "a weight no track uses changes nothing")
+}
+
+func TestRaisingAWeightOnlyEverPromotesThoseTracks(t *testing.T) {
+	g, _ := newGen(library()...)
+	w := DefaultWeights()
+	w.SameAlbum, w.SameArtist, w.SameGenre = 1, 1, 1 // picks don't depend on the one before
+	const slots = 300
+	before := make([]navidrome.Track, slots)
+	for slot := range slots {
+		before[slot] = g.Generate(w, "", nil, slot, 1)[0]
+	}
+
+	raised := w
+	raised.Rated[2] *= 3
+	changed := 0
+	for slot := range slots {
+		after := g.Generate(raised, "", nil, slot, 1)[0]
+		if after.ID != before[slot].ID {
+			changed++
+			assert.Equal(t, 3, after.Rating, "only a boosted track can take a slot")
+		}
+	}
+	assert.Positive(t, changed)
 }

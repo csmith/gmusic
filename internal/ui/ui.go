@@ -932,7 +932,7 @@ func (a *App) resetSessionLocked() {
 		a.libraryCancel()
 		a.libraryCancel = nil
 	}
-	a.mixGen = mix.NewGenerator(rand.Float64, time.Now)
+	a.mixGen = mix.NewGenerator(rand.Uint64, time.Now)
 	a.mixRegen, a.mixDry, a.mixSeed = false, false, ""
 	a.st.mixSelected = false
 	a.st.librarySongs, a.st.librarySeconds = 0, 0

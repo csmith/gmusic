@@ -163,7 +163,8 @@ func (a *App) startMix() {
 		a.mu.Unlock()
 		return
 	}
-	picks := a.mixGen.Generate(a.st.mixWeights, lastPlayedID(a.st.ps), nil, mixLookahead+1)
+	a.mixGen.Reshuffle()
+	picks := a.mixGen.Generate(a.st.mixWeights, lastPlayedID(a.st.ps), nil, 0, mixLookahead+1)
 	gen := a.st.gen
 	a.mixRegen, a.mixDry, a.mixSeed = false, false, ""
 	a.mu.Unlock()
@@ -300,7 +301,7 @@ func (a *App) refillMix() {
 		a.mu.Unlock()
 		return
 	}
-	picks := a.mixGen.Generate(a.st.mixWeights, plan.seedID, plan.exclude, plan.count)
+	picks := a.mixGen.Generate(a.st.mixWeights, plan.seedID, plan.exclude, plan.from, plan.count)
 	if len(picks) == 0 {
 		a.mixDry = true
 		a.st.opErr = "mix: no tracks match the weights"

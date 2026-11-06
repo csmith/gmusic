@@ -41,7 +41,7 @@ func newMixHarness(t *testing.T, songs ...navidrome.Track) *mixHarness {
 	a := newPlayNextApp(t)
 	h := &mixHarness{a: a}
 	a.mu.Lock()
-	a.mixGen = mix.NewGenerator(func() float64 { return 0 }, time.Now)
+	a.mixGen = mix.NewGenerator(func() uint64 { return 0 }, time.Now)
 	a.mixGen.SetLibrary(songs)
 	a.st.librarySongs = len(songs)
 	a.mu.Unlock()
@@ -217,7 +217,7 @@ func TestMixFollowsPlayNextTrackOnce(t *testing.T) {
 		},
 	)
 	h.a.mu.Lock()
-	h.a.mixGen = mix.NewGenerator(func() float64 { return 0.5 }, time.Now)
+	h.a.mixGen = mix.NewGenerator(func() uint64 { return 0 }, time.Now)
 	h.a.mixGen.SetLibrary(songs)
 	h.a.mixGen.MarkPlayed("temp")
 	h.a.st.mixWeights = mix.Weights{
@@ -254,6 +254,41 @@ func TestMixWeightChangeRegeneratesTail(t *testing.T) {
 	h.a.mu.Lock()
 	defer h.a.mu.Unlock()
 	assert.False(t, h.a.mixRegen)
+}
+
+func TestMixRegenerationKeepsTailWeightsDoNotAffect(t *testing.T) {
+	h := newMixHarness(t, numberedSongs(200)...)
+	h.start(t)
+	h.setState(func(ps *player.State) { ps.Index = 2 })
+	h.a.refillMix() // tops the tail back up, as playback does
+	queue := playerTrackIDs(h.state().Queue)
+
+	h.a.mixWeightsSettled()
+	waitFor(t, "regeneration", func() bool { return len(h.extendCalls()) == 2 })
+
+	last := h.extendCalls()[1]
+	assert.Equal(t, 3, last.from)
+	assert.Equal(t, queue[3:], last.ids)
+}
+
+func TestMixPlayDrawsAFreshMix(t *testing.T) {
+	h := newMixHarness(t, numberedSongs(200)...)
+	seed := uint64(0)
+	h.a.mu.Lock()
+	h.a.mixGen = mix.NewGenerator(
+		func() uint64 {
+			seed++
+			return seed
+		},
+		time.Now,
+	)
+	h.a.mixGen.SetLibrary(numberedSongs(200))
+	h.a.mu.Unlock()
+
+	h.start(t)
+	first := playerTrackIDs(h.state().Queue)
+	h.start(t)
+	assert.NotEqual(t, first, playerTrackIDs(h.state().Queue))
 }
 
 func TestMixRegenerationRetriedAfterQueueMoved(t *testing.T) {
@@ -324,7 +359,7 @@ func TestMixTickStartsCooldownForAnyProgramme(t *testing.T) {
 
 	h.a.mu.Lock()
 	defer h.a.mu.Unlock()
-	picks := h.a.mixGen.Generate(h.a.st.mixWeights, "", nil, 1)
+	picks := h.a.mixGen.Generate(h.a.st.mixWeights, "", nil, 0, 1)
 	require.Len(t, picks, 1)
 	assert.Equal(t, "b", picks[0].ID)
 }
@@ -335,7 +370,7 @@ func TestEditReachesGeneratorSnapshot(t *testing.T) {
 	defer h.a.mu.Unlock()
 	h.a.st.mixWeights.Rated[0] = 0
 	h.a.applyTrackEditLocked("a", navidrome.Track{ID: "a", Rating: 1})
-	picks := h.a.mixGen.Generate(h.a.st.mixWeights, "", nil, 1)
+	picks := h.a.mixGen.Generate(h.a.st.mixWeights, "", nil, 0, 1)
 	require.Len(t, picks, 1)
 	assert.Equal(t, "b", picks[0].ID, "a one-star track is excluded straight away")
 }
@@ -444,7 +479,7 @@ func TestServerPlaysCoolDownAfterConnect(t *testing.T) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	picks := a.mixGen.Generate(mix.DefaultWeights(), "", nil, 1)
+	picks := a.mixGen.Generate(mix.DefaultWeights(), "", nil, 0, 1)
 	require.Len(t, picks, 1)
 	assert.Equal(t, "s4", picks[0].ID)
 }
