@@ -561,7 +561,7 @@ func (p *Player) Play(ctx context.Context, tracks []Track, index int) error {
 			p.pnRun, p.pnPos, p.pnActive, p.pnPlayed = nil, -1, false, nil
 			// mpv keeps its pause property across loadfile; make sure the new
 			// queue actually starts playing.
-			_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
+			_ = p.setPause(false)
 			p.mutate(
 				func(st *State) {
 					st.Queue = q
@@ -613,7 +613,7 @@ func (p *Player) Cue(ctx context.Context, tracks []Track, index int, position fl
 			// file really comes up paused, whatever played before. Checked
 			// before anything else changes: if the pause cannot be set, the
 			// load must not happen — the file would start playing outright.
-			if err := p.setProperty(p.tune.cmdTimeout, "pause", true); err != nil {
+			if err := p.setPause(true); err != nil {
 				return fmt.Errorf("player: cue paused: %w", err)
 			}
 			p.cancelPrefetch()
@@ -746,7 +746,7 @@ func (p *Player) Restart(ctx context.Context) error {
 				return errors.New("player: queue is empty")
 			}
 			// mpv keeps its pause property across loadfile.
-			_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
+			_ = p.setPause(false)
 			p.mutate(
 				func(st *State) {
 					st.Paused = false
@@ -1566,7 +1566,7 @@ func (p *Player) stopIntoIdle() error {
 		},
 	)
 	// A later load must not come back silently paused.
-	_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
+	_ = p.setPause(false)
 	return nil
 }
 
@@ -1724,8 +1724,8 @@ func (p *Player) command(timeout time.Duration, args ...any) (json.RawMessage, e
 	}
 }
 
-func (p *Player) setProperty(timeout time.Duration, name string, value any) error {
-	_, err := p.command(timeout, "set_property", name, value)
+func (p *Player) setPause(paused bool) error {
+	_, err := p.command(p.tune.cmdTimeout, "set_property", "pause", paused)
 	return err
 }
 
