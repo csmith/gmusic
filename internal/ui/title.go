@@ -1,8 +1,6 @@
 package ui
 
 import (
-	"gioui.org/app"
-
 	"chameth.com/gmusic/internal/player"
 )
 
@@ -36,17 +34,11 @@ func windowTitle(ps player.State) string {
 	return mark + trackLine(t.Title, t.Artist)
 }
 
-// applyTitle publishes the window title for a player snapshot; a no-op
-// when the title did not change or the window is not up yet (tests).
-// Safe from any goroutine.
-func (a *App) applyTitle(ps player.State) {
+// recordTitle notes the title for a player snapshot, for syncWindow to apply.
+// The caller wakes the window.
+func (a *App) recordTitle(ps player.State) {
 	title := windowTitle(ps)
 	a.mu.Lock()
-	unchanged := a.windowTitle == title
 	a.windowTitle = title
 	a.mu.Unlock()
-	if unchanged || a.window == nil {
-		return
-	}
-	a.window.Option(app.Title(title))
 }

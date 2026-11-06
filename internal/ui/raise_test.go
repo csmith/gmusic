@@ -10,25 +10,32 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func TestRaiseQueuedBeforeWindow(t *testing.T) {
-	// A second launch's request may arrive before the window exists.
+func TestRaiseBeforeWindowAppliesAtFirstEvent(t *testing.T) {
 	a := newTestApp(t, config.Config{})
-	require.Nil(t, a.window, "a test app has no window; the request must queue")
+	_, raises := windowCalls(a)
+	require.Nil(t, a.window, "a test app has no window")
 
 	a.Raise()
-	assert.True(t, a.takePendingRaise(), "the queued request must be handed to Run")
-	assert.False(t, a.takePendingRaise(), "a request is consumed once")
+	assert.Zero(t, *raises)
+
+	wake(t, a)
+	assert.Equal(t, 1, *raises)
 }
 
-func TestRaiseOnLiveWindowDoesNotQueue(t *testing.T) {
+func TestRaiseOnLiveWindowWaitsForWindowLoop(t *testing.T) {
 	a := newTestApp(t, config.Config{})
-	// A driver-less window: Perform queues the action inside Gio and
-	// needs no display.
-	w := new(app.Window)
+	_, raises := windowCalls(a)
+	// A driver-less window: Invalidate needs no display.
 	a.mu.Lock()
-	a.window = w
+	a.window = new(app.Window)
 	a.mu.Unlock()
 
 	a.Raise()
-	assert.False(t, a.takePendingRaise(), "a request for an existing window is performed, not queued")
+	assert.Zero(t, *raises, "only the window loop may touch the window")
+
+	wake(t, a)
+	assert.Equal(t, 1, *raises)
+
+	wake(t, a)
+	assert.Equal(t, 1, *raises, "a request is consumed once")
 }

@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"gioui.org/app"
+	"gioui.org/io/event"
 	"gioui.org/io/key"
 	"gioui.org/io/system"
 	"gioui.org/layout"
@@ -202,8 +203,8 @@ type App struct {
 
 	window *app.Window
 	// pendingRaise records an activation request (a second launch asking
-	// this instance to raise its window) that arrived before the window
-	// existed; applied once Run creates it (a.mu-guarded).
+	// this instance to raise its window) until the window loop applies it
+	// (a.mu-guarded).
 	pendingRaise bool
 	theme        *material.Theme
 	cols         colors
@@ -269,7 +270,15 @@ type App struct {
 	searchTimer    *time.Timer    // pending debounced dispatch
 	searchCancel   *searchRequest // in-flight request's cancellation handle
 	searchDebounce time.Duration
-	windowTitle    string // last title applied via applyTitle
+	windowTitle    string // the title the window should show
+
+	// shownTitle is the title last handed to the window. Only the window loop
+	// touches it.
+	shownTitle string
+	// setWindowTitle and raiseWindow are the window loop's calls into Gio. New
+	// installs the real ones; tests replace them, as they have no window.
+	setWindowTitle func(string)
+	raiseWindow    func()
 
 	// transportPause toggles transport pause/resume. New installs the real
 	// playerOp call; the Space shortcut goes through it, and tests replace
@@ -395,6 +404,14 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 	a.transportPause = func() {
 		a.playerOp("pause", (*player.Player).Pause)
 	}
+	a.windowTitle = windowTitleDefault
+	a.shownTitle = windowTitleDefault
+	a.setWindowTitle = func(title string) {
+		a.window.Option(app.Title(title))
+	}
+	a.raiseWindow = func() {
+		a.window.Perform(system.ActionRaise)
+	}
 	a.playQueue = func(p *player.Player, queue []player.Track, index int) error {
 		ctx, cancel := context.WithTimeout(a.ctx, playTimeout)
 		defer cancel()
@@ -438,23 +455,16 @@ func userCacheDir(log *slog.Logger) string {
 	return filepath.Join(base, "gmusic")
 }
 
-// Raise asks the window to come to the foreground. Single-instance
-// activation (a second launch) forwards its request here, from a goroutine.
-// Best effort: a request arriving before the window exists is remembered
-// and applied when Run creates it; on Wayland, Gio cannot raise or focus a
-// window, so desktop shells may ignore the request entirely.
+// Raise asks the window to come to the foreground, at the window loop's next
+// event. Safe from any goroutine. Wayland shells may ignore the request.
 func (a *App) Raise() {
 	a.mu.Lock()
+	a.pendingRaise = true
 	w := a.window
-	if w == nil {
-		a.pendingRaise = true
-		a.mu.Unlock()
-		return
-	}
 	a.mu.Unlock()
-	// Perform dispatches to the window's own event loop and queues the
-	// action when the driver is not up yet.
-	w.Perform(system.ActionRaise)
+	if w != nil {
+		w.Invalidate()
+	}
 }
 
 // Run opens the window and serves it until it closes. app.Main must run on
@@ -467,17 +477,13 @@ func (a *App) Run() {
 		w := &app.Window{}
 		w.Option(
 			app.Size(unit.Dp(windowWidthDp), unit.Dp(windowHeightDp)),
-			app.Title("gmusic"),
+			app.Title(windowTitleDefault),
 		)
 		// Publish the window under the lock so Raise (called from other
-		// goroutines) can never race this write, then apply any activation
-		// request that arrived while the window did not exist yet.
+		// goroutines) can never race this write.
 		a.mu.Lock()
 		a.window = w
 		a.mu.Unlock()
-		if a.takePendingRaise() {
-			w.Perform(system.ActionRaise)
-		}
 		// Media keys are best effort: an unavailable session bus only logs.
 		a.media.Start()
 		a.start()
@@ -517,27 +523,46 @@ func (a *App) exitOnSignal(sigs <-chan os.Signal, exit func(code int)) {
 	exit(1)
 }
 
-// takePendingRaise reports and clears an activation request queued before
-// the window existed. Called from Run's goroutine when creating the window.
-func (a *App) takePendingRaise() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	pending := a.pendingRaise
-	a.pendingRaise = false
-	return pending
-}
-
 func (a *App) loop() error {
 	var ops op.Ops
 	for {
-		switch e := a.window.Event().(type) {
-		case app.DestroyEvent:
-			return e.Err
-		case app.FrameEvent:
-			gtx := app.NewContext(&ops, e)
-			a.frame(gtx)
-			e.Frame(gtx.Ops)
+		if done, err := a.handleWindowEvent(a.window.Event(), &ops); done {
+			return err
 		}
+	}
+}
+
+func (a *App) handleWindowEvent(e event.Event, ops *op.Ops) (done bool, err error) {
+	if e, ok := e.(app.DestroyEvent); ok {
+		return true, e.Err
+	}
+	// Not just on frames: Invalidate only promises an inactive window an
+	// unspecified event, and a hidden window is the one whose title still
+	// shows in a task bar.
+	a.syncWindow()
+	if e, ok := e.(app.FrameEvent); ok {
+		gtx := app.NewContext(ops, e)
+		a.frame(gtx)
+		e.Frame(gtx.Ops)
+	}
+	return false, nil
+}
+
+// syncWindow applies requests made by other goroutines. Gio documents only
+// Invalidate as safe for concurrent use; on X11 and Wayland, Option and Perform
+// run on the calling goroutine and touch state the event loop owns.
+func (a *App) syncWindow() {
+	a.mu.Lock()
+	title := a.windowTitle
+	raise := a.pendingRaise
+	a.pendingRaise = false
+	a.mu.Unlock()
+	if title != a.shownTitle {
+		a.shownTitle = title
+		a.setWindowTitle(title)
+	}
+	if raise {
+		a.raiseWindow()
 	}
 }
 
@@ -1333,7 +1358,7 @@ func (a *App) watchPlayer(p *player.Player) {
 		a.resumeTick(ps)
 		a.mixTick(ps)
 		a.playlogTick(ps)
-		a.applyTitle(ps)
+		a.recordTitle(ps)
 		// Publish status/metadata/capabilities to the desktop (MPRIS).
 		a.media.Update()
 		a.invalidate()

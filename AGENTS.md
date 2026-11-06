@@ -88,11 +88,12 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   held lock, notifies with a bounded wait and exits before config load, UI
   or player construction. Only the lock owner ever unlinks the socket file
   (so crash leftovers are provably stale) and the lock file is never
-  unlinked (unlinked-inode race). Activation applies via `App.Raise` →
-  Gio `window.Perform(ActionRaise)`: raised and focused on X11, a silent
-  no-op on Wayland (Gio's Wayland backend implements only `ActionClose`).
-  Requests arriving before the window exists queue in `App.pendingRaise`
-  and apply when `Run` creates it; `ui.App.Run` exits via `os.Exit`, so the
+  unlinked (unlinked-inode race). Activation goes from `App.Raise` through
+  `App.pendingRaise` to the window loop, which calls Gio's
+  `window.Perform(ActionRaise)`: raised and focused on X11, a silent no-op
+  on Wayland (Gio's Wayland backend implements only `ActionClose`).
+  Requests arriving before the window exists wait for its first event;
+  `ui.App.Run` exits via `os.Exit`, so the
   lock relies on the kernel releasing it at process death rather than on
   `main`'s deferred cleanup
 - SIGTERM/SIGINT/SIGHUP call `App.shutdown` directly from a goroutine started
