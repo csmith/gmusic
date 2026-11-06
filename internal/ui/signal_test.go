@@ -2,6 +2,7 @@ package ui
 
 import (
 	"os"
+	"os/signal"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -51,6 +52,21 @@ func TestSignalFlushesConfigThenExits(t *testing.T) {
 	require.NoError(t, err)
 	assert.InDelta(t, 33, saved.Volume, 0, "final flush must land before exit")
 	assert.Error(t, a.ctx.Err(), "shutdown must have run")
+}
+
+func TestShutdownSignalsIncludeHangup(t *testing.T) {
+	assert.Contains(t, shutdownSignals(), syscall.SIGHUP)
+}
+
+func TestShutdownSignalsLeaveIgnoredHangupAlone(t *testing.T) {
+	signal.Ignore(syscall.SIGHUP)
+	t.Cleanup(func() { signal.Reset(syscall.SIGHUP) })
+
+	sigs := shutdownSignals()
+
+	assert.NotContains(t, sigs, syscall.SIGHUP)
+	assert.Contains(t, sigs, syscall.SIGTERM)
+	assert.Contains(t, sigs, syscall.SIGINT)
 }
 
 func TestSecondSignalExitsWhileShutdownIsStuck(t *testing.T) {

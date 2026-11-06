@@ -94,9 +94,10 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   and apply when `Run` creates it; `ui.App.Run` exits via `os.Exit`, so the
   lock relies on the kernel releasing it at process death rather than on
   `main`'s deferred cleanup
-- SIGTERM/SIGINT call `App.shutdown` directly from a goroutine started by
-  `Run`, not through the window, so they work before the window exists; a
-  second signal exits immediately, skipping the rest of the shutdown
+- SIGTERM/SIGINT/SIGHUP call `App.shutdown` directly from a goroutine started
+  by `Run`, not through the window, so they work before the window exists; a
+  second signal exits immediately, skipping the rest of the shutdown. SIGHUP
+  stays ignored when it was already, so `nohup gmusic` keeps running
 - The UI thread owns all widgets (`internal/ui`); server/player goroutines
   only mutate the mutex-guarded `state` struct and call
   `window.Invalidate()`; frames copy the state out under the lock
