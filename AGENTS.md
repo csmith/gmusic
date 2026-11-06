@@ -124,7 +124,7 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   (`snapshot.curMeta`/`curMetaOK`, resolved alongside the album art)
 - Current-track album art (sidebar bottom) is resolved from the playing
   track's `coverArt`/`albumId` metadata (session-wide `metaByID` index,
-  replaced wholesale on every track load), fetched with a sequenced
+  merged over on every track load), fetched with a sequenced
   request (artSeq + generation; a newer fetch or reconnect drops stale
   results), decoded off the UI thread, FIFO-cached (`artCache`) with a
   per-cover failure backoff — cosmetic failures never reach the transport
