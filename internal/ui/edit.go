@@ -100,6 +100,10 @@ func (a *App) editTrack(id string, tr navidrome.Track, kind editKind, value int,
 	key := editKey{id: id, kind: kind}
 	a.editSeq[key]++
 	seq := a.editSeq[key]
+	a.editInFlight[key]++
+	if a.scanEdits != nil {
+		a.scanEdits[key] = true
+	}
 	a.applyTrackEditLocked(id, tr)
 	a.mu.Unlock()
 	a.invalidate()
@@ -116,7 +120,10 @@ func (a *App) editTrack(id string, tr navidrome.Track, kind editKind, value int,
 		}
 
 		a.mu.Lock()
-		current := seq == a.editSeq[editKey{id: id, kind: kind}] && gen == a.st.gen && a.ctx.Err() == nil
+		if a.editInFlight[key]--; a.editInFlight[key] == 0 {
+			delete(a.editInFlight, key)
+		}
+		current := seq == a.editSeq[key] && gen == a.st.gen && a.ctx.Err() == nil
 		if current {
 			if cur, known := a.metaByID[id]; known {
 				// Preserve fresher fields from a refetch or another edit; only

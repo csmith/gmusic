@@ -647,6 +647,265 @@ func TestFailedRefreshKeepsLibrary(t *testing.T) {
 	assert.Empty(t, a.st.libraryErr)
 }
 
+// scanHarness is a connected session whose first scan has finished, with both
+// of the playlist's tracks in the index and on show in the table.
+type scanHarness struct {
+	a      *App
+	s      *fakeServer
+	client *navidrome.Client
+	gen    int
+}
+
+func newScanHarness(t *testing.T) *scanHarness {
+	t.Helper()
+	tracks := []navidrome.Track{
+		{ID: "t1", Title: "One", TrackNum: 4, CoverArt: "cv-1", AlbumID: "al-1", Rating: 2},
+		{ID: "t2", Title: "Two", Rating: 3, Starred: "2020-01-01T00:00:00Z", PlayCount: 1},
+	}
+	s := startFakeServer(t)
+	s.setLibrary([]navidrome.Playlist{{ID: "pl1", Name: "Alpha"}}, map[string][]navidrome.Track{"pl1": tracks})
+	s.mu.Lock()
+	s.librarySongs = tracks
+	s.mu.Unlock()
+	a := newTestApp(t, config.Config{})
+	a.connect(s.URL(), "alice", "")
+	waitFor(t, "library", func() bool { return librarySize(a) == 2 })
+	waitFor(t, "tracks", func() bool { return stateOf(a, func(st *state) bool { return len(st.tracks) == 2 }) })
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return &scanHarness{a: a, s: s, client: a.st.client, gen: a.st.gen}
+}
+
+func (h *scanHarness) serve(songs ...navidrome.Track) {
+	h.s.mu.Lock()
+	defer h.s.mu.Unlock()
+	h.s.librarySongs = songs
+}
+
+func (h *scanHarness) scan() {
+	h.a.refreshLibrary(h.a.ctx, h.client, h.gen)
+}
+
+// startScan runs a scan up to its blocked server response.
+func (h *scanHarness) startScan(t *testing.T) (release chan<- []navidrome.Track, done <-chan struct{}) {
+	t.Helper()
+	gate := h.s.queueLibraryResponse()
+	before := h.s.libraryRequests.Load()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		h.scan()
+	}()
+	waitFor(t, "scan request", func() bool { return h.s.libraryRequests.Load() == before+1 })
+	return gate, finished
+}
+
+func (h *scanHarness) meta() navidrome.Track {
+	h.a.mu.Lock()
+	defer h.a.mu.Unlock()
+	return h.a.metaByID["t1"]
+}
+
+func (h *scanHarness) editRating(value int) {
+	h.a.editTableRow(h.meta(), h.gen, editRating, value)
+}
+
+// generatorHasFourStars reports whether the generator has t1 at four stars, by
+// excluding that rating and seeing whether t1 is still picked.
+func (h *scanHarness) generatorHasFourStars() bool {
+	h.a.mu.Lock()
+	defer h.a.mu.Unlock()
+	w := mix.DefaultWeights()
+	w.Rated[3] = 0
+	for _, pick := range h.a.mixGen.Generate(w, "", nil, 0, 2) {
+		if pick.ID == "t1" {
+			return false
+		}
+	}
+	return true
+}
+
+func TestLibraryScanRefreshesKnownTracks(t *testing.T) {
+	h := newScanHarness(t)
+	h.serve(
+		navidrome.Track{ID: "t1", Title: "One", TrackNum: 4, Rating: 5, Starred: "2024-01-01T00:00:00Z", PlayCount: 9},
+		navidrome.Track{ID: "t2", Title: "Two"},
+	)
+	h.scan()
+
+	h.a.mu.Lock()
+	defer h.a.mu.Unlock()
+	mixRow := h.a.mixTrackLocked(player.Track{ID: "t1"})
+	assert.Equal(t, 5, mixRow.Rating)
+	assert.True(t, mixRow.IsStarred())
+	assert.EqualValues(t, 9, mixRow.PlayCount)
+
+	unset := h.a.metaByID["t2"]
+	assert.Zero(t, unset.Rating, "a rating cleared elsewhere")
+	assert.False(t, unset.IsStarred(), "a love cleared elsewhere")
+	assert.Zero(t, unset.PlayCount)
+
+	assert.Equal(t, 5, h.a.st.tracks[0].Rating, "the playlist's table follows")
+	assert.Zero(t, h.a.st.tracks[1].Rating)
+}
+
+func TestLibraryScanKeepsFieldsItDoesNotReturn(t *testing.T) {
+	h := newScanHarness(t)
+	h.serve(navidrome.Track{ID: "t1", Rating: 1})
+	h.scan()
+
+	got := h.meta()
+	assert.Equal(t, 1, got.Rating)
+	assert.Equal(t, "One", got.Title)
+	assert.Equal(t, 4, got.TrackNum)
+	assert.Equal(t, "cv-1", got.CoverArt)
+	assert.Equal(t, "al-1", got.AlbumID)
+}
+
+func TestLibraryScanReplacesDescriptiveFieldsItReturns(t *testing.T) {
+	h := newScanHarness(t)
+	h.serve(navidrome.Track{ID: "t1", Title: "Renamed", CoverArt: "cv-2"})
+	h.scan()
+
+	got := h.meta()
+	assert.Equal(t, "Renamed", got.Title)
+	assert.Equal(t, "cv-2", got.CoverArt)
+}
+
+func TestLibraryScanLeavesUnknownTracksOutOfTheIndex(t *testing.T) {
+	h := newScanHarness(t)
+	h.serve(navidrome.Track{ID: "t1"}, navidrome.Track{ID: "t2"}, navidrome.Track{ID: "t3"})
+	h.scan()
+
+	assert.Equal(t, 3, librarySize(h.a))
+	h.a.mu.Lock()
+	defer h.a.mu.Unlock()
+	assert.NotContains(t, h.a.metaByID, "t3", "the index only grows with what the session uses")
+}
+
+func TestLibraryScanKeepsEditInFlight(t *testing.T) {
+	tests := []struct {
+		name     string
+		accepted bool
+		want     int
+	}{
+		{"accepted", true, 4},
+		{"rejected", false, 2},
+	}
+	for _, tt := range tests {
+		t.Run(
+			tt.name,
+			func(t *testing.T) {
+				h := newScanHarness(t)
+				gate := h.s.queueEditResponse()
+				h.editRating(4)
+				waitFor(t, "edit parked", func() bool { return h.s.ratingRequests.Load() == 1 })
+
+				h.serve(navidrome.Track{ID: "t1", Rating: 1, PlayCount: 7})
+				h.scan()
+				assert.Equal(t, 4, h.meta().Rating, "the optimistic value survives")
+				assert.EqualValues(t, 7, h.meta().PlayCount, "other fields still refresh")
+
+				gate <- tt.accepted
+				waitFor(t, "edit settled", func() bool { return h.meta().Rating == tt.want })
+				waitFor(
+					t,
+					"edit finished",
+					func() bool {
+						h.a.mu.Lock()
+						defer h.a.mu.Unlock()
+						return len(h.a.editInFlight) == 0
+					},
+				)
+				assert.EqualValues(t, 7, h.meta().PlayCount)
+			},
+		)
+	}
+}
+
+func TestLibraryScanKeepsLoveInFlight(t *testing.T) {
+	h := newScanHarness(t)
+	gate := h.s.queueEditResponse()
+	h.a.editTableRow(h.meta(), h.gen, editStarred, 1)
+	waitFor(t, "edit parked", func() bool { return h.s.starRequests.Load() == 1 })
+
+	h.serve(navidrome.Track{ID: "t1", Rating: 1})
+	h.scan()
+	assert.True(t, h.meta().IsStarred(), "the optimistic value survives")
+	assert.Equal(t, 1, h.meta().Rating, "the other field still refreshes")
+	gate <- true
+}
+
+func TestLibraryScanDoesNotRevertEditMadeDuringIt(t *testing.T) {
+	h := newScanHarness(t)
+	release, done := h.startScan(t)
+
+	h.editRating(4)
+	waitFor(t, "edit accepted", func() bool { return len(h.s.editLogCopy()) == 1 })
+	waitFor(
+		t,
+		"edit finished",
+		func() bool {
+			h.a.mu.Lock()
+			defer h.a.mu.Unlock()
+			return len(h.a.editInFlight) == 0
+		},
+	)
+
+	release <- []navidrome.Track{{ID: "t1", Rating: 2}, {ID: "t2", Rating: 3}}
+	<-done
+	assert.Equal(t, 4, h.meta().Rating)
+	assert.True(t, h.generatorHasFourStars(), "nor in the generator's snapshot")
+
+	// The next scan started after the edit, so it's the newer word.
+	h.serve(navidrome.Track{ID: "t1", Rating: 1})
+	h.scan()
+	assert.Equal(t, 1, h.meta().Rating)
+}
+
+func TestLibraryScanDoesNotRevertEditFinishingDuringIt(t *testing.T) {
+	h := newScanHarness(t)
+	gate := h.s.queueEditResponse()
+	h.editRating(4)
+	waitFor(t, "edit parked", func() bool { return h.s.ratingRequests.Load() == 1 })
+	release, done := h.startScan(t)
+
+	gate <- true
+	waitFor(
+		t,
+		"edit finished",
+		func() bool {
+			h.a.mu.Lock()
+			defer h.a.mu.Unlock()
+			return len(h.a.editInFlight) == 0
+		},
+	)
+
+	release <- []navidrome.Track{{ID: "t1", Rating: 2}, {ID: "t2", Rating: 3}}
+	<-done
+	assert.Equal(t, 4, h.meta().Rating)
+}
+
+func TestLibraryScanDroppedAcrossReconnect(t *testing.T) {
+	h := newScanHarness(t)
+	release, done := h.startScan(t)
+
+	h.a.connect(h.s.URL(), "bob", "")
+	waitFor(
+		t,
+		"new session",
+		func() bool {
+			return stateOf(h.a, func(st *state) bool { return st.gen == h.gen+1 && len(st.tracks) == 2 }) &&
+				librarySize(h.a) == 2
+		},
+	)
+
+	release <- []navidrome.Track{{ID: "t1", Rating: 5}}
+	<-done
+	assert.Equal(t, 2, h.meta().Rating)
+	assert.Equal(t, 2, librarySize(h.a))
+}
+
 func TestReconnectResetsMix(t *testing.T) {
 	s := mixTestServer(t)
 	a := newTestApp(t, config.Config{})

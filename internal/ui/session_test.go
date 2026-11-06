@@ -53,6 +53,7 @@ type fakeServer struct {
 	failTracks map[string]bool
 
 	librarySongs    []navidrome.Track
+	libraryGate     chan []navidrome.Track
 	libraryRequests atomic.Int32
 	failLibrary     atomic.Bool
 
@@ -213,6 +214,16 @@ func (s *fakeServer) lastCoverQueryOf() url.Values {
 	return s.lastCoverQuery
 }
 
+// queueLibraryResponse arms the next library scan to block until released
+// with the songs it should return.
+func (s *fakeServer) queueLibraryResponse() chan []navidrome.Track {
+	ch := make(chan []navidrome.Track)
+	s.mu.Lock()
+	s.libraryGate = ch
+	s.mu.Unlock()
+	return ch
+}
+
 // queueEditResponse arms the next rating/star/unstar request to block
 // until released; the released value decides ok vs an HTTP 500 failure.
 func (s *fakeServer) queueEditResponse() chan bool {
@@ -339,8 +350,12 @@ func (s *fakeServer) handleLibrary(w http.ResponseWriter) {
 		return
 	}
 	s.mu.Lock()
-	songs := s.librarySongs
+	songs, gate := s.librarySongs, s.libraryGate
+	s.libraryGate = nil // single-shot
 	s.mu.Unlock()
+	if gate != nil {
+		songs = <-gate
+	}
 	s.writeSubsonic(w, map[string]any{"status": "ok", "searchResult3": map[string]any{"song": songs}})
 }
 

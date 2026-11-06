@@ -232,13 +232,18 @@ type App struct {
 	// is keyed by track id and only ever replaced wholesale; artCache maps
 	// cover ids to decoded, frame-ready images with FIFO eviction.
 	metaByID     map[string]navidrome.Track
-	metaRevision uint64 // increments whenever server metadata is refetched
+	metaRevision uint64 // increments whenever a refetch may replace an edited field
 	artCache     map[string]paint.ImageOp
 	artOrder     []string
 	artSeq       int
 	artInflight  string
 	artFailAfter map[string]time.Time
 	editSeq      map[editKey]int // optimistic token per track/field
+	editInFlight map[editKey]int // requests awaiting the server's answer
+	// scanEdits collects the fields with an edit in flight at any point since
+	// the running library scan began, whose response may predate the edit. Nil
+	// between scans.
+	scanEdits map[editKey]bool
 
 	// playQueue hands a resolved queue to the player under the play timeout.
 	// New installs the real player.Play call; both handovers — the
@@ -355,6 +360,7 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 		cancel:         cancel,
 		urlCache:       make(map[string]string),
 		editSeq:        make(map[editKey]int),
+		editInFlight:   make(map[editKey]int),
 		artCache:       make(map[string]paint.ImageOp),
 		artFailAfter:   make(map[string]time.Time),
 		theme:          newTheme(defaultColors()),

@@ -121,8 +121,8 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   overtaken by a handover that lands first; the state lock is never held
   across the blocking mpv IPC
 - The track table's play count, rating, loved mark and album track
-  position are server-authoritative values from `getPlaylist` entries,
-  displayed verbatim; nothing in the UI derives or optimistically bumps
+  position are server-authoritative values from `getPlaylist` entries and
+  library scans, displayed verbatim; nothing in the UI derives or optimistically bumps
   them, so they change only through server responses. The transport bar
   shows the same metadata for the playing track when the session has it
   (`snapshot.curMeta`/`curMetaOK`, resolved alongside the album art)
@@ -174,7 +174,12 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   `mixSelected` stands in for a selection and `playMix`, committed with the
   programme handovers under `handoverMu`, marks the queue as extendable. Each
   session scans the library at connect and hourly (`search3` with an empty
-  query); a failed refresh keeps the previous snapshot. Player snapshots wake
+  query); a failed refresh keeps the previous snapshot. A scan also refreshes
+  the tracks the session already knows in `metaByID` and the table rows, so a
+  rating or play count changed elsewhere reaches the mix's rows. It keeps known
+  descriptive fields it leaves blank, and any rating or loved field with an edit
+  in flight since it began (`scanEdits`), whose response may predate the edit.
+  Player snapshots wake
   one refill pump, which keeps `mixLookahead` generated tracks after the
   cursor, chaining from the queue's end. It replaces that tail when it no longer
   reflects the listener: when a play-next track first starts, so the mix follows

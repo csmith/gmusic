@@ -1,8 +1,10 @@
 package ui
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"maps"
 	"math"
 	"slices"
 	"strconv"
@@ -211,18 +213,28 @@ func (a *App) refreshLibrary(ctx context.Context, client *navidrome.Client, gen 
 		return a.libraryInterval
 	}
 	a.st.libraryLoading = a.st.librarySongs == 0
+	a.scanEdits = make(map[editKey]bool, len(a.editInFlight))
+	for key := range a.editInFlight {
+		a.scanEdits[key] = true
+	}
 	a.mu.Unlock()
 	a.invalidate()
 
 	fetchCtx, cancel := context.WithTimeout(ctx, libraryFetchTimeout)
 	songs, err := client.LibrarySongs(fetchCtx)
 	cancel()
+	positions := make(map[string]int, len(songs))
+	for i, s := range songs {
+		positions[s.ID] = i
+	}
 
 	a.mu.Lock()
 	if gen != a.st.gen || ctx.Err() != nil {
 		a.mu.Unlock()
 		return a.libraryInterval
 	}
+	edits := a.scanEdits
+	a.scanEdits = nil
 	a.st.libraryLoading = false
 	delay := a.libraryInterval
 	if err != nil {
@@ -235,6 +247,7 @@ func (a *App) refreshLibrary(ctx context.Context, client *navidrome.Client, gen 
 		a.invalidate()
 		return delay
 	}
+	a.mergeLibraryLocked(songs, positions, edits)
 	a.mixGen.SetLibrary(songs)
 	a.st.librarySongs = len(songs)
 	a.st.librarySeconds = sumDurations(songs)
@@ -245,6 +258,54 @@ func (a *App) refreshLibrary(ctx context.Context, client *navidrome.Client, gen 
 	a.invalidate()
 	a.signalMix()
 	return delay
+}
+
+// mergeLibraryLocked refreshes what the session already knows from a scan, and
+// feeds the merged tracks back into songs so the generator agrees. Tracks the
+// session doesn't use stay out of the index, which is copied on every edit.
+// Edited fields keep the session's value, so metaRevision stays put: an edit
+// rejected later can still roll back. Call with a.mu held.
+func (a *App) mergeLibraryLocked(songs []navidrome.Track, positions map[string]int, edits map[editKey]bool) {
+	next := maps.Clone(a.metaByID)
+	for id, known := range a.metaByID {
+		i, ok := positions[id]
+		if !ok {
+			continue
+		}
+		merged := mergeScannedTrack(known, songs[i])
+		if edits[editKey{id: id, kind: editRating}] {
+			merged.Rating = known.Rating
+		}
+		if edits[editKey{id: id, kind: editStarred}] {
+			merged.Starred = known.Starred
+		}
+		next[id], songs[i] = merged, merged
+	}
+	a.metaByID = next
+
+	rows := slices.Clone(a.st.tracks)
+	for i, row := range rows {
+		if j, ok := positions[row.ID]; ok {
+			rows[i] = songs[j]
+		}
+	}
+	a.st.tracks = rows
+}
+
+// mergeScannedTrack takes the listener's fields from the scan even when empty,
+// as the server omits them when unset, but keeps known descriptive fields a
+// scan leaves blank.
+func mergeScannedTrack(known, scanned navidrome.Track) navidrome.Track {
+	scanned.Title = cmp.Or(scanned.Title, known.Title)
+	scanned.Artist = cmp.Or(scanned.Artist, known.Artist)
+	scanned.Album = cmp.Or(scanned.Album, known.Album)
+	scanned.Duration = cmp.Or(scanned.Duration, known.Duration)
+	scanned.TrackNum = cmp.Or(scanned.TrackNum, known.TrackNum)
+	scanned.CoverArt = cmp.Or(scanned.CoverArt, known.CoverArt)
+	scanned.AlbumID = cmp.Or(scanned.AlbumID, known.AlbumID)
+	scanned.ArtistID = cmp.Or(scanned.ArtistID, known.ArtistID)
+	scanned.Genre = cmp.Or(scanned.Genre, known.Genre)
+	return scanned
 }
 
 // mixTick starts the cooldown of whatever is playing, whichever programme it
