@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"runtime"
 	"sync"
 	"syscall"
 	"time"
@@ -29,6 +30,13 @@ type procStarter func(ctx context.Context, exe string, args []string) (mpvProces
 
 // execStarter is the production procStarter. stdout/stderr are discarded so
 // mpv can never leak token-bearing URLs into logs.
+//
+// mpv is tied to this process with Pdeathsig, so it dies even after a hard
+// crash. The kernel sends that signal when the forking OS thread exits, not
+// when the process does (go.dev/issue/27505), so the fork happens on a locked
+// thread that stays parked in Wait until mpv has been reaped. A parent dying
+// before the child arms Pdeathsig is covered by the syscall package, which
+// re-checks the parent in the child after arming it.
 func execStarter(ctx context.Context, exe string, args []string) (mpvProcess, error) {
 	path, err := exec.LookPath(exe)
 	if err != nil {
@@ -38,14 +46,24 @@ func execStarter(ctx context.Context, exe string, args []string) (mpvProcess, er
 	cmd.Stdin = nil
 	cmd.Stdout = nil // /dev/null
 	cmd.Stderr = nil // /dev/null
-	if err := cmd.Start(); err != nil {
-		return nil, err
-	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	ep := &execProcess{cmd: cmd, done: make(chan struct{})}
+	started := make(chan error, 1)
 	go func() {
+		// Never unlocked: the thread may only go away with this goroutine,
+		// by which point mpv is gone too.
+		runtime.LockOSThread()
+		err := cmd.Start()
+		started <- err
+		if err != nil {
+			return
+		}
 		_ = cmd.Wait()
 		close(ep.done)
 	}()
+	if err := <-started; err != nil {
+		return nil, err
+	}
 	return ep, nil
 }
 

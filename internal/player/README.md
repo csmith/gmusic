@@ -80,8 +80,12 @@ exactly like `SetVolume` — 0 means muted and survives restarts.
   playback and `--cache-secs` defaults to ~100 hours, so the effective target
   is the max of the two) and memory-capped at 64MiB fwd / 32MiB back; 64MiB
   holds 300s of even lossless audio, so the byte bound stays the cap.
+- **Child lifetime**: mpv cannot outlive its parent, even after a SIGKILL. It
+  is spawned with `Pdeathsig` from a locked OS thread held until it is reaped
+  (the signal follows the forking thread, not the process). The IPC socket is
+  unlinked as soon as the player has connected, so a crash leaves no file.
 - **Privacy**: mpv stdout/stderr are discarded. The IPC socket lives in
-  `XDG_RUNTIME_DIR` (fallback: private 0700 temp dir) and is chmod 0600.
+  `XDG_RUNTIME_DIR` (fallback: private 0700 temp dir) until connected.
   Errors are sanitized everywhere: no `%w` of `*url.Error` or raw mpv
   strings, and transport/resolver errors (`dial tcp: lookup host: …`) are
   redacted too.

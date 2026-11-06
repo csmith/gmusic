@@ -726,10 +726,8 @@ func TestRealUnixSocketTransport(t *testing.T) {
 	env.mpv = mpv
 	t.Cleanup(func() { mpv.conn.Close() })
 
-	// Socket must have been tightened to owner-only.
-	fi, err := os.Stat(sockPath)
-	require.NoError(t, err, "stat socket")
-	assert.Equal(t, os.FileMode(0o600), fi.Mode().Perm())
+	// The established connection must outlive the unlinked socket path.
+	assert.NoFileExists(t, sockPath, "socket must be unlinked once connected")
 
 	require.NoError(t, p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0))
 	waitFor(t, p, "playing", func(s State) bool { return s.Playing })

@@ -430,35 +430,20 @@ func newPlayer(ctx context.Context, opts Options, s seams) (*Player, error) {
 	}
 	p.proc = proc
 
-	deadline := time.NewTimer(tune.dialTimeout)
-	defer deadline.Stop()
-	dialErr := func(cause error) (*Player, error) {
+	conn, err := waitForIPC(ctx, dialIPC, socketPath, tune.dialTimeout)
+	if err != nil {
 		_ = proc.Stop()
 		cancel()
 		p.removeTempState()
-		return nil, fmt.Errorf("player: mpv IPC socket: %v", sanitize(cause.Error()))
+		return nil, fmt.Errorf("player: mpv IPC socket: %v", sanitize(err.Error()))
 	}
-	for {
-		dctx, dcancel := context.WithTimeout(ctx, 500*time.Millisecond)
-		conn, derr := dialIPC(dctx, socketPath)
-		dcancel()
-		if derr == nil {
-			p.conn = conn
-			break
-		}
-		if ctx.Err() != nil {
-			return dialErr(ctx.Err())
-		}
-		select {
-		case <-deadline.C:
-			return dialErr(derr)
-		case <-ctx.Done():
-			return dialErr(ctx.Err())
-		case <-time.After(20 * time.Millisecond):
-		}
+	p.conn = conn
+	// Connected, and nothing ever dials again: unlink the socket now, since a
+	// hard crash would otherwise leave it behind.
+	_ = os.Remove(socketPath)
+	if created {
+		_ = os.Remove(sockDir)
 	}
-	// mpv created the socket; tighten it to owner-only (best effort).
-	_ = os.Chmod(socketPath, 0o600)
 
 	// Start the socket reader before issuing the handshake commands; replies
 	// are consumed by command's inline pump until the engine takes over.
@@ -499,6 +484,36 @@ func newPlayer(ctx context.Context, opts Options, s seams) (*Player, error) {
 
 	go p.run()
 	return p, nil
+}
+
+// waitForIPC keeps dialling until mpv has created its socket, returning the
+// last dial error once timeout passes.
+func waitForIPC(
+	ctx context.Context,
+	dial func(context.Context, string) (ipcConn, error),
+	socketPath string,
+	timeout time.Duration,
+) (ipcConn, error) {
+	deadline := time.NewTimer(timeout)
+	defer deadline.Stop()
+	for {
+		dctx, dcancel := context.WithTimeout(ctx, 500*time.Millisecond)
+		conn, err := dial(dctx, socketPath)
+		dcancel()
+		if err == nil {
+			return conn, nil
+		}
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		select {
+		case <-deadline.C:
+			return nil, err
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case <-time.After(20 * time.Millisecond):
+		}
+	}
 }
 
 // Play replaces the queue with tracks and starts playing tracks[index]. The

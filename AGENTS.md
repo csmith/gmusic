@@ -66,6 +66,10 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   - ReplayGain track tags are honoured via mpv (`--replaygain=track`).
     Clipping is prevented by lowering the gain, and untagged files fall
     back to 0 dB, so they are never attenuated
+  - mpv cannot outlive gmusic, even after a hard crash: it is spawned with
+    `Pdeathsig` from a locked OS thread held until it is reaped (the signal
+    follows the forking thread, not the process), and its IPC socket is
+    unlinked as soon as the player has connected
 - `internal/ui/` — the Gio window: playlist sidebar, track table (rows
   play on click, with loved/rating edits and a queue-to-play-next action
   per row), transport bar, a search overlay (sidebar icon, Ctrl+K, Ctrl+F
@@ -90,6 +94,9 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   and apply when `Run` creates it; `ui.App.Run` exits via `os.Exit`, so the
   lock relies on the kernel releasing it at process death rather than on
   `main`'s deferred cleanup
+- SIGTERM/SIGINT call `App.shutdown` directly from a goroutine started by
+  `Run`, not through the window, so they work before the window exists; a
+  second signal exits immediately, skipping the rest of the shutdown
 - The UI thread owns all widgets (`internal/ui`); server/player goroutines
   only mutate the mutex-guarded `state` struct and call
   `window.Invalidate()`; frames copy the state out under the lock

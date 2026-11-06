@@ -7,8 +7,10 @@ import (
 	"maps"
 	"math/rand/v2"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"sync"
+	"syscall"
 	"time"
 
 	"gioui.org/app"
@@ -219,6 +221,7 @@ type App struct {
 	tracksSeq    int
 	playSeq      int
 	ensuring     bool // a player.New attempt is in flight
+	ensureWG     sync.WaitGroup
 	urlCache     map[string]string
 	scr          scrobbler   // play tracking for Navidrome scrobbling (a.mu-guarded)
 	plog         playTracker // playback event logging (a.mu-guarded)
@@ -455,6 +458,9 @@ func (a *App) Raise() {
 // Run opens the window and serves it until it closes. app.Main must run on
 // the process' main thread; the window loop itself runs on this goroutine.
 func (a *App) Run() {
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, syscall.SIGTERM, syscall.SIGINT)
+	go a.exitOnSignal(sigs, os.Exit)
 	go func() {
 		w := &app.Window{}
 		w.Option(
@@ -482,6 +488,21 @@ func (a *App) Run() {
 		os.Exit(0)
 	}()
 	app.Main()
+}
+
+// exitOnSignal shuts down on the first signal and gives up on the second. It
+// bypasses the window, which may not exist yet and whose event loop may never
+// see another event, since shutdown needs none of it.
+func (a *App) exitOnSignal(sigs <-chan os.Signal, exit func(code int)) {
+	sig := <-sigs
+	a.log.Info("shutting down", "signal", sig.String())
+	go func() {
+		a.shutdown()
+		exit(0)
+	}()
+	sig = <-sigs
+	a.log.Warn("exiting without finishing shutdown", "signal", sig.String())
+	exit(1)
 }
 
 // takePendingRaise reports and clears an activation request queued before
@@ -1230,15 +1251,17 @@ func (a *App) resolveQueueLocked(client *navidrome.Client, tracks []navidrome.Tr
 // tries again.
 func (a *App) ensurePlayer() {
 	a.mu.Lock()
-	if a.st.playerReady || a.ensuring {
+	if a.st.playerReady || a.ensuring || a.ctx.Err() != nil {
 		a.mu.Unlock()
 		return
 	}
 	a.ensuring = true
+	a.ensureWG.Add(1)
 	vol := a.st.creds.Volume
 	a.mu.Unlock()
 
 	go func() {
+		defer a.ensureWG.Done()
 		p, err := player.New(a.ctx, player.Options{CacheDir: a.cacheDir, Volume: vol})
 		a.mu.Lock()
 		a.ensuring = false
@@ -1420,6 +1443,9 @@ func (a *App) teardown() {
 	a.media.Close()
 	// Final flush, serialized against any save still in flight.
 	a.saveNow()
+	// A player still starting is closed by its own goroutine; give it the
+	// chance to before the process exits.
+	a.ensureWG.Wait()
 	a.log.Info("app stopped")
 }
 
