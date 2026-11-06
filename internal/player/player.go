@@ -724,6 +724,52 @@ func (p *Player) Stop(ctx context.Context) error {
 	)
 }
 
+// Restart plays a stopped programme again from the start of the track it stopped
+// on: the interrupted Play-Next track after a stop mid-run, otherwise the source
+// cursor, with any armed run still to follow. A cursor past the end of the queue
+// starts the armed run if there is one, or else the queue from its first track.
+// Unlike Play it is not a new programme, so the queue, the run and the played
+// record all carry on. It is a no-op while anything is loaded or loading, and
+// fails when there is nothing to play.
+func (p *Player) Restart(ctx context.Context) error {
+	return p.call(
+		ctx,
+		func() error {
+			p.mu.RLock()
+			index, n := p.st.Index, len(p.st.Queue)
+			playing, loading := p.st.Playing, p.st.Loading
+			p.mu.RUnlock()
+			if playing || loading {
+				return nil
+			}
+			if n == 0 && p.pnRun == nil {
+				return errors.New("player: queue is empty")
+			}
+			// mpv keeps its pause property across loadfile.
+			_ = p.setProperty(p.tune.cmdTimeout, "pause", false)
+			p.mutate(
+				func(st *State) {
+					st.Paused = false
+					st.Position = 0
+					st.Duration = 0
+				},
+			)
+			switch {
+			case p.pnActive:
+				return p.loadTemp()
+			case index >= 0 && index < n:
+				return p.loadCurrent()
+			case p.pnRun != nil:
+				p.startRun(index, n)
+				return p.loadTemp()
+			default:
+				p.mutate(func(st *State) { st.Index = 0 })
+				return p.loadCurrent()
+			}
+		},
+	)
+}
+
 // Next skips to the following track in play order: the next Play-Next track
 // while a run exists, otherwise the next source track. Once the run drains,
 // the source resumes at its cursor, or the player stops if nothing is left.
@@ -848,7 +894,7 @@ func (p *Player) Previous(ctx context.Context) error {
 // PlayNext appends tracks to a temporary FIFO run that plays before the
 // source queue resumes at its cursor. It never interrupts the loaded track:
 // the run starts at the next natural end-of-file or Next, so an idle player
-// waits for Next. Play and Cue discard the run; Stop keeps it.
+// waits for Next or Restart. Play and Cue discard the run; Stop keeps it.
 func (p *Player) PlayNext(ctx context.Context, tracks []Track) error {
 	if len(tracks) == 0 {
 		return errors.New("player: no tracks to queue")

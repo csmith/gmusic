@@ -61,6 +61,44 @@ func newIntegrationPlayer(t *testing.T, opts Options) *Player {
 	return p
 }
 
+func TestIntegrationRestartResumesRunStoppedMidTrack(t *testing.T) {
+	ts := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				w.Header().Set("Content-Type", "audio/wav")
+				_, _ = w.Write(wavPCM(20, 440))
+			},
+		),
+	)
+	t.Cleanup(ts.Close)
+
+	p := newIntegrationPlayer(t, Options{Volume: 0})
+	ctx := context.Background()
+	track := func(id string) Track { return Track{ID: id, URL: ts.URL + "/" + id} }
+	playingAt := func(id string) func(State) bool {
+		return func(s State) bool {
+			cur, _, ok := s.Current()
+			return ok && cur.ID == id && s.Playing && !s.Loading && s.Position > 0.1
+		}
+	}
+
+	require.NoError(t, p.Play(ctx, []Track{track("a"), track("b")}, 0), "Play")
+	waitFor(t, p, "a playing", playingAt("a"))
+	require.NoError(t, p.PlayNext(ctx, []Track{track("x"), track("y")}), "PlayNext")
+	require.NoError(t, p.Next(ctx), "Next")
+	waitFor(t, p, "x playing", playingAt("x"))
+	require.NoError(t, p.Next(ctx), "Next")
+	waitFor(t, p, "y playing", playingAt("y"))
+
+	require.NoError(t, p.Stop(ctx), "Stop")
+	waitFor(t, p, "stopped", func(s State) bool { return !s.Playing && !s.Loading })
+
+	require.NoError(t, p.Restart(ctx), "Restart")
+	st := waitFor(t, p, "y playing again", playingAt("y"))
+	assert.Equal(t, []string{"a", "x"}, trackIDs(st.Played()))
+	assert.Equal(t, []string{"a", "b"}, trackIDs(st.Queue))
+}
+
 func TestIntegrationPlayPauseVolumeNextEOFTeardown(t *testing.T) {
 	ts := httptest.NewServer(
 		http.HandlerFunc(

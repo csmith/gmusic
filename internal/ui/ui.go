@@ -246,10 +246,13 @@ type App struct {
 	scanEdits map[editKey]bool
 
 	// playQueue hands a resolved queue to the player under the play timeout.
-	// New installs the real player.Play call; both handovers — the
-	// transport's playFrom and the media-key queue restart — go through it,
-	// and tests replace it so they can be observed without spawning mpv.
+	// New installs the real player.Play call, and tests replace it so
+	// handovers can be observed without spawning mpv.
 	playQueue func(p *player.Player, queue []player.Track, index int) error
+
+	// restartProgramme is the media-key restart of a stopped programme
+	// (player.Restart). Same seam pattern as playQueue.
+	restartProgramme func(p *player.Player) error
 
 	// cueQueue hands a resolved queue to the player cued paused at a saved
 	// position — the startup restore handover (player.Cue). Same seam
@@ -422,6 +425,11 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 		ctx, cancel := context.WithTimeout(a.ctx, playTimeout)
 		defer cancel()
 		return p.Play(ctx, queue, index)
+	}
+	a.restartProgramme = func(p *player.Player) error {
+		ctx, cancel := context.WithTimeout(a.ctx, playTimeout)
+		defer cancel()
+		return p.Restart(ctx)
 	}
 	a.playNextHandover = func(p *player.Player, tracks []player.Track) error {
 		ctx, cancel := context.WithTimeout(a.ctx, playerOpTimeout)

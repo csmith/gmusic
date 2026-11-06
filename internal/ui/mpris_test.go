@@ -175,6 +175,17 @@ func TestMediaPlayActionMatrix(t *testing.T) {
 		{"playing", dup(queue, func(s *player.State) { s.Playing = true }), mediaPlayNoop},
 		{"buffering", dup(queue, func(s *player.State) { s.Loading = true }), mediaPlayNoop},
 		{"stopped with retained queue", queue, mediaPlayRestart},
+		{
+			"stopped mid queued-only run",
+			player.State{PlayNext: []player.Track{{ID: "x"}}, PlayNextActive: true},
+			mediaPlayRestart,
+		},
+		{"armed queued-only run", player.State{PlayNext: []player.Track{{ID: "x"}}}, mediaPlayRestart},
+		{
+			"drained queued-only run",
+			player.State{PlayNextPos: -1, PlayNextPlayed: map[int][]player.Track{0: {{ID: "x"}}}},
+			mediaPlaySelected,
+		},
 		// Unreachable in practice (Paused implies a loaded track), but the
 		// safe answer is a no-op, never a replay.
 		{"paused without queue", player.State{Playing: true, Paused: true}, mediaPlayNoop},
@@ -189,22 +200,22 @@ func dup(ps player.State, f func(*player.State)) player.State {
 	return ps
 }
 
-// handover is what a recorded playQueue call received.
-type handover struct {
-	queue []player.Track
-	index int
-}
-
-// recordHandovers replaces a.playQueue with a stub reporting every queue
-// handed to the player. (ui tests never spawn mpv, so the real player.Play
-// must never be reached.)
-func recordHandovers(a *App) <-chan handover {
-	handed := make(chan handover, 1)
-	a.playQueue = func(p *player.Player, queue []player.Track, index int) error {
-		handed <- handover{queue: queue, index: index}
+// recordRestarts replaces a.restartProgramme with a stub reporting each
+// restart, and fails on a new programme: a restart must not replace the one
+// the player holds. (ui tests never spawn mpv, so the real player must never
+// be reached.)
+func recordRestarts(t *testing.T, a *App) <-chan struct{} {
+	t.Helper()
+	restarted := make(chan struct{}, 1)
+	a.restartProgramme = func(*player.Player) error {
+		restarted <- struct{}{}
 		return nil
 	}
-	return handed
+	a.playQueue = func(*player.Player, []player.Track, int) error {
+		assert.Fail(t, "restart handed over a new programme")
+		return nil
+	}
+	return restarted
 }
 
 // sinkCommands installs the transport command sink, recording each command
@@ -301,15 +312,12 @@ func cmdNames2(want []struct {
 func TestMediaPlayPauseStartsStoppedQueue(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
-	handed := recordHandovers(a)
-	retained := queue()
-	setPS(a, true, player.State{Queue: retained, Index: 1})
+	restarted := recordRestarts(t, a)
+	setPS(a, true, player.State{Queue: queue(), Index: 1})
 
 	require.NoError(t, adapt.PlayPause(t.Context()), "PlayPause while stopped")
 	select {
-	case h := <-handed:
-		assert.Equal(t, 1, h.index, "handover index")
-		assert.True(t, equalQueues(h.queue, retained), "handover queue = %v, want the retained queue", h.queue)
+	case <-restarted:
 	case <-time.After(3 * time.Second):
 		require.FailNow(t, "PlayPause on a stopped queue never started playback")
 	}
@@ -320,9 +328,8 @@ func TestMediaPlayRestartsRetainedQueueAtCurrentTrack(t *testing.T) {
 	// resolutions stale, and resolving clears.
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
-	handed := recordHandovers(a)
-	retained := queue()
-	setPS(a, true, player.State{Queue: retained, Index: 2})
+	restarted := recordRestarts(t, a)
+	setPS(a, true, player.State{Queue: queue(), Index: 2})
 	a.mu.Lock()
 	a.st.resolving = true // a transport play resolution is still in flight
 	before := a.playSeq
@@ -330,11 +337,9 @@ func TestMediaPlayRestartsRetainedQueueAtCurrentTrack(t *testing.T) {
 
 	require.NoError(t, adapt.Play(t.Context()), "Play while stopped")
 	select {
-	case h := <-handed:
-		assert.Equal(t, 2, h.index, "handover index")
-		assert.True(t, equalQueues(h.queue, retained), "handover queue = %v, want the retained queue", h.queue)
+	case <-restarted:
 	case <-time.After(3 * time.Second):
-		require.FailNow(t, "restart never handed the retained queue to the player")
+		require.FailNow(t, "restart never reached the player")
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -345,26 +350,38 @@ func TestMediaPlayRestartsRetainedQueueAtCurrentTrack(t *testing.T) {
 func TestMediaRestartDropsSupersededHandover(t *testing.T) {
 	// A newer transport play (playSeq) or a reconnect (gen) owns the player.
 	a := newTestApp(t, config.Config{})
-	handed := recordHandovers(a)
-	q := queue()
+	restarted := recordRestarts(t, a)
 	p := a.st.player // the test double; the stub never touches it
 
 	// A newer transport play bumped playSeq past this restart's sequence.
 	a.mu.Lock()
 	supersededSeq, gen := a.playSeq+7, a.st.gen
 	a.mu.Unlock()
-	a.handQueueRestart(p, q, 1, supersededSeq, gen)
+	a.handQueueRestart(p, supersededSeq, gen)
 
 	// A reconnect bumped the generation past this restart's capture.
 	a.mu.Lock()
 	seq, oldGen := a.playSeq, a.st.gen+3
 	a.mu.Unlock()
-	a.handQueueRestart(p, q, 1, seq, oldGen)
+	a.handQueueRestart(p, seq, oldGen)
 
 	select {
-	case h := <-handed:
-		require.FailNowf(t, "superseded restart handed over anyway", "index %d", h.index)
+	case <-restarted:
+		require.FailNow(t, "superseded restart reached the player anyway")
 	case <-time.After(150 * time.Millisecond):
+	}
+}
+
+func TestMediaPlayRestartsStoppedQueuedOnlyRun(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	restarted := recordRestarts(t, a)
+	setPS(a, true, player.State{PlayNext: []player.Track{{ID: "x"}}, PlayNextActive: true})
+
+	require.NoError(t, (&mediaAdapter{app: a}).Play(t.Context()), "Play while stopped")
+	select {
+	case <-restarted:
+	case <-time.After(3 * time.Second):
+		require.FailNow(t, "restart never reached the player")
 	}
 }
 
@@ -417,20 +434,6 @@ func TestMediaStopWhenIdleDoesNothing(t *testing.T) {
 	require.NoError(t, adapt.Stop(t.Context()), "Stop while idle")
 	assert.Empty(t, cmdNames(commands()), "commands")
 	assert.Equal(t, before, playSeqOf(a), "playSeq must stay untouched")
-}
-
-// equalQueues compares two queues by ID and URL, the fields that identify a
-// handover (the retained queue is the player's own slice, shared 1:1).
-func equalQueues(a, b []player.Track) bool {
-	if len(a) != len(b) {
-		return false
-	}
-	for i := range a {
-		if a[i].ID != b[i].ID || a[i].URL != b[i].URL {
-			return false
-		}
-	}
-	return true
 }
 
 func TestMediaStatusMapsPlayNextRun(t *testing.T) {

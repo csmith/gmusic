@@ -82,7 +82,7 @@ const (
 	mediaPlaySelected mediaPlayAction = iota // like the transport play button
 	mediaPlayResume                          // paused: toggle back on
 	mediaPlayNoop                            // already audible or buffering
-	mediaPlayRestart                         // stopped with a retained queue
+	mediaPlayRestart                         // stopped with a retained programme
 )
 
 // mediaPlayActionFor maps a player snapshot onto the play-key action.
@@ -93,7 +93,7 @@ func mediaPlayActionFor(ps player.State) mediaPlayAction {
 		return mediaPlayResume
 	case ps.Playing || ps.Loading:
 		return mediaPlayNoop
-	case len(ps.Queue) > 0:
+	case hasProgramme(ps):
 		return mediaPlayRestart
 	default:
 		return mediaPlaySelected
@@ -106,9 +106,9 @@ func mediaPauseOp(p *player.Player, ctx context.Context) error  { return p.SetPa
 func mediaResumeOp(p *player.Player, ctx context.Context) error { return p.SetPaused(ctx, false) }
 
 // Play resumes a paused player; when stopped it restarts the retained
-// player queue at the current track — or, if nothing was ever played,
-// behaves like the transport play button. While playback is already under
-// way it is a no-op — a media key must never restart the queue.
+// programme at the current track — or, if there is none, behaves like the
+// transport play button. While playback is already under way it is a no-op —
+// a media key must never restart the queue.
 func (m *mediaAdapter) Play(ctx context.Context) error {
 	a := m.app
 	a.mu.Lock()
@@ -123,7 +123,7 @@ func (m *mediaAdapter) Play(ctx context.Context) error {
 		// A definite resume, not the transport's toggle.
 		m.command("play", mediaResumeOp)
 	case mediaPlayRestart:
-		// Stopped with a retained queue (after Stop or at the end of the
+		// Stopped with a retained programme (after Stop or at the end of the
 		// queue): restart it at the current track.
 		a.restartQueueAtCurrentTrack()
 	case mediaPlaySelected:
@@ -132,28 +132,22 @@ func (m *mediaAdapter) Play(ctx context.Context) error {
 	return nil
 }
 
-// restartQueueAtCurrentTrack re-hands the retained player queue to the
-// player at the track it stopped on — the media-key equivalent of pressing
-// play on the row the queue is parked at. It is sequenced exactly like the
+// restartQueueAtCurrentTrack plays the retained programme again at the track
+// it stopped on. It isn't a new programme, so the player keeps the queue, any
+// armed run and the played record. It is sequenced exactly like the
 // transport's playFrom handover: the playSeq bump marks the restart as the
 // newest play request (dropping any resolution still in flight) and lets a
 // later transport play supersede it, and the generation captured at decision
-// time drops the handover when the connection was re-established since the
-// queue's stream URLs were resolved. The queue snapshot carries the stream
-// URLs resolved when it was built (the same ones the player already holds),
-// so no server round trip is needed.
+// time drops the handover when the connection is re-established before it
+// lands. The player already holds the resolved stream URLs, so no server round
+// trip is needed.
 func (a *App) restartQueueAtCurrentTrack() {
 	a.mu.Lock()
 	ps, p, ready := a.st.ps, a.st.player, a.st.playerReady
-	if !ready || len(ps.Queue) == 0 || ps.Playing || ps.Loading {
+	if !ready || !hasProgramme(ps) || ps.Playing || ps.Loading {
 		a.mu.Unlock()
 		return // a newer transport action already took over, or nothing to play
 	}
-	idx := ps.Index
-	if idx < 0 || idx >= len(ps.Queue) {
-		idx = 0
-	}
-	queue := ps.Queue
 	gen := a.st.gen
 	a.playSeq++
 	seq := a.playSeq
@@ -164,13 +158,13 @@ func (a *App) restartQueueAtCurrentTrack() {
 
 	// The re-check and handover run off the caller: a media key arrives on a
 	// D-Bus goroutine and must not block it on the player.
-	go a.handQueueRestart(p, queue, idx, seq, gen)
+	go a.handQueueRestart(p, seq, gen)
 }
 
-// handQueueRestart hands the retained queue back to the player at idx unless
-// a newer play or a reconnect superseded it. The check and handover share
-// handoverMu with the other programme handovers.
-func (a *App) handQueueRestart(p *player.Player, queue []player.Track, idx, seq, gen int) {
+// handQueueRestart restarts the retained programme unless a newer play or a
+// reconnect superseded it. The check and handover share handoverMu with the
+// other programme handovers.
+func (a *App) handQueueRestart(p *player.Player, seq, gen int) {
 	a.handoverMu.Lock()
 	defer a.handoverMu.Unlock()
 	a.mu.Lock()
@@ -179,7 +173,7 @@ func (a *App) handQueueRestart(p *player.Player, queue []player.Track, idx, seq,
 	if stale {
 		return
 	}
-	if err := a.playQueue(p, queue, idx); err != nil {
+	if err := a.restartProgramme(p); err != nil {
 		a.setOpErr("play: " + sanitizeErr(err))
 	}
 }

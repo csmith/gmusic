@@ -20,6 +20,7 @@ New(ctx context.Context, opts Options) (*Player, error)
 (*Player) Pause(ctx context.Context) error                           // toggle
 (*Player) Next(ctx context.Context) error                            // no-op at end of queue
 (*Player) Previous(ctx context.Context) error                        // back one, or restart first
+(*Player) Restart(ctx context.Context) error                         // resume a stopped programme, keeping its history
 (*Player) SetVolume(ctx context.Context, volume float64) error       // clamped [0,100]
 (*Player) Snapshot() State
 (*Player) Updates() <-chan struct{}                                  // coalesced tokens

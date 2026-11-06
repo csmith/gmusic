@@ -51,6 +51,10 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
     `State.PlayNextPending` lists what is still to come. Runs are never
     persisted, and Play/Cue replace them; one that has drained stays behind
     the cursor, where Previous brings it back.
+  - Restarting a stopped programme: `Restart` keeps the queue, run and played
+    record, unlike `Play`. It reloads the interrupted play-next track after a
+    stop mid-run, otherwise the source cursor with any armed run still to
+    follow. The media-key Play goes through it.
   - Queue extension: `Extend` replaces the source queue from an upcoming
     position (appending at its end). A position that is no longer upcoming
     fails with `ErrQueueMoved`, and a player that ran out of tracks, unlike

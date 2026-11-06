@@ -367,6 +367,28 @@ func TestMixRestartForgetsHeardRuns(t *testing.T) {
 	assert.Len(t, h.extendCalls(), extends+1, "the new mix follows its first play-next track")
 }
 
+func TestMixKeepsTailAcrossRestartOfPlayNextTrack(t *testing.T) {
+	h := newMixHarness(t, numberedSongs(20)...)
+	h.start(t)
+	h.setState(
+		func(ps *player.State) {
+			ps.Index = 1
+			ps.PlayNext = []player.Track{{ID: "temp"}}
+			ps.PlayNextPos = 0
+			ps.PlayNextActive = true
+		},
+	)
+	h.a.refillMix()
+	require.Len(t, h.extendCalls(), 1, "the tail follows the play-next track")
+
+	h.setState(func(ps *player.State) { ps.Playing = false })
+	h.a.refillMix()
+	h.setState(func(ps *player.State) { ps.Playing = true })
+	h.a.refillMix()
+
+	assert.Len(t, h.extendCalls(), 1, "stopping and restarting the track is not a new listener choice")
+}
+
 func TestMixWeightChangeRegeneratesTail(t *testing.T) {
 	h := newMixHarness(t, numberedSongs(20)...)
 	h.start(t)
