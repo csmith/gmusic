@@ -52,6 +52,10 @@ type fakeServer struct {
 	tracks     map[string][]navidrome.Track
 	failTracks map[string]bool
 
+	librarySongs    []navidrome.Track
+	libraryRequests atomic.Int32
+	failLibrary     atomic.Bool
+
 	playlistGate chan chan []navidrome.Playlist
 	trackGate    chan tracksResp
 	pingGate     chan bool // non-nil: next ping blocks; released value = auth ok
@@ -313,6 +317,10 @@ func (s *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 		s.handleEdit(w, r, "unstar")
 
 	case "/rest/search3":
+		if r.URL.Query().Get("query") == "" {
+			s.handleLibrary(w)
+			return
+		}
 		s.handleSearch(w, r)
 
 	case "/rest/getPlaylist":
@@ -321,6 +329,19 @@ func (s *fakeServer) handle(w http.ResponseWriter, r *http.Request) {
 	default:
 		w.WriteHeader(http.StatusNotFound)
 	}
+}
+
+// handleLibrary answers the mix's library scan (a search with no query).
+func (s *fakeServer) handleLibrary(w http.ResponseWriter) {
+	s.libraryRequests.Add(1)
+	if s.failLibrary.Load() {
+		w.WriteHeader(http.StatusInternalServerError)
+		return
+	}
+	s.mu.Lock()
+	songs := s.librarySongs
+	s.mu.Unlock()
+	s.writeSubsonic(w, map[string]any{"status": "ok", "searchResult3": map[string]any{"song": songs}})
 }
 
 func (s *fakeServer) handlePing(w http.ResponseWriter, r *http.Request) {

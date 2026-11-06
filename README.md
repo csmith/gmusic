@@ -21,6 +21,11 @@ browse your playlists and play them through local mpv playback in a single
   the server's library after a short pause in typing, and each result has
   explicit Play (replaces the playing queue with that track) and Queue
   (adds it to the play-next run) actions
+- Mix: the row at the top of the sidebar plays an endless mix of the whole
+  library, generated as it goes. Tracks are picked at random, weighted by
+  rating, play count, album position and how well they follow the last track
+  played, and don't repeat for 6 hours. Selecting the row shows a slider for
+  each weight, from Off through 0.1 to 10
 - The window title follows playback — ▶ or ⏸ plus the current track's
   name and artist (a queued temp track when that is what plays) — and
   shows the plain app name when nothing is playing
@@ -55,7 +60,8 @@ browse your playlists and play them through local mpv playback in a single
   playlist changed and the saved track is no longer at its saved index,
   playback cues at the playlist start instead. Temporary play-next tracks
   never write into the saved position: it keeps pointing at the playlist
-  the run interrupted
+  the run interrupted. If a mix was playing, the next start selects the mix
+  again, ready to start a new one
 
 ## Requirements
 

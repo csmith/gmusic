@@ -183,6 +183,9 @@ func (a *App) applyTrackEditLocked(id string, tr navidrome.Track) {
 	maps.Copy(nextMeta, a.metaByID)
 	nextMeta[id] = tr
 	a.metaByID = nextMeta
+	if a.mixGen != nil {
+		a.mixGen.UpdateTrack(tr)
+	}
 
 	if n := len(a.st.tracks); n > 0 {
 		next := make([]navidrome.Track, n)

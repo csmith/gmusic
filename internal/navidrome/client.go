@@ -28,6 +28,8 @@ const (
 	// Counts at or below zero select the default; larger ones are capped.
 	defaultSearchCount = 20
 	maxSearchCount     = 200
+
+	libraryPageSize = 1000
 )
 
 // Playlist is a server-side playlist summary.
@@ -52,6 +54,8 @@ type Track struct {
 	Starred   string `json:"starred"`    // server timestamp when loved; "" when not
 	CoverArt  string `json:"coverArt"`   // id of the track's cover image, "" when unknown
 	AlbumID   string `json:"albumId"`    // id of the track's album; its cover is a fallback
+	ArtistID  string `json:"artistId"`   // id of the track's artist, "" when unknown
+	Genre     string `json:"genre"`      // the track's genre, "" when unknown
 }
 
 // IsStarred reports whether the track is loved (starred) on the server.
@@ -188,6 +192,42 @@ func (c *Client) SearchTracks(ctx context.Context, query string, count int) ([]T
 		return []Track{}, nil
 	}
 	return r.SearchResult3.Songs, nil
+}
+
+// LibrarySongs returns every song in the server's library by paging search3
+// with an empty query. Unlike SearchTracks it is unbounded by design: callers
+// bound it through ctx. Songs the server repeats across pages appear once.
+func (c *Client) LibrarySongs(ctx context.Context) ([]Track, error) {
+	var songs []Track
+	seen := make(map[string]bool)
+	for offset := 0; ; offset += libraryPageSize {
+		r, err := c.get(
+			ctx,
+			"search3",
+			url.Values{
+				"query":       []string{""},
+				"songCount":   []string{strconv.Itoa(libraryPageSize)},
+				"songOffset":  []string{strconv.Itoa(offset)},
+				"artistCount": []string{"0"},
+				"albumCount":  []string{"0"},
+			},
+		)
+		if err != nil {
+			return nil, err
+		}
+		if r.SearchResult3 == nil {
+			return songs, nil
+		}
+		for _, t := range r.SearchResult3.Songs {
+			if !seen[t.ID] {
+				seen[t.ID] = true
+				songs = append(songs, t)
+			}
+		}
+		if len(r.SearchResult3.Songs) < libraryPageSize {
+			return songs, nil
+		}
+	}
 }
 
 // StreamURL returns a pre-authenticated streaming URL for the track with the

@@ -214,6 +214,11 @@ type Player struct {
 	pnRun    []Track
 	pnPos    int
 	pnActive bool
+
+	// drained records that playback stopped because nothing was left to play,
+	// as opposed to a user Stop, so Extend knows to pick playback back up.
+	// Engine goroutine only.
+	drained bool
 }
 
 // tuning holds internal bounds; tests shrink them to keep tests fast.
@@ -814,6 +819,55 @@ func (p *Player) PlayNext(ctx context.Context, tracks []Track) error {
 	)
 }
 
+// ErrQueueMoved reports that Extend's position is no longer upcoming: the
+// cursor has moved since the caller read it, or the queue is shorter than it.
+var ErrQueueMoved = errors.New("player: queue moved past the requested position")
+
+// Extend replaces the source queue from position from onward with tracks,
+// leaving the loaded track and everything before it alone; from == len(Queue)
+// appends. It fails with ErrQueueMoved when from is not an upcoming position,
+// so a caller working from a stale snapshot can never replace what is already
+// playing. A player that ran out of tracks starts the first new one; one the
+// user stopped stays stopped.
+func (p *Player) Extend(ctx context.Context, from int, tracks []Track) error {
+	if len(tracks) == 0 {
+		return errors.New("player: no tracks to extend with")
+	}
+	q := make([]Track, len(tracks))
+	copy(q, tracks)
+	return p.call(
+		ctx,
+		func() error {
+			p.mu.RLock()
+			queue, index := p.st.Queue, p.st.Index
+			p.mu.RUnlock()
+			first := min(index+1, len(queue))
+			if p.pnActive {
+				first = index
+			}
+			if from < first || from > len(queue) {
+				return ErrQueueMoved
+			}
+			next := make([]Track, 0, from+len(q))
+			next = append(append(next, queue[:from]...), q...)
+			if p.drained && p.pnRun == nil {
+				p.mutate(
+					func(st *State) {
+						st.Queue = next
+						st.Index = from
+						st.Position = 0
+						st.Duration = 0
+					},
+				)
+				return p.loadCurrent()
+			}
+			p.mutate(func(st *State) { st.Queue = next })
+			p.startPrefetch()
+			return nil
+		},
+	)
+}
+
 // SetVolume sets the output volume, clamped to [0, 100].
 func (p *Player) SetVolume(ctx context.Context, volume float64) error {
 	return p.call(
@@ -1234,6 +1288,7 @@ func (p *Player) advanceEOF() {
 			_ = p.loadCurrent()
 			return
 		}
+		p.drained = true
 		p.mutate(
 			func(st *State) {
 				p.publishPN(st)
@@ -1248,6 +1303,7 @@ func (p *Player) advanceEOF() {
 		_ = p.loadTemp()
 	default:
 		if index+1 >= n {
+			p.drained = true
 			p.mutate(
 				func(st *State) {
 					st.Playing = false
@@ -1312,7 +1368,11 @@ func (p *Player) nextInRun(index, n int, stopped bool) error {
 		)
 		return p.loadCurrent()
 	}
-	return p.stopIntoIdle()
+	if err := p.stopIntoIdle(); err != nil {
+		return err
+	}
+	p.drained = true
+	return nil
 }
 
 // startRun activates an armed Play-Next run. The source cursor moves past
@@ -1372,6 +1432,7 @@ func (p *Player) cueSeekTarget(pos float64) float64 {
 // stopIntoIdle halts mpv and publishes the stopped state. It is shared by
 // Stop and by a Next past the last track of everything.
 func (p *Player) stopIntoIdle() error {
+	p.drained = false
 	// Any parked or late natural EOF belongs to the track being stopped.
 	p.dropDeferredEOF()
 	p.eofConsumed = true
@@ -1424,6 +1485,7 @@ func (p *Player) loadTemp() error {
 // loadTrack loads t, preferring a cached file over the remote URL. Engine
 // goroutine only.
 func (p *Player) loadTrack(t Track) error {
+	p.drained = false
 	p.cancelProbe()    // a new load invalidates any in-flight failure diagnosis
 	p.pendingSeek = -1 // a plain load never inherits an armed cued seek
 

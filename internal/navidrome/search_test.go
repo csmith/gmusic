@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -310,4 +311,71 @@ func TestSearchTracksDecodesFromRealEnvelope(t *testing.T) {
 		assert.Len(t, envelope.Response.SearchResult3.Songs, 1) {
 		assert.Equal(t, "tr-9", envelope.Response.SearchResult3.Songs[0].ID)
 	}
+}
+
+func TestLibrarySongsPagesUntilShortPage(t *testing.T) {
+	var offsets []string
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				q := r.URL.Query()
+				assert.Equal(t, "/rest/search3", r.URL.Path)
+				assert.True(t, q.Has("query"), "query parameter present")
+				assert.Empty(t, q.Get("query"))
+				assert.Equal(t, "1000", q.Get("songCount"))
+				offsets = append(offsets, q.Get("songOffset"))
+
+				size := libraryPageSize
+				base := 0
+				if q.Get("songOffset") != "0" {
+					size, base = 2, libraryPageSize-1 // overlaps the first page by one
+				}
+				songs := make([]map[string]any, size)
+				for i := range songs {
+					songs[i] = map[string]any{"id": "tr-" + strconv.Itoa(base+i), "artistId": "ar", "genre": "Jazz"}
+				}
+				respond(
+					t,
+					w,
+					map[string]any{"status": "ok", "version": apiVersion, "searchResult3": map[string]any{"song": songs}},
+				)
+			},
+		),
+	)
+	defer srv.Close()
+
+	c, err := New(srv.URL, testUser, testPassword)
+	require.NoError(t, err)
+	songs, err := c.LibrarySongs(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, []string{"0", "1000"}, offsets)
+	assert.Len(t, songs, libraryPageSize+1, "the overlapping song appears once")
+	assert.Equal(t, "ar", songs[0].ArtistID)
+	assert.Equal(t, "Jazz", songs[0].Genre)
+}
+
+func TestLibrarySongsEmptyAndFailure(t *testing.T) {
+	fail := false
+	srv := httptest.NewServer(
+		http.HandlerFunc(
+			func(w http.ResponseWriter, r *http.Request) {
+				if fail {
+					w.WriteHeader(http.StatusInternalServerError)
+					return
+				}
+				respond(t, w, okPayload())
+			},
+		),
+	)
+	defer srv.Close()
+
+	c, err := New(srv.URL, testUser, testPassword)
+	require.NoError(t, err)
+	songs, err := c.LibrarySongs(context.Background())
+	require.NoError(t, err)
+	assert.Empty(t, songs)
+
+	fail = true
+	_, err = c.LibrarySongs(context.Background())
+	assert.Error(t, err)
 }

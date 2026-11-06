@@ -52,7 +52,15 @@ func (a *App) layoutMain(gtx layout.Context) layout.Dimensions {
 	return layout.Flex{Axis: layout.Horizontal}.Layout(
 		gtx,
 		layout.Rigid(a.layoutSidebar),
-		layout.Flexed(1, a.layoutTracks),
+		layout.Flexed(
+			1,
+			func(gtx layout.Context) layout.Dimensions {
+				if a.snap.mixSelected {
+					return a.layoutMix(gtx)
+				}
+				return a.layoutTracks(gtx)
+			},
+		),
 	)
 }
 
@@ -248,6 +256,7 @@ func (a *App) layoutSidebarContent(
 	slots := []sidebarSlot{
 		{name: "header", w: a.layoutSidebarHeader},
 		{name: "rule-heading", w: a.sidebarRule},
+		{name: "mix", w: a.layoutMixRow},
 		{name: "playlists-error", w: a.layoutSidebarError},
 		{name: "playlists", flexed: true, w: a.layoutPlaylistList},
 		{name: "rule-queue", w: a.sidebarRule},
@@ -341,6 +350,8 @@ func (a *App) layoutPlayNext(gtx layout.Context) layout.Dimensions {
 // artDisplayDp is the side of the sidebar box the art is displayed in.
 const artDisplayDp = 216
 
+const artPlaceholderDp = 56
+
 // layoutNowPlayingArt shows the current track's album art at the bottom
 // of the sidebar: the cover when it has been fetched, else a quiet record
 // placeholder while it loads, when the playing track's art is unknown, or
@@ -351,8 +362,8 @@ const artDisplayDp = 216
 func (a *App) layoutNowPlayingArt(gtx layout.Context) layout.Dimensions {
 	// A squeezed sidebar (a small window, a long queue) must not overflow:
 	// the square shrinks to the height actually left, and the section
-	// disappears once even its insets no longer fit.
-	if gtx.Constraints.Max.Y <= gtx.Dp(12) {
+	// disappears once its insets and placeholder disc no longer fit.
+	if gtx.Constraints.Max.Y < gtx.Dp(12+artPlaceholderDp) {
 		return layout.Dimensions{}
 	}
 	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(
@@ -394,7 +405,7 @@ func (a *App) layoutArtSquare(gtx layout.Context, side int) layout.Dimensions {
 	return layout.Center.Layout(
 		gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			return paintIcon(gtx, a.cols.divider, unit.Dp(56), iconDisc)
+			return paintIcon(gtx, a.cols.divider, unit.Dp(artPlaceholderDp), iconDisc)
 		},
 	)
 }
@@ -515,8 +526,39 @@ func (a *App) layoutPlaylistList(gtx layout.Context) layout.Dimensions {
 }
 
 func (a *App) layoutPlaylistRow(gtx layout.Context, i int, pl navidrome.Playlist) layout.Dimensions {
-	cl := &a.w.plRows[i]
-	selected := a.snap.selected == i
+	return a.layoutSidebarRow(
+		gtx,
+		&a.w.plRows[i],
+		a.snap.selected == i,
+		pl.Name,
+		playlistSummary(pl.SongCount, pl.Duration),
+	)
+}
+
+func (a *App) layoutMixRow(gtx layout.Context) layout.Dimensions {
+	return a.layoutSidebarRow(gtx, &a.w.mixRow, a.snap.mixSelected, "Mix", a.mixSummary())
+}
+
+func (a *App) mixSummary() string {
+	s := &a.snap
+	switch {
+	case s.librarySongs > 0:
+		return playlistSummary(s.librarySongs, s.librarySeconds)
+	case s.libraryLoading:
+		return "Loading library"
+	case s.libraryErr != "":
+		return "Library unavailable"
+	default:
+		return "Library is empty"
+	}
+}
+
+func (a *App) layoutSidebarRow(
+	gtx layout.Context,
+	cl *widget.Clickable,
+	selected bool,
+	title, summary string,
+) layout.Dimensions {
 	bg := color.NRGBA{}
 	switch {
 	case selected:
@@ -538,7 +580,7 @@ func (a *App) layoutPlaylistRow(gtx layout.Context, i int, pl navidrome.Playlist
 								gtx,
 								layout.Rigid(
 									func(gtx layout.Context) layout.Dimensions {
-										t := material.Body1(a.theme, pl.Name)
+										t := material.Body1(a.theme, title)
 										t.Color = a.cols.primary
 										t.MaxLines = 1
 										t.Truncator = "…"
@@ -547,7 +589,7 @@ func (a *App) layoutPlaylistRow(gtx layout.Context, i int, pl navidrome.Playlist
 								),
 								layout.Rigid(
 									func(gtx layout.Context) layout.Dimensions {
-										t := material.Caption(a.theme, playlistSummary(pl.SongCount, pl.Duration))
+										t := material.Caption(a.theme, summary)
 										t.Color = a.cols.secondary
 										return t.Layout(gtx)
 									},
@@ -558,6 +600,178 @@ func (a *App) layoutPlaylistRow(gtx layout.Context, i int, pl navidrome.Playlist
 				},
 			)
 		},
+	)
+}
+
+// layoutMix replaces the track table while the mix is selected: its Play button
+// and the weights it picks tracks by.
+func (a *App) layoutMix(gtx layout.Context) layout.Dimensions {
+	return layout.Flex{Axis: layout.Vertical}.Layout(
+		gtx,
+		layout.Rigid(a.layoutMixHeader),
+		layout.Rigid(a.hDivider),
+		layout.Flexed(
+			1,
+			func(gtx layout.Context) layout.Dimensions {
+				return material.List(a.theme, &a.w.mixList).Layout(
+					gtx,
+					1,
+					func(gtx layout.Context, _ int) layout.Dimensions {
+						return layout.UniformInset(unit.Dp(16)).Layout(gtx, a.layoutMixSliders)
+					},
+				)
+			},
+		),
+	)
+}
+
+func (a *App) layoutMixHeader(gtx layout.Context) layout.Dimensions {
+	s := &a.snap
+	return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(8), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Flex{Alignment: layout.Middle}.Layout(
+				gtx,
+				layout.Flexed(
+					1,
+					func(gtx layout.Context) layout.Dimensions {
+						return layout.Flex{Axis: layout.Vertical}.Layout(
+							gtx,
+							layout.Rigid(
+								func(gtx layout.Context) layout.Dimensions {
+									t := material.H6(a.theme, "Mix")
+									t.Color = a.cols.primary
+									return t.Layout(gtx)
+								},
+							),
+							layout.Rigid(
+								func(gtx layout.Context) layout.Dimensions {
+									if s.libraryErr != "" {
+										t := material.Caption(a.theme, s.libraryErr)
+										t.Color = a.cols.danger
+										t.MaxLines = 2
+										return t.Layout(gtx)
+									}
+									t := material.Caption(a.theme, a.mixSummary())
+									t.Color = a.cols.secondary
+									return t.Layout(gtx)
+								},
+							),
+						)
+					},
+				),
+				layout.Rigid(
+					func(gtx layout.Context) layout.Dimensions {
+						if s.libraryLoading {
+							return layout.Inset{Right: unit.Dp(10)}.Layout(gtx, material.Loader(a.theme).Layout)
+						}
+						return layout.Dimensions{}
+					},
+				),
+				layout.Rigid(
+					func(gtx layout.Context) layout.Dimensions {
+						if s.librarySongs == 0 || s.resolving {
+							gtx = gtx.Disabled()
+						}
+						btn := material.Button(a.theme, &a.w.playBtn, "Play")
+						btn.Background = a.cols.accent
+						btn.Color = a.cols.background
+						return btn.Layout(gtx)
+					},
+				),
+			)
+		},
+	)
+}
+
+func (a *App) layoutMixSliders(gtx layout.Context) layout.Dimensions {
+	return layout.Flex{Spacing: layout.SpaceBetween}.Layout(
+		gtx,
+		layout.Flexed(
+			1,
+			func(gtx layout.Context) layout.Dimensions { return a.layoutMixColumn(gtx, 0, mixColumnBreak) },
+		),
+		layout.Rigid(spacer(24)),
+		layout.Flexed(
+			1,
+			func(gtx layout.Context) layout.Dimensions {
+				return a.layoutMixColumn(gtx, mixColumnBreak, len(mixSliders))
+			},
+		),
+	)
+}
+
+func (a *App) layoutMixColumn(gtx layout.Context, from, to int) layout.Dimensions {
+	children := make([]layout.FlexChild, 0, to-from+2)
+	for i := from; i < to; i++ {
+		if i == from || mixSliders[i].group != mixSliders[i-1].group {
+			children = append(children, layout.Rigid(a.mixGroupHeading(mixSliders[i].group, i == from)))
+		}
+		children = append(
+			children,
+			layout.Rigid(
+				func(gtx layout.Context) layout.Dimensions {
+					return a.layoutMixSlider(gtx, i)
+				},
+			),
+		)
+	}
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
+}
+
+func (a *App) mixGroupHeading(title string, first bool) layout.Widget {
+	top := unit.Dp(16)
+	if first {
+		top = 0
+	}
+	return func(gtx layout.Context) layout.Dimensions {
+		return layout.Inset{Top: top, Bottom: unit.Dp(4)}.Layout(
+			gtx,
+			func(gtx layout.Context) layout.Dimensions {
+				t := material.Body2(a.theme, title)
+				t.Color = a.cols.primary
+				return t.Layout(gtx)
+			},
+		)
+	}
+}
+
+func (a *App) layoutMixSlider(gtx layout.Context, i int) layout.Dimensions {
+	s := mixSliders[i]
+	return layout.Flex{Alignment: layout.Middle}.Layout(
+		gtx,
+		layout.Rigid(
+			rigidWidth(
+				gtx.Dp(84),
+				func(gtx layout.Context) layout.Dimensions {
+					t := material.Caption(a.theme, s.label)
+					t.Color = a.cols.secondary
+					t.MaxLines = 1
+					return t.Layout(gtx)
+				},
+			),
+		),
+		layout.Flexed(
+			1,
+			func(gtx layout.Context) layout.Dimensions {
+				h := gtx.Dp(26)
+				gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
+				slider := material.Slider(a.theme, &a.w.mixSliders[i])
+				slider.Color = a.cols.accent
+				return slider.Layout(gtx)
+			},
+		),
+		layout.Rigid(
+			rigidWidth(
+				gtx.Dp(36),
+				func(gtx layout.Context) layout.Dimensions {
+					t := material.Caption(a.theme, weightLabel(*s.field(&a.snap.mixWeights)))
+					t.Color = a.cols.secondary
+					t.Alignment = text.End
+					return t.Layout(gtx)
+				},
+			),
+		),
 	)
 }
 

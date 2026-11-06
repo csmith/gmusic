@@ -140,7 +140,7 @@ func TestSidebarSectionRulesPositionAndDoNotDouble(t *testing.T) {
 	assert.Equal(
 		t,
 		[]string{
-			"header", "rule-heading", "playlists-error", "rule-queue", "art", "playlists",
+			"header", "rule-heading", "mix", "playlists-error", "rule-queue", "art", "playlists",
 		},
 		rec.order,
 		"idle sidebar: queue slot and its closing rule must be absent",
@@ -156,7 +156,7 @@ func TestSidebarSectionRulesPositionAndDoNotDouble(t *testing.T) {
 	}
 
 	headerH := rec.dims["header"].Size.Y
-	errH := rec.dims["playlists-error"].Size.Y
+	errH := rec.dims["mix"].Size.Y + rec.dims["playlists-error"].Size.Y
 	artH := rec.dims["art"].Size.Y
 
 	// The flex hands the flexed list an exact main-axis size and the list
@@ -210,7 +210,7 @@ func TestSidebarSectionRulesPositionAndDoNotDouble(t *testing.T) {
 	assert.Equal(
 		t,
 		[]string{
-			"header", "rule-heading", "playlists-error", "rule-queue", "queue", "rule-art", "art", "playlists",
+			"header", "rule-heading", "mix", "playlists-error", "rule-queue", "queue", "rule-art", "art", "playlists",
 		},
 		rec.order,
 		"queued sidebar: three rules around the three sections",
@@ -228,7 +228,7 @@ func TestSidebarSectionRulesPositionAndDoNotDouble(t *testing.T) {
 	queueH := rec.dims["queue"].Size.Y
 	require.Positive(t, queueH)
 	headerH = rec.dims["header"].Size.Y
-	errH = rec.dims["playlists-error"].Size.Y
+	errH = rec.dims["mix"].Size.Y + rec.dims["playlists-error"].Size.Y
 	artH = rec.dims["art"].Size.Y
 	flexSize = rec.cons["playlists"].Max.Y
 	assert.Equal(
@@ -287,7 +287,7 @@ func TestSidebarDegradesGracefullyAtSmallHeights(t *testing.T) {
 				h,
 			)
 		}
-		rigidPrefix := rec.dims["header"].Size.Y + 1 + rec.dims["playlists-error"].Size.Y + 1 +
+		rigidPrefix := rec.dims["header"].Size.Y + 1 + rec.dims["mix"].Size.Y + rec.dims["playlists-error"].Size.Y + 1 +
 			rec.dims["queue"].Size.Y + 1
 		avail := max(h-rigidPrefix, 0)
 		art := rec.dims["art"]

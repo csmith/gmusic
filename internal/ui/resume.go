@@ -34,7 +34,19 @@ func sameAccount(r *config.Resume, creds config.Config) bool {
 // restore point itself (playlist or track) rather than just the seconds
 // within it.
 func (a *App) resumeRecordLocked(ps player.State) (changed, moved bool) {
-	if !a.sessionOwnsQueue() || a.st.playPlaylist == "" {
+	if !a.sessionOwnsQueue() {
+		return false, false
+	}
+	if a.st.playMix {
+		// A mix has no position worth restoring, only the fact it was playing.
+		r := &config.Resume{ServerURL: a.st.creds.ServerURL, Username: a.st.creds.Username, Mix: true}
+		if old := a.st.creds.Resume; old != nil && *old == *r {
+			return false, false
+		}
+		a.st.creds.Resume = r
+		return true, true
+	}
+	if a.st.playPlaylist == "" {
 		return false, false
 	}
 	if ps.PlayNextActive {
@@ -133,6 +145,19 @@ func (a *App) resumeSelectionLocked(pls []navidrome.Playlist) (index int, ok boo
 	return 0, false
 }
 
+// restoreMixSelectionLocked selects the mix when the pending record says it
+// was playing, consuming the record. Nothing is cued: Play starts a new mix.
+// Call with a.mu held.
+func (a *App) restoreMixSelectionLocked() bool {
+	r := a.resumePending
+	if r == nil || !r.Mix || !sameAccount(r, a.st.creds) {
+		return false
+	}
+	a.resumePending = nil
+	a.selectMixLocked()
+	return true
+}
+
 // cueResumeTry performs the cued restore for the pending resume record.
 // It runs whenever one of its preconditions may just have become true —
 // the resume playlist's tracks finished loading, the player finished
@@ -207,6 +232,7 @@ func (a *App) cueResumeTry() {
 			// scrobbling may treat it as the live queue from now on.
 			a.st.playGen = gen
 			a.st.playPlaylist = r.PlaylistID
+			a.st.playMix = false
 			a.resumePending = nil // consumed: this handover owns the restore
 		}
 		a.mu.Unlock()

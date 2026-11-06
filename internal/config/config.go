@@ -7,6 +7,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+
+	"chameth.com/gmusic/internal/mix"
 )
 
 // DefaultVolume is applied when no configuration exists yet.
@@ -23,13 +25,16 @@ type Config struct {
 	// username: a record is only restored for the account it was made
 	// under, so it can never leak across servers or accounts.
 	Resume *Resume `json:"resume,omitempty"`
+	// Mix holds the user's mix weights; nil until they first adjust one.
+	Mix *mix.Weights `json:"mix,omitempty"`
 }
 
 // Resume records where playback stood when the app last closed: which
 // playlist, which track (by playlist index and server track id, so a
 // reorder is detectable) and how many seconds into it. Written by the UI
 // as playback progresses; on the next startup the UI cues the same spot
-// paused — never auto-playing.
+// paused — never auto-playing. A record with Mix set was made while the mix
+// was playing: only that fact is restored, by selecting the mix again.
 type Resume struct {
 	ServerURL    string  `json:"server_url"`
 	Username     string  `json:"username"`
@@ -37,6 +42,7 @@ type Resume struct {
 	TrackIndex   int     `json:"track_index"`
 	TrackID      string  `json:"track_id"`
 	PositionSecs float64 `json:"position_secs"`
+	Mix          bool    `json:"mix,omitempty"`
 }
 
 // Default returns the configuration used when no config file exists.

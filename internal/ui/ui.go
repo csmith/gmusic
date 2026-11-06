@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"os"
 	"path/filepath"
 	"sync"
@@ -22,6 +23,7 @@ import (
 
 	"chameth.com/gmusic/internal/config"
 	"chameth.com/gmusic/internal/media"
+	"chameth.com/gmusic/internal/mix"
 	"chameth.com/gmusic/internal/navidrome"
 	"chameth.com/gmusic/internal/player"
 )
@@ -78,6 +80,10 @@ type state struct {
 	// sidebar selections, so the playing playlist is captured at handover
 	// time, not read from the current selection.
 	playPlaylist string
+	// playMix reports that the running queue is the generated mix, so the
+	// refill pump may extend it. Committed with the programme handovers,
+	// under handoverMu.
+	playMix bool
 
 	playlists        []navidrome.Playlist
 	playlistsErr     string
@@ -100,6 +106,13 @@ type state struct {
 	searchResults []navidrome.Track // newest query's results, relevance order
 	searchErr     string
 	searchLoading bool
+
+	mixSelected    bool // the sidebar's mix row is selected instead of a playlist
+	mixWeights     mix.Weights
+	librarySongs   int
+	librarySeconds int
+	libraryLoading bool
+	libraryErr     string
 
 	opErr string // most recent transient operation error
 }
@@ -132,6 +145,12 @@ type snapshot struct {
 	searchResults    []navidrome.Track
 	searchErr        string
 	searchLoading    bool
+	mixSelected      bool
+	mixWeights       mix.Weights
+	librarySongs     int
+	librarySeconds   int
+	libraryLoading   bool
+	libraryErr       string
 }
 
 // widgets holds every Gio widget. Only the frame goroutine touches it.
@@ -165,6 +184,9 @@ type widgets struct {
 	searchList      widget.List
 	searchPlayBtns  []widget.Clickable
 	searchQueueBtns []widget.Clickable
+	mixRow          widget.Clickable
+	mixList         widget.List
+	mixSliders      []widget.Float // parallel to the package's mixSliders
 }
 
 // App is the gmusic window. Only the frame goroutine touches widgets;
@@ -259,6 +281,25 @@ type App struct {
 	// stuck (a full channel surfaces an error instead of blocking frames).
 	pnCh chan pnAppend
 
+	// Mix generation (a.mu-guarded). mixGen is per session, nil before the
+	// first connect. mixRegen asks the pump to replace the generated tail
+	// (weights changed), mixSeed is the play-next track the tail was last
+	// regenerated from, and mixDry parks the pump while the weights exclude
+	// every track. libraryInterval and libraryRetry are shrunk by tests.
+	mixGen          *mix.Generator
+	mixRegen        bool
+	mixSeed         string
+	mixDry          bool
+	mixWeightTimer  *time.Timer
+	libraryCancel   context.CancelFunc
+	libraryInterval time.Duration
+	libraryRetry    time.Duration
+	// mixCh wakes the refill pump; the seams let tests observe it without
+	// spawning mpv.
+	mixCh       chan struct{}
+	mixSnapshot func(p *player.Player) player.State
+	mixExtend   func(p *player.Player, from int, tracks []player.Track) error
+
 	// handoverMu serializes the programme handovers that reach the player
 	// (playTracks, cueResumeTry, the media-key queue restart and the
 	// play-next pump) together with the staleness checks that gate them, so
@@ -307,8 +348,22 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 		scr:            newScrobbler(),
 		searchDebounce: searchDebounceDelay,
 		pnCh:           make(chan pnAppend, pnAppendQueue),
+		mixCh:          make(chan struct{}, 1),
+
+		libraryInterval: libraryRefreshInterval,
+		libraryRetry:    libraryRetryInterval,
+		mixSnapshot:     (*player.Player).Snapshot,
 	}
 	a.st.creds = cfg
+	a.st.mixWeights = mix.DefaultWeights()
+	if cfg.Mix != nil {
+		a.st.mixWeights = *cfg.Mix
+	}
+	a.w.mixList.Axis = layout.Vertical
+	a.w.mixSliders = make([]widget.Float, len(mixSliders))
+	for i, s := range mixSliders {
+		a.w.mixSliders[i].Value = weightToSlider(*s.field(&a.st.mixWeights))
+	}
 	a.st.conn = connForm
 	a.st.selected = -1
 	a.w.plList.Axis = layout.Vertical
@@ -347,6 +402,12 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 	// One pump goroutine serializes play-next appends so rapid queue
 	// actions reach the player in click order.
 	go a.pumpPlayNext()
+	a.mixExtend = func(p *player.Player, from int, tracks []player.Track) error {
+		ctx, cancel := context.WithTimeout(a.ctx, playerOpTimeout)
+		defer cancel()
+		return p.Extend(ctx, from, tracks)
+	}
+	go a.pumpMix()
 	a.cueQueue = func(p *player.Player, queue []player.Track, index int, position float64) error {
 		ctx, cancel := context.WithTimeout(a.ctx, playTimeout)
 		defer cancel()
@@ -496,6 +557,12 @@ func (a *App) snapshotState() {
 		searchResults:    a.st.searchResults,
 		searchErr:        a.st.searchErr,
 		searchLoading:    a.st.searchLoading,
+		mixSelected:      a.st.mixSelected,
+		mixWeights:       a.st.mixWeights,
+		librarySongs:     a.st.librarySongs,
+		librarySeconds:   a.st.librarySeconds,
+		libraryLoading:   a.st.libraryLoading,
+		libraryErr:       a.st.libraryErr,
 	}
 }
 
@@ -629,6 +696,14 @@ func (a *App) handleEditButtons(gtx layout.Context) {
 
 func (a *App) handleBrowserEvents(gtx layout.Context) {
 	a.ensureRowWidgets()
+	for a.w.mixRow.Clicked(gtx) {
+		a.selectMix()
+	}
+	for i := range a.w.mixSliders {
+		if a.w.mixSliders[i].Update(gtx) {
+			a.applyMixWeight(i, sliderToWeight(a.w.mixSliders[i].Value))
+		}
+	}
 	for i := range a.w.plRows {
 		if a.w.plRows[i].Clicked(gtx) {
 			a.selectPlaylist(i)
@@ -742,12 +817,14 @@ func (a *App) connect(serverURL, username, password string) {
 		a.st.formErr = ""
 		a.settingsOpen = false
 		a.resetSessionLocked()
+		gen := a.st.gen
 		a.mu.Unlock()
 		a.invalidate()
 
 		a.log.Info("connected to server", "server", hostForLog(serverURL))
 		a.saveConfig()
 		a.fetchPlaylists()
+		a.startLibraryRefresh(cl, gen)
 		a.ensurePlayer()
 	}()
 }
@@ -782,6 +859,17 @@ func (a *App) resetSessionLocked() {
 	// it; the persisted resume record survives on purpose — it is scoped
 	// by server/account and only ever restored for a matching session.
 	a.st.playPlaylist = ""
+	a.st.playMix = false
+	if a.libraryCancel != nil {
+		a.libraryCancel()
+		a.libraryCancel = nil
+	}
+	a.mixGen = mix.NewGenerator(rand.Float64, time.Now)
+	a.mixRegen, a.mixDry, a.mixSeed = false, false, ""
+	a.st.mixSelected = false
+	a.st.librarySongs, a.st.librarySeconds = 0, 0
+	a.st.libraryLoading = false
+	a.st.libraryErr = ""
 	a.metaByID = nil
 	a.artCache = make(map[string]paint.ImageOp)
 	a.artOrder = nil
@@ -868,6 +956,10 @@ func (a *App) fetchPlaylists() {
 			if len(pl) > 0 {
 				action = func() { a.selectPlaylist(0) }
 			}
+		case a.st.mixSelected:
+			// The mix doesn't come from the list that was just refreshed.
+		case a.restoreMixSelectionLocked():
+			// First selection of a session whose mix was playing at shutdown.
 		case len(pl) > 0:
 			// First selection of a fresh session: restore the saved playback
 			// position when the config holds one for this server/account,
@@ -899,6 +991,7 @@ func (a *App) selectPlaylist(i int) {
 	pl := a.st.playlists[i]
 	a.tracksSeq++
 	seq := a.tracksSeq
+	a.st.mixSelected = false
 	a.st.selected = i
 	a.st.selectedID = pl.ID
 	// Drop the previous playlist's tracks immediately: while the new list
@@ -979,6 +1072,11 @@ func (a *App) mergeTracksLocked(tracks []navidrome.Track, overwrite bool) {
 // the selection changed or the connection was re-established.
 func (a *App) playFrom(i int) {
 	a.mu.Lock()
+	if a.st.mixSelected {
+		a.mu.Unlock()
+		a.startMix()
+		return
+	}
 	if len(a.st.tracks) == 0 || i < 0 || i >= len(a.st.tracks) {
 		a.mu.Unlock()
 		return
@@ -990,17 +1088,15 @@ func (a *App) playFrom(i int) {
 	a.playTracks(tracks, plID, i, tableSeq, gen)
 }
 
-// playTracks resolves the stream URL of every given track (once per track,
-// cached) and hands the queue to the player with start index index,
-// replacing whatever it ran before. plID is the playlist identity committed
-// with the handover for resume recording; "" when the queue has no playlist
-// origin (a direct search-result play), which leaves the existing record —
-// keyed to its own playlist — alone. tableSeq, when positive, drops the
-// handover when the track table changed since the click (the playlist the
-// user saw is gone); 0 marks a queue that did not come from the table.
-// Resolution is cheap (a local URL build), so resolving all tracks in one
-// pass keeps replays instant.
+// playTracks replaces the programme; plID "" records no resume playlist, and a
+// positive tableSeq drops the handover if the track table has since changed.
 func (a *App) playTracks(tracks []navidrome.Track, plID string, index, tableSeq, expectedGen int) {
+	a.handOverQueue(tracks, plID, false, index, tableSeq, expectedGen)
+}
+
+// handOverQueue is playTracks for any programme: isMix marks the queue as the
+// generated mix, which the refill pump then keeps extending.
+func (a *App) handOverQueue(tracks []navidrome.Track, plID string, isMix bool, index, tableSeq, expectedGen int) {
 	if len(tracks) == 0 || index < 0 || index >= len(tracks) {
 		return
 	}
@@ -1082,6 +1178,7 @@ func (a *App) playTracks(tracks []navidrome.Track, plID string, index, tableSeq,
 			// record gains its playlist identity (if any).
 			a.st.playGen = gen
 			a.st.playPlaylist = plID
+			a.st.playMix = isMix
 		}
 		a.mu.Unlock()
 		if stale {
@@ -1089,6 +1186,9 @@ func (a *App) playTracks(tracks []navidrome.Track, plID string, index, tableSeq,
 			return
 		}
 		err := a.playQueue(p, queue, index)
+		if err != nil {
+			a.update(func(s *state) { s.playMix = false })
+		}
 		a.handoverMu.Unlock()
 		if err != nil {
 			a.log.Warn("play handover failed", "err", sanitizeErr(err))
@@ -1186,6 +1286,7 @@ func (a *App) watchPlayer(p *player.Player) {
 		a.update(func(s *state) { s.ps = ps })
 		a.scrobbleTick(ps)
 		a.resumeTick(ps)
+		a.mixTick(ps)
 		a.playlogTick(ps)
 		a.applyTitle(ps)
 		// Publish status/metadata/capabilities to the desktop (MPRIS).
@@ -1284,8 +1385,8 @@ func (a *App) teardown() {
 	// it is still alive, so the final flush below persists an
 	// up-to-date restore point.
 	a.foldFinalResumeLocked(p)
-	t1, t2, t3, t4 := a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer, a.searchTimer
-	a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer, a.searchTimer = nil, nil, nil, nil
+	t1, t2, t3, t4, t5 := a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer, a.searchTimer, a.mixWeightTimer
+	a.volumeCmdTimer, a.volumeSaveTimer, a.resumeSaveTimer, a.searchTimer, a.mixWeightTimer = nil, nil, nil, nil, nil
 	searchCancel := a.searchCancel
 	a.searchCancel = nil
 	a.resumeSavePending = false
@@ -1301,6 +1402,9 @@ func (a *App) teardown() {
 	}
 	if t4 != nil {
 		t4.Stop()
+	}
+	if t5 != nil {
+		t5.Stop()
 	}
 	if searchCancel != nil {
 		searchCancel.cancel()

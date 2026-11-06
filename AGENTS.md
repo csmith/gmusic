@@ -26,11 +26,14 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 
 - `main.go` — entrypoint; config load, logger, UI wiring
 - `internal/config/` — private JSON config (`~/.config/gmusic/config.json`):
-  server URL, credentials, volume (0–100) and the last playback position
-  (`resume`). The resume record is scoped to server+account, so it never
+  server URL, credentials, volume (0–100), mix weights and the last playback
+  position (`resume`). The resume record is scoped to server+account, so it never
   restores into another session. Missing file = defaults (volume 70).
   Saved atomically, dir 0700 / file 0600, **password in plaintext by
   design**
+- `internal/mix/` — pure generator behind the live mix: weighted random picks
+  from a library snapshot, chained from a seed track, with a 6-hour cooldown
+  that relaxes rather than ending the mix on a small library
 - `internal/navidrome/` — minimal Subsonic REST client: ping, playlists,
   playlist tracks, track search (`search3`, songs only, count clamped to
   1–200, context-cancellable), stream URLs (token+salt auth, secrets never
@@ -44,6 +47,10 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
     resolves the loaded track, temporary ones included;
     `State.PlayNextPending` lists what is still to come. The run is never
     persisted, and Play/Cue replace it.
+  - Queue extension: `Extend` replaces the source queue from an upcoming
+    position (appending at its end). A position that is no longer upcoming
+    fails with `ErrQueueMoved`, and a player that ran out of tracks, unlike
+    one the user stopped, starts the first new track.
   - Cued startup restore: `Cue` loads a queue paused at a saved position.
     The seek waits for file-loaded, is guarded by the load sequence, and
     is clamped inside the file's real duration, so resuming never rolls
@@ -150,6 +157,18 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   generation), never on async-mutated live indices. Ad-hoc session inserts
   (search results about to play or queue) merge into the metadata index
   without overwriting entries the session already knows
+- The mix (`internal/ui/mix.go`) is a synthetic sidebar row, not a playlist:
+  `mixSelected` stands in for a selection and `playMix`, committed with the
+  programme handovers under `handoverMu`, marks the queue as extendable. Each
+  session scans the library at connect and hourly (`search3` with an empty
+  query); a failed refresh keeps the previous snapshot. Player snapshots wake
+  one refill pump, which keeps `mixLookahead` generated tracks after the
+  cursor, chaining from the queue's end. It replaces that tail when it no longer
+  reflects the listener: when a play-next track starts, so the mix follows
+  what was actually played, or once a weight slider settles. Every track that
+  plays starts its cooldown, whichever programme it came from; the cooldown
+  history lasts for the session. Resume records only that a mix was playing
+  (`Resume.Mix`): startup reselects the row and cues nothing
 - Scrobbling keys off the player's `State.PlaySeq` (bumped once per file
   load the player starts): any change is a new play occurrence — now-playing
   (`scrobble`, submission=false) fires once the track actually plays,

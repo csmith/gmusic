@@ -96,6 +96,7 @@ func (a *App) applyPlayNext(req pnAppend) {
 		// alone.
 		a.st.playGen = a.st.gen
 		a.st.playPlaylist = ""
+		a.st.playMix = false
 	}
 	a.mu.Unlock()
 
