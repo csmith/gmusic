@@ -436,7 +436,7 @@ func TestTableRowClicksPlayButEditClicksDoNot(t *testing.T) {
 }
 
 func TestSpaceTogglesPlaybackWithoutHijackingTextEntry(t *testing.T) {
-	// transportPause is replaced with a counting stub so dispatch is observable
+	// transportPlayPause is replaced with a counting stub so dispatch is observable
 	// without a real mpv player.
 	a, _, _ := newScrobbleApp(t)
 	a.mu.Lock()
@@ -445,7 +445,7 @@ func TestSpaceTogglesPlaybackWithoutHijackingTextEntry(t *testing.T) {
 
 	var mu sync.Mutex
 	toggles := 0
-	a.transportPause = func() {
+	a.transportPlayPause = func() {
 		mu.Lock()
 		toggles++
 		mu.Unlock()

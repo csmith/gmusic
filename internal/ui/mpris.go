@@ -75,7 +75,8 @@ func (m *mediaAdapter) Status() media.Status {
 	return st
 }
 
-// mediaPlayAction is what the play key should do for a given snapshot.
+// mediaPlayAction is what a play request (the media keys, or the transport
+// play/pause when not pausing) should do for a given snapshot.
 type mediaPlayAction int
 
 const (
@@ -85,7 +86,7 @@ const (
 	mediaPlayRestart                         // stopped with a retained programme
 )
 
-// mediaPlayActionFor maps a player snapshot onto the play-key action.
+// mediaPlayActionFor maps a player snapshot onto the play action.
 // Pure so the whole decision matrix is testable without a player.
 func mediaPlayActionFor(ps player.State) mediaPlayAction {
 	switch {
@@ -101,27 +102,30 @@ func mediaPlayActionFor(ps player.State) mediaPlayAction {
 }
 
 // mediaPauseOp and mediaResumeOp set the pause state outright instead of
-// toggling it, so a media key acting on a stale snapshot is at worst a no-op.
+// toggling it, so a command acting on a stale snapshot is at worst a no-op.
 func mediaPauseOp(p *player.Player, ctx context.Context) error  { return p.SetPaused(ctx, true) }
 func mediaResumeOp(p *player.Player, ctx context.Context) error { return p.SetPaused(ctx, false) }
 
-// Play resumes a paused player; when stopped it restarts the retained
-// programme at the current track — or, if there is none, behaves like the
-// transport play button. While playback is already under way it is a no-op —
-// a media key must never restart the queue.
+// Play never restarts playback that is already under way.
 func (m *mediaAdapter) Play(ctx context.Context) error {
-	a := m.app
-	a.mu.Lock()
-	ps, ready := a.st.ps, a.st.playerReady
-	a.mu.Unlock()
-	if !ready {
-		a.setOpErr("player is not available")
-		return nil
+	m.app.play(m.command)
+	return nil
+}
+
+// playerCommand issues a transport command by name.
+type playerCommand func(name string, op func(*player.Player, context.Context) error)
+
+// play is the shared play action behind the media keys and the transport's
+// play/pause control: see mediaAdapter.Play.
+func (a *App) play(command playerCommand) {
+	ps, ok := a.readyState()
+	if !ok {
+		return
 	}
 	switch mediaPlayActionFor(ps) {
 	case mediaPlayResume:
-		// A definite resume, not the transport's toggle.
-		m.command("play", mediaResumeOp)
+		// A definite resume, not a toggle.
+		command("play", mediaResumeOp)
 	case mediaPlayRestart:
 		// Stopped with a retained programme (after Stop or at the end of the
 		// queue): restart it at the current track.
@@ -129,7 +133,33 @@ func (m *mediaAdapter) Play(ctx context.Context) error {
 	case mediaPlaySelected:
 		a.playFrom(0)
 	}
-	return nil
+}
+
+// playPause pauses audible playback and otherwise plays (see play). The pause
+// side goes through the definite SetPaused, so it can never invert on a stale
+// snapshot.
+func (a *App) playPause(command playerCommand) {
+	ps, ok := a.readyState()
+	if !ok {
+		return
+	}
+	if mediaPlayActionFor(ps) == mediaPlayNoop {
+		// Audible or buffering: a toggle means pause here.
+		command("pause", mediaPauseOp)
+		return
+	}
+	a.play(command)
+}
+
+// readyState returns the player snapshot, or reports the player unavailable.
+func (a *App) readyState() (player.State, bool) {
+	a.mu.Lock()
+	ps, ready := a.st.ps, a.st.playerReady
+	a.mu.Unlock()
+	if !ready {
+		a.setOpErr("player is not available")
+	}
+	return ps, ready
 }
 
 // restartQueueAtCurrentTrack plays the retained programme again at the track
@@ -185,24 +215,10 @@ func (m *mediaAdapter) Pause(ctx context.Context) error {
 }
 
 // PlayPause pauses audible playback; otherwise it does what the play key
-// does (resume, restart the retained queue, or start the selected
-// playlist). The pause side goes through the definite SetPaused, so like
-// Pause and Play it can never invert on a stale snapshot.
+// does (resume, restart the retained queue, or start the selected playlist).
 func (m *mediaAdapter) PlayPause(ctx context.Context) error {
-	a := m.app
-	a.mu.Lock()
-	ps, ready := a.st.ps, a.st.playerReady
-	a.mu.Unlock()
-	if !ready {
-		a.setOpErr("player is not available")
-		return nil
-	}
-	if mediaPlayActionFor(ps) == mediaPlayNoop {
-		// Audible or buffering: a toggle means pause here.
-		m.command("playpause", mediaPauseOp)
-		return nil
-	}
-	return m.Play(ctx)
+	m.app.playPause(m.command)
+	return nil
 }
 
 // Stop halts playback; the queue is retained so a later media-key Play

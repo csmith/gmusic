@@ -56,7 +56,7 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   - Restarting a stopped programme: `Restart` keeps the queue, run and played
     record, unlike `Play`. It reloads the interrupted play-next track after a
     stop mid-run, otherwise the source cursor with any armed run still to
-    follow. The media-key Play goes through it.
+    follow. The media-key Play and the transport play/pause go through it.
   - Queue extension: `Extend` replaces the source queue from an upcoming
     position (appending at its end). A position that is no longer upcoming
     fails with `ErrQueueMoved`, and a player that ran out of tracks, unlike

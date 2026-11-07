@@ -228,7 +228,7 @@ func TestOverlayShortcuts(t *testing.T) {
 			func(t *testing.T) {
 				h := newOverlayHarness(t)
 				var toggles atomic.Int32
-				h.a.transportPause = func() { toggles.Add(1) }
+				h.a.transportPlayPause = func() { toggles.Add(1) }
 				kind.open(h)
 
 				h.pressSpace()

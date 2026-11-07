@@ -243,7 +243,7 @@ func playSeqOf(a *App) int {
 }
 
 func TestMediaPauseAndResumeUseSetPaused(t *testing.T) {
-	// Media keys must be idempotent. The transport's Pause toggle would invert on
+	// Media keys must be idempotent. A pause toggle would invert on
 	// a stale-snapshot double press.
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
@@ -283,7 +283,7 @@ func TestMediaPauseAndResumeUseSetPaused(t *testing.T) {
 	require.NoError(t, adapt.PlayPause(t.Context()), "PlayPause while playing")
 	cmds = commands()
 	last := cmds[len(cmds)-1]
-	assert.Equal(t, "playpause", last.name, "PlayPause while playing")
+	assert.Equal(t, "pause", last.name, "PlayPause while playing")
 	assert.Equal(
 		t,
 		reflect.ValueOf(mediaPauseOp).Pointer(),

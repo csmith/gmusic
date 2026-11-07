@@ -295,10 +295,10 @@ type App struct {
 	setWindowTitle func(string)
 	raiseWindow    func()
 
-	// transportPause toggles transport pause/resume. New installs the real
-	// playerOp call; the Space shortcut goes through it, and tests replace
-	// it so keyboard dispatch is observable without spawning mpv.
-	transportPause func()
+	// transportPlayPause is the transport's play/pause action. New installs
+	// the real one; the button and the Space shortcut go through it, and
+	// tests replace it so dispatch is observable without spawning mpv.
+	transportPlayPause func()
 
 	// playNextHandover appends resolved tracks to the player's temporary
 	// play-next run. New installs the real player.PlayNext call (bounded by
@@ -418,8 +418,8 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 	a.w.passEd.SetText(cfg.Password)
 	a.w.volume.Value = float32(clamp01(cfg.Volume / 100))
 	a.media = media.New("gmusic", &mediaAdapter{app: a}, log)
-	a.transportPause = func() {
-		a.playerOp("pause", (*player.Player).Pause)
+	a.transportPlayPause = func() {
+		a.playPause(a.playerOp)
 	}
 	a.windowTitle = windowTitleDefault
 	a.shownTitle = windowTitleDefault
@@ -775,7 +775,7 @@ func (a *App) handleButtons(gtx layout.Context) {
 		a.playerOp("previous", (*player.Player).Previous)
 	}
 	for a.w.pauseBtn.Clicked(gtx) {
-		a.playerOp("pause", (*player.Player).Pause)
+		a.transportPlayPause()
 	}
 	for a.w.nextBtn.Clicked(gtx) {
 		a.playerOp("next", (*player.Player).Next)

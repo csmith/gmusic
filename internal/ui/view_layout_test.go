@@ -1,9 +1,11 @@
 package ui
 
 import (
+	"context"
 	"fmt"
 	"image"
 	"image/color"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -784,6 +786,79 @@ func TestTransportGatesAfterQueuedOnlyRunDrains(t *testing.T) {
 			},
 		)
 	}
+}
+
+func TestTransportPlayRestartsStoppedProgramme(t *testing.T) {
+	cases := []struct {
+		name string
+		ps   player.State
+	}{
+		{name: "drained source queue", ps: player.State{Queue: queue(), Index: 2, PlayNextPos: -1}},
+		{name: "armed queued-only run", ps: player.State{PlayNext: []player.Track{{ID: "x1"}}, PlayNextPos: 0}},
+	}
+	for _, tc := range cases {
+		t.Run(
+			tc.name,
+			func(t *testing.T) {
+				a := newTestApp(t, config.Config{})
+				goOnline(a)
+				restarted := recordRestarts(t, a)
+				setPS(a, true, tc.ps)
+				et := newEventTest(t, a)
+				et.frame()
+				awaitRestart := func(how string) {
+					t.Helper()
+					select {
+					case <-restarted:
+					case <-time.After(3 * time.Second):
+						require.FailNow(t, how+" did not restart the stopped programme")
+					}
+				}
+
+				clickAt(et, locateWidget(t, et, &a.w.pauseBtn))
+				awaitRestart("play button")
+
+				et.pressSpace()
+				et.frame()
+				awaitRestart("space")
+			},
+		)
+	}
+}
+
+func TestTransportPlayPauseUsesDefiniteOps(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	var cmds []recordedCmd
+	command := func(name string, op func(*player.Player, context.Context) error) {
+		cmds = append(cmds, recordedCmd{name: name, op: op})
+	}
+
+	setPS(a, true, player.State{Queue: queue(), Playing: true})
+	a.playPause(command)
+	setPS(a, true, player.State{Queue: queue(), Playing: true, Paused: true})
+	a.playPause(command)
+
+	require.Len(t, cmds, 2, "commands = %v", cmdNames(cmds))
+	assert.Equal(t, reflect.ValueOf(mediaPauseOp).Pointer(), reflect.ValueOf(cmds[0].op).Pointer(), "playing")
+	assert.Equal(t, reflect.ValueOf(mediaResumeOp).Pointer(), reflect.ValueOf(cmds[1].op).Pointer(), "paused")
+}
+
+// locateWidget moves the pointer over the window, bottom row first, until cl
+// reports a hover.
+func locateWidget(t *testing.T, et *eventTest, cl *widget.Clickable) f32.Point {
+	t.Helper()
+	for y := windowHeightDp - 2; y > 0; y -= 4 {
+		for x := 2; x < windowWidthDp; x += 4 {
+			p := f32.Pt(float32(x), float32(y))
+			et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: p})
+			et.frame()
+			if cl.Hovered() {
+				return p
+			}
+		}
+	}
+	require.FailNow(t, "widget not found under the pointer")
+	return f32.Point{}
 }
 
 // transportButtonsEnabled hovers each transport button: a disabled one never

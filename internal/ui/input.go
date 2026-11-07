@@ -37,11 +37,11 @@ func (a *App) handleSpaceKey(gtx layout.Context) {
 		if a.showForm() || a.overlayOpen() || a.textEntryFocused(gtx) || !a.spaceMayToggle() {
 			continue
 		}
-		a.transportPause()
+		a.transportPlayPause()
 	}
 }
 
-// spaceMayToggle reports whether there is something loaded to toggle.
+// spaceMayToggle reports whether there is a programme to play or pause.
 func (a *App) spaceMayToggle() bool {
 	return a.snap.playerReady && hasProgramme(a.snap.ps)
 }
