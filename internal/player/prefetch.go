@@ -125,12 +125,6 @@ func (d *downloader) fetchOnce(ctx context.Context, rawURL, key string) error {
 		return permanentError{fmt.Errorf("track size %d exceeds prefetch limit %d bytes", resp.ContentLength, d.maxFile)}
 	}
 
-	// Sniff for a Subsonic JSON failure envelope before caching: servers
-	// answer a failed stream with JSON (often HTTP 200) instead of audio,
-	// and caching that body would poison the cache with an unplayable file.
-	// Any JSON head is rejected — real audio never begins with '{' — so a
-	// truncated read can never misclassify a response as audio. Only the
-	// parsed server message is used; the raw body is never echoed.
 	tmpPath := d.cache.newTmpFile(key)
 	// The .part file must exist before the first blocking body read so a
 	// stalled download is visible in the tmp dir (and cleaned by Close).
@@ -154,10 +148,10 @@ func (d *downloader) fetchOnce(ctx context.Context, rawURL, key string) error {
 		}
 		return permanentError{errors.New("server returned JSON instead of audio")}
 	}
-	if ct := strings.ToLower(resp.Header.Get("Content-Type")); strings.Contains(ct, "json") {
+	if msg, ok := nonAudioType(resp.Header.Get("Content-Type")); ok {
 		_ = f.Close()
 		d.cache.abandon(tmpPath)
-		return permanentError{errors.New("server returned JSON instead of audio")}
+		return permanentError{errors.New(msg)}
 	}
 	body := io.MultiReader(bytes.NewReader(head), resp.Body)
 
@@ -193,4 +187,17 @@ func (d *downloader) fetchOnce(ctx context.Context, rawURL, key string) error {
 		return err
 	}
 	return nil
+}
+
+// nonAudioType reports whether a Content-Type is certainly not audio. Other
+// types pass, as servers label audio inconsistently.
+func nonAudioType(contentType string) (string, bool) {
+	ct := strings.ToLower(contentType)
+	switch {
+	case strings.Contains(ct, "json"):
+		return "server returned JSON instead of audio", true
+	case strings.Contains(ct, "html"):
+		return "server returned a web page instead of audio", true
+	}
+	return "", false
 }

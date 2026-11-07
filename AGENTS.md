@@ -69,8 +69,10 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
     preferred. Next tracks are prefetched one at a time, only once mpv
     reports the playing stream buffered (`demuxer-cache-idle`), so
     downloads never starve playback.
-  - Subsonic JSON failure envelopes sent instead of audio are never
-    cached, and stale ones are purged at load time. A failed direct stream
+  - Subsonic JSON failure envelopes and HTML pages (e.g. a proxy's login
+    page) sent instead of audio are never cached, and stale JSON entries
+    are purged at load time. A cached file mpv fails to play is deleted and
+    the track retried once from its stream URL. A failed direct stream
     gets one bounded background probe, so the sanitized server error (e.g.
     a missing file) surfaces in `State.Error` without delaying startup.
   - ReplayGain track tags are honoured via mpv (`--replaygain=track`).

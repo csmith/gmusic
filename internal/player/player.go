@@ -211,13 +211,18 @@ type Player struct {
 
 	// stream-failure diagnosis (engine goroutine only): curRemote is the
 	// remote URL mpv was last told to stream (empty when a cached file was
-	// used), loadSeq counts load attempts and guards probe results against
-	// newer loads, probeCancel aborts an in-flight diagnosis probe. Anything
+	// used), curCached the cache file it was last told to play instead (and
+	// curTrack its track), so a cached file that fails is purged and the
+	// track retried from the stream; loadSeq counts load attempts and guards
+	// probe and retry results against newer loads, probeCancel aborts an
+	// in-flight diagnosis probe. Anything
 	// that stops or replaces playback without a loadCurrent (a future
 	// queue-retaining Stop) must invalidate the probe: cancelProbe() plus a
 	// loadSeq++ on the engine goroutine; end-file "stop" events cancel it
 	// defensively already.
 	curRemote   string
+	curCached   string
+	curTrack    Track
 	loadSeq     int
 	probeCancel context.CancelFunc
 
@@ -1055,16 +1060,18 @@ const (
 	evDead                      // IPC connection lost
 	evDiagnose                  // stream-failure probe found the server's error
 	evCueSeek                   // apply a cued restore seek after file-loaded
+	evRetry                     // stream a track whose cached file failed to play
 )
 
 type event struct {
-	kind eventKind
-	fn   func() error
-	msg  []byte
-	pref prefetchResult
-	diag diagResult
-	cue  cueSeek
-	err  error
+	kind  eventKind
+	fn    func() error
+	msg   []byte
+	pref  prefetchResult
+	diag  diagResult
+	cue   cueSeek
+	retry streamRetry
+	err   error
 }
 
 // cueSeek carries a cued restore seek: the absolute position to seek to
@@ -1072,6 +1079,13 @@ type event struct {
 // landed between arming and applying drops it.
 type cueSeek struct {
 	pos     float64
+	loadSeq int
+}
+
+// streamRetry carries a track whose cached file mpv failed to play, and the
+// load sequence of that failed load, so a newer load drops the retry.
+type streamRetry struct {
+	track   Track
 	loadSeq int
 }
 
@@ -1135,6 +1149,10 @@ func (p *Player) dispatch(ev event) {
 		// a slow Cue): only ever apply it to the load it was armed for.
 		if ev.cue.loadSeq == p.loadSeq {
 			p.applyCueSeek(ev.cue.pos)
+		}
+	case evRetry:
+		if ev.retry.loadSeq == p.loadSeq && p.closedCtx.Err() == nil {
+			p.retryStream(ev.retry.track)
 		}
 	case evDiagnose:
 		// Stale results are dropped: any newer load bumped loadSeq, and a
@@ -1251,6 +1269,19 @@ func (p *Player) handleIPC(b []byte) {
 			}
 		case "error":
 			p.loadPending = false
+			if path := p.curCached; path != "" {
+				// A cached file mpv cannot play (e.g. an HTML page a proxy
+				// served with a 200 at prefetch time) would fail on every
+				// play. Drop it and stream the track instead; the retry is
+				// deferred so it cannot nest inside an in-flight command.
+				_ = os.Remove(path)
+				p.curCached = ""
+				p.deferred = append(
+					p.deferred,
+					event{kind: evRetry, retry: streamRetry{track: p.curTrack, loadSeq: p.loadSeq}},
+				)
+				break
+			}
 			msg := "playback failed"
 			if m.FileError != "" {
 				msg = "playback failed: " + p.sanitize(m.FileError)
@@ -1594,6 +1625,19 @@ func (p *Player) loadTemp() error {
 // loadTrack loads t, preferring a cached file over the remote URL. Engine
 // goroutine only.
 func (p *Player) loadTrack(t Track) error {
+	return p.load(t, true)
+}
+
+// retryStream reloads t from its remote URL after its cached file failed,
+// keeping a cued restore seek that the failed load never consumed.
+func (p *Player) retryStream(t Track) {
+	seek := p.pendingSeek
+	if p.load(t, false) == nil {
+		p.pendingSeek = seek
+	}
+}
+
+func (p *Player) load(t Track, useCache bool) error {
 	p.drained = false
 	p.cancelProbe()    // a new load invalidates any in-flight failure diagnosis
 	p.pendingSeek = -1 // a plain load never inherits an armed cued seek
@@ -1602,7 +1646,7 @@ func (p *Player) loadTrack(t Track) error {
 	remote := true
 	if key := cacheKey(t.URL); key != "" {
 		p.cache.setActive(key) // protect from eviction before mpv opens it
-		if path, hit := p.cache.get(key); hit {
+		if path, hit := p.cache.get(key); hit && useCache {
 			if isJSONFile(path) {
 				// Poisoned entry from an older version, before Subsonic JSON
 				// failure responses were detected: drop it and fall back to
@@ -1632,10 +1676,11 @@ func (p *Player) loadTrack(t Track) error {
 	// loadSeq advances for every accepted load — successful or not — so a
 	// failure diagnosis can never be attributed to a newer attempt.
 	p.loadSeq++
+	p.curTrack = t
 	if remote {
-		p.curRemote = t.URL
+		p.curRemote, p.curCached = t.URL, ""
 	} else {
-		p.curRemote = ""
+		p.curRemote, p.curCached = "", target
 	}
 	// The load was accepted: a play occurrence begins. Bumping PlaySeq in
 	// the same mutation as Loading keeps the two atomically ordered for

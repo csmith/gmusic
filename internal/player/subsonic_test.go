@@ -528,27 +528,30 @@ func TestFailureProbeCancelledByPlayerStop(t *testing.T) {
 	assert.NotContains(t, env.p.Snapshot().Error, "no such file", "late diagnosis refined a stopped session")
 }
 
-func TestFailureProbeNotStartedForCachedFile(t *testing.T) {
-	var hits atomic.Int64
-	ts := httptest.NewServer(
-		http.HandlerFunc(
-			func(w http.ResponseWriter, r *http.Request) {
-				hits.Add(1)
-				_, _ = w.Write([]byte("CACHEDAUDIO"))
-			},
-		),
-	)
-	t.Cleanup(ts.Close)
-
-	// Pre-populate the cache so the transition uses the local file.
+func TestCachedFileFailurePurgesAndRetriesStream(t *testing.T) {
 	cacheDir := t.TempDir()
-	c, err := newAudioCache(cacheDir, 1<<20, 1<<20)
-	require.NoError(t, err, "newAudioCache")
+	url := "http://media.invalid/x"
+	path := cacheTrack(t, cacheDir, url, "<html>login</html>")
+
+	env := newTestPlayer(t, func(cfg *testConfig) { cfg.Opts.CacheDir = cacheDir })
+	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: url}}, 0), "Play")
+	waitFor(t, env.p, "cached file playing", func(s State) bool { return s.Playing })
+	require.Equal(t, []string{path}, env.mpv.LoadFiles(), "loadfile target must be the cached path")
+
+	env.mpv.EndFile("error")
+	waitFor(t, env.p, "stream retry loaded", func(s State) bool { return env.mpv.LoadedCount() == 2 && s.Playing })
+	assert.Equal(t, []string{path, url}, env.mpv.LoadFiles(), "retry must stream the same track")
+	assert.Empty(t, env.p.Snapshot().Error, "a recovered failure must not stay on display")
+	_, err := os.Stat(path)
+	require.ErrorIs(t, err, fs.ErrNotExist, "failed cache entry not removed")
+}
+
+func TestStreamRetryFailureIsDiagnosedAndNotRetriedAgain(t *testing.T) {
+	var hits atomic.Int64
+	ts := jsonFailureServer(t, http.StatusOK, "application/json", navidromeMissingFileEnvelope, &hits)
+	cacheDir := t.TempDir()
 	url := ts.URL + "/x"
-	key := cacheKey(url)
-	tmp := c.newTmpFile(key)
-	writeFile(t, tmp, "CACHEDAUDIO")
-	require.NoError(t, c.finalize(key, tmp), "finalize")
+	path := cacheTrack(t, cacheDir, url, "NOTAUDIO")
 
 	env := newTestPlayer(
 		t,
@@ -559,16 +562,66 @@ func TestFailureProbeNotStartedForCachedFile(t *testing.T) {
 	)
 	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: url}}, 0), "Play")
 	waitFor(t, env.p, "cached file playing", func(s State) bool { return s.Playing })
-	require.Equal(t, []string{c.path(key)}, env.mpv.LoadFiles(), "loadfile target must be the cached path")
+	env.mpv.EndFile("error")
+	waitFor(t, env.p, "stream retry loaded", func(s State) bool { return env.mpv.LoadedCount() == 2 })
+	require.Zero(t, hits.Load(), "a cached-file failure must not probe the remote URL")
 
 	env.mpv.EndFile("error")
-	waitFor(t, env.p, "generic playback failure", func(s State) bool { return s.Error != "" })
-	deadline := time.Now().Add(300 * time.Millisecond)
-	for time.Now().Before(deadline) {
-		// No runtime request may hit the server.
-		require.Zero(t, hits.Load(), "cached-file failure must not probe the remote URL")
-		time.Sleep(10 * time.Millisecond)
-	}
+	waitFor(
+		t,
+		env.p,
+		"diagnosed stream failure",
+		func(s State) bool { return strings.Contains(s.Error, navidromeMissingFileMessage) },
+	)
+	assert.Equal(t, []string{path, url}, env.mpv.LoadFiles(), "a failed retry must not load again")
+}
+
+func TestStreamRetryKeepsCuedSeek(t *testing.T) {
+	cacheDir := t.TempDir()
+	url := "http://media.invalid/x"
+	path := cacheTrack(t, cacheDir, url, "NOTAUDIO")
+
+	env := newTestPlayer(t, func(cfg *testConfig) { cfg.Opts.CacheDir = cacheDir })
+	env.mpv.SetAutoLoad(false)
+	require.NoError(t, env.p.Cue(context.Background(), []Track{{ID: "x", URL: url}}, 0, 30), "Cue")
+	waitFor(t, env.p, "cued load accepted", func(s State) bool { return s.Loading })
+
+	env.mpv.EndFile("error")
+	waitFor(t, env.p, "stream retry sent", func(s State) bool { return len(env.mpv.LoadFiles()) == 2 })
+	assert.Equal(t, []string{path, url}, env.mpv.LoadFiles())
+	env.mpv.LoadNow()
+	waitForStateOn(
+		t,
+		env,
+		"cued seek applied to the retry",
+		func(s State) bool { return s.Playing && s.Paused && s.Position == 30 },
+		func() bool { return len(env.mpv.Seeks()) == 1 },
+	)
+	assert.Equal(t, []float64{30}, env.mpv.Seeks())
+}
+
+func TestStreamRetryDroppedBySupersedingLoad(t *testing.T) {
+	cacheDir := t.TempDir()
+	q := sampleQueue("http://media.invalid", 2)
+	path := cacheTrack(t, cacheDir, q[0].URL, "NOTAUDIO")
+
+	env := newTestPlayer(t, func(cfg *testConfig) { cfg.Opts.CacheDir = cacheDir })
+	require.NoError(t, env.p.Play(context.Background(), q, 0), "Play")
+	waitFor(t, env.p, "cached file playing", func(s State) bool { return s.Playing })
+
+	// Hold the Next round-trip open so the failure lands behind it: the
+	// retry is queued for a load that Next has already replaced.
+	env.mpv.holdReplies()
+	next := make(chan error, 1)
+	go func() { next <- env.p.Next(context.Background()) }()
+	waitFor(t, env.p, "next load sent", func(s State) bool { return len(env.mpv.LoadFiles()) == 2 })
+	env.mpv.EndFile("error")
+	env.mpv.releaseReplies()
+	require.NoError(t, <-next, "Next")
+
+	waitFor(t, env.p, "next track playing", func(s State) bool { return s.Index == 1 && s.Playing })
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, []string{path, q[1].URL}, env.mpv.LoadFiles(), "a superseded retry must not load")
 }
 
 func TestCachedJSONEntryIsPurgedAndStreamsRemotely(t *testing.T) {
@@ -625,4 +678,51 @@ func TestIsJSONFile(t *testing.T) {
 	assert.True(t, isJSONFile(jsonPath), "JSON file not detected")
 	assert.False(t, isJSONFile(audioPath), "audio file misdetected as JSON")
 	assert.False(t, isJSONFile(filepath.Join(dir, "missing")), "missing file misdetected as JSON")
+}
+
+func cacheTrack(t *testing.T, cacheDir, url, content string) string {
+	t.Helper()
+	c, err := newAudioCache(cacheDir, 1<<20, 1<<20)
+	require.NoError(t, err, "newAudioCache")
+	key := cacheKey(url)
+	tmp := c.newTmpFile(key)
+	writeFile(t, tmp, content)
+	require.NoError(t, c.finalize(key, tmp), "finalize")
+	return c.path(key)
+}
+
+func TestDownloaderContentTypeFilter(t *testing.T) {
+	for _, tt := range []struct {
+		contentType string
+		cached      bool
+	}{
+		{"text/html; charset=utf-8", false},
+		{"application/xhtml+xml", false},
+		{"application/json", false},
+		{"audio/flac", true},
+		{"application/octet-stream", true},
+		{"text/plain; charset=utf-8", true},
+		{"", true},
+	} {
+		t.Run(
+			tt.contentType,
+			func(t *testing.T) {
+				var hits atomic.Int64
+				ts := jsonFailureServer(t, http.StatusOK, tt.contentType, "fLaC\x00\x00\x00\x22", &hits)
+				d, c := newTestDownloader(t, ts.Client(), 1<<20)
+				url := ts.URL + "/song"
+				err := d.fetch(context.Background(), url, cacheKey(url))
+				_, cached := c.peek(cacheKey(url))
+				assert.Equal(t, tt.cached, cached, "cached")
+				if tt.cached {
+					require.NoError(t, err)
+				} else {
+					_, permanent := errors.AsType[permanentError](err)
+					assert.True(t, permanent, "non-audio type must fail permanently; got %v", err)
+				}
+				entries, _ := os.ReadDir(c.tmpDir)
+				assert.Empty(t, entries, "tmp dir not clean")
+			},
+		)
+	}
 }
