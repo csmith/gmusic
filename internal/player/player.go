@@ -649,31 +649,9 @@ func (p *Player) Cue(ctx context.Context, tracks []Track, index int, position fl
 	)
 }
 
-// Pause toggles pause on the current track. It is a no-op when nothing is
-// loaded or loading.
-func (p *Player) Pause(ctx context.Context) error {
-	return p.call(
-		ctx,
-		func() error {
-			p.mu.RLock()
-			playing, loading, paused := p.st.Playing, p.st.Loading, p.st.Paused
-			p.mu.RUnlock()
-			if !playing && !loading {
-				return nil
-			}
-			target := !paused
-			if _, err := p.command(p.tune.cmdTimeout, "set_property", "pause", target); err != nil {
-				return err
-			}
-			p.mutate(func(st *State) { st.Paused = target })
-			return nil
-		},
-	)
-}
-
 // SetPaused sets the pause state to a definite value: true pauses, false
-// resumes. Unlike Pause it never toggles, so a caller that decides from a
-// snapshot which may have gone stale (media keys deciding "this must end
+// resumes. It never toggles, so a caller that decides from a snapshot
+// which may have gone stale (media keys deciding "this must end
 // up paused" or "this must end up playing") cannot invert the state
 // between its decision and the command. It is a no-op when nothing is
 // loaded or loading, or when the engine already reports the requested

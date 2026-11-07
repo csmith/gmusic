@@ -233,23 +233,11 @@ func TestPlayLoadsURLAndReportsState(t *testing.T) {
 	assert.Equal(t, "t1", q[1].ID)
 }
 
-func TestPauseToggles(t *testing.T) {
+func TestSetPausedBeforePlaybackIsNoop(t *testing.T) {
 	env := newTestPlayer(t, nil)
-	env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0)
-	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
-
-	require.NoError(t, env.p.Pause(context.Background()))
-	waitFor(t, env.p, "paused", func(s State) bool { return s.Paused })
-	assert.True(t, env.mpv.Paused(), "mpv did not receive pause=true")
-	require.NoError(t, env.p.Pause(context.Background()))
-	waitFor(t, env.p, "unpaused", func(s State) bool { return !s.Paused })
-	assert.False(t, env.mpv.Paused(), "mpv did not receive pause=false")
-}
-
-func TestPauseBeforePlaybackIsNoop(t *testing.T) {
-	env := newTestPlayer(t, nil)
-	require.NoError(t, env.p.Pause(context.Background()))
+	require.NoError(t, env.p.SetPaused(context.Background(), true))
 	assert.Empty(t, env.mpv.LoadFiles())
+	assert.Zero(t, env.mpv.PauseSets(), "SetPaused before playback must not reach mpv")
 }
 
 func TestVolumeClampedToUnitRange(t *testing.T) {
@@ -315,9 +303,9 @@ func TestPlaySeqTracksPlayOccurrences(t *testing.T) {
 	st := waitFor(t, env.p, "first play started", func(s State) bool { return s.Playing && !s.Loading })
 	require.Equal(t, uint64(1), st.PlaySeq, "PlaySeq after first play")
 
-	// Pause toggles and repeated snapshots never bump the sequence.
-	require.NoError(t, env.p.Pause(ctx))
-	require.NoError(t, env.p.Pause(ctx))
+	// Pausing, resuming and repeated snapshots never bump the sequence.
+	require.NoError(t, env.p.SetPaused(ctx, true))
+	require.NoError(t, env.p.SetPaused(ctx, false))
 	assert.Equal(t, uint64(1), env.p.Snapshot().PlaySeq, "PlaySeq after pause/resume")
 
 	// Next, Previous and a restart of the first track each bump exactly once.
@@ -590,7 +578,7 @@ func TestCloseCleansUpAndRejectsFurtherCalls(t *testing.T) {
 	assert.NoDirExists(t, sockDir, "fallback socket dir")
 	assert.NoFileExists(t, p.socketPath, "socket file")
 	ctx := context.Background()
-	require.ErrorIs(t, p.Pause(ctx), ErrClosed)
+	require.ErrorIs(t, p.SetPaused(ctx, true), ErrClosed)
 	require.ErrorIs(t, p.Play(ctx, sampleQueue("http://x", 1), 0), ErrClosed)
 	// Drain buffered tokens until the channel is closed by shutdown.
 	for {
@@ -635,7 +623,7 @@ func TestConcurrentAPIRace(t *testing.T) {
 	}
 	hammer(func() { _ = env.p.Next(ctx) })
 	hammer(func() { _ = env.p.Previous(ctx) })
-	hammer(func() { _ = env.p.Pause(ctx) })
+	hammer(func() { _ = env.p.SetPaused(ctx, !env.p.Snapshot().Paused) })
 	hammer(func() { _ = env.p.SetVolume(ctx, float64(len(env.mpv.LoadFiles())%101)) })
 	hammer(func() { _ = env.p.Snapshot() })
 	wg.Go(func() { churnMPV(ctx, env, tracks, stop) })

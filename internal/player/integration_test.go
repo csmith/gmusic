@@ -140,12 +140,12 @@ func TestIntegrationPlayPauseVolumeNextEOFTeardown(t *testing.T) {
 	waitFor(t, p, "muted startup (Options.Volume 0)", func(s State) bool { return s.Volume == 0 })
 
 	// Pause freezes progress; unpause resumes.
-	require.NoError(t, p.Pause(ctx), "Pause")
+	require.NoError(t, p.SetPaused(ctx, true), "SetPaused(true)")
 	waitFor(t, p, "paused", func(s State) bool { return s.Paused })
 	frozen := p.Snapshot().Position
 	time.Sleep(400 * time.Millisecond)
 	assert.LessOrEqual(t, p.Snapshot().Position-frozen, 0.2, "position advanced while paused")
-	require.NoError(t, p.Pause(ctx), "Pause")
+	require.NoError(t, p.SetPaused(ctx, false), "SetPaused(false)")
 	waitFor(t, p, "resumed", func(s State) bool { return !s.Paused })
 
 	// Volume round-trips through real IPC.

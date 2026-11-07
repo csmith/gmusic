@@ -34,8 +34,8 @@ func TestStopHaltsPlaybackAndKeepsQueue(t *testing.T) {
 	assert.Equal(t, 1, st.Index, "after stop: queue must be retained at index 1")
 	assert.Len(t, st.Queue, 3, "after stop: queue must be retained")
 
-	// Pause after stop must be a no-op, not resurrect the track.
-	require.NoError(t, env.p.Pause(context.Background()), "Pause after stop")
+	// Pausing after stop must be a no-op, not resurrect the track.
+	require.NoError(t, env.p.SetPaused(context.Background(), true), "SetPaused after stop")
 
 	// Playback resumes from the retained index: Next goes to track 2.
 	require.NoError(t, env.p.Next(context.Background()), "Next after stop")
@@ -102,7 +102,7 @@ func TestStopAfterPauseReportsStopped(t *testing.T) {
 	env := newTestPlayer(t, nil)
 	env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0)
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
-	require.NoError(t, env.p.Pause(context.Background()), "Pause")
+	require.NoError(t, env.p.SetPaused(context.Background(), true), "SetPaused")
 	waitFor(t, env.p, "paused", func(s State) bool { return s.Paused })
 
 	require.NoError(t, env.p.Stop(context.Background()), "Stop from paused")
@@ -297,7 +297,7 @@ func TestRestartLeavesRunningPlaybackAlone(t *testing.T) {
 	before := env.p.Snapshot().PlaySeq
 
 	require.NoError(t, env.p.Restart(ctx))
-	require.NoError(t, env.p.Pause(ctx))
+	require.NoError(t, env.p.SetPaused(ctx, true))
 	waitFor(t, env.p, "paused", func(s State) bool { return s.Paused })
 	require.NoError(t, env.p.Restart(ctx))
 

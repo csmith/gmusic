@@ -9,7 +9,7 @@ import (
 )
 
 func TestSetPausedPausesIdempotentlyAndResumes(t *testing.T) {
-	// Media keys must be idempotent, unlike the transport's toggle.
+	// Media keys must be idempotent.
 	env := newTestPlayer(t, nil)
 	require.NoError(t, env.p.Play(context.Background(), sampleQueue("http://media.invalid", 2), 0), "Play")
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing && !s.Loading })
