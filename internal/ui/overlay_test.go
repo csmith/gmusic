@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"fmt"
 	"image"
 	"path/filepath"
 	"sync/atomic"
@@ -576,5 +577,51 @@ func TestTabReachesTheBrowserOnceAnOverlayCloses(t *testing.T) {
 				assert.False(t, h.r.Source().Focused(nil), "Tab must move focus again")
 			},
 		)
+	}
+}
+
+// searchRowShown reports whether result row i is fully inside the list's
+// viewport as last laid out.
+func searchRowShown(a *App, i int) bool {
+	pos := a.w.searchList.Position
+	first, last := pos.First, pos.First+pos.Count-1
+	if pos.Offset > 0 {
+		first++
+	}
+	if pos.OffsetLast < 0 {
+		last--
+	}
+	return i >= first && i <= last
+}
+
+func TestTabScrollsSearchResultsIntoView(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		h := newOverlayHarness(t)
+		h.key("K", key.ModCtrl)
+		results := make([]navidrome.Track, 40)
+		for i := range results {
+			results[i] = navidrome.Track{ID: fmt.Sprintf("r%d", i)}
+		}
+		h.a.update(func(s *state) { s.searchResults = results })
+		h.frame()
+		h.frame()
+		require.False(t, searchRowShown(h.a, len(results)-1), "the results must overflow the panel")
+
+		stops := h.a.overlayTabStops()
+		require.Len(t, stops, 1+2*len(results))
+		for n := range stops {
+			h.tab(back)
+			want := (n + 1) % len(stops)
+			if back {
+				want = len(stops) - 1 - n
+			}
+			tag, ok := h.focused(stops)
+			require.True(t, ok, "Tab lost focus (back=%v, step %d)", back, n)
+			require.Equal(t, stops[want], tag, "Tab skipped a stop (back=%v)", back)
+			if want > 0 {
+				row := (want - 1) / 2
+				assert.True(t, searchRowShown(h.a, row), "row %d is not on screen (back=%v)", row, back)
+			}
+		}
 	}
 }

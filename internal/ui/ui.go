@@ -732,19 +732,49 @@ func (a *App) handleOverlayFocus(gtx layout.Context) {
 		default:
 			cur = (cur + 1) % len(stops)
 		}
+		a.revealSearchStop(stops[cur])
 		gtx.Execute(key.FocusCmd{Tag: stops[cur]})
 	}
 }
 
-// overlayTabStops lists the open panel's focusable widgets in Tab order,
-// leaving out search results the list didn't lay out last frame.
+// revealSearchStop scrolls the search results so the row holding tag is
+// fully on screen: Gio drops focus from a widget the frame doesn't lay out.
+func (a *App) revealSearchStop(tag event.Tag) {
+	row := -1
+	for i := range a.w.searchPlayBtns {
+		if tag == &a.w.searchPlayBtns[i] || tag == &a.w.searchQueueBtns[i] {
+			row = i
+			break
+		}
+	}
+	pos := &a.w.searchList.Position
+	if row < 0 || pos.Count == 0 {
+		return
+	}
+	firstFull, lastFull := pos.First, pos.First+pos.Count-1
+	if pos.Offset > 0 {
+		firstFull++
+	}
+	if pos.OffsetLast < 0 {
+		lastFull--
+	}
+	switch {
+	case row < firstFull:
+		pos.First, pos.Offset = row, 0
+	case row > lastFull:
+		// Rows share a height, so this lines the row up with the bottom edge.
+		pos.First += row - (pos.First + pos.Count - 1)
+		pos.Offset -= min(pos.OffsetLast, 0)
+	}
+}
+
+// overlayTabStops lists the open panel's focusable widgets in Tab order.
 func (a *App) overlayTabStops() []event.Tag {
 	if !a.searchOpen {
 		return nil
 	}
 	stops := []event.Tag{&a.w.searchEd}
-	pos := a.w.searchList.Position
-	for i := pos.First; i < pos.First+pos.Count && i < len(a.w.searchPlayBtns); i++ {
+	for i := range a.w.searchPlayBtns {
 		stops = append(stops, &a.w.searchPlayBtns[i], &a.w.searchQueueBtns[i])
 	}
 	return stops
