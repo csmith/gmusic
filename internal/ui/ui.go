@@ -3,6 +3,7 @@ package ui
 import (
 	"context"
 	"errors"
+	"image"
 	"log/slog"
 	"maps"
 	"math/rand/v2"
@@ -195,6 +196,14 @@ type widgets struct {
 	mixSliders      []widget.Float // parallel to the package's mixSliders
 	mixConfigBtn    widget.Clickable
 	mixConfigList   widget.List
+	// mixSliderSpans holds each slider's vertical extent within the mix config
+	// list as last laid out, and mixConfigView that list's visible height, so
+	// Tab can scroll a slider into view before focusing it.
+	mixSliderSpans []image.Point
+	mixConfigView  int
+	// overlayStop is the open overlay's last focused Tab stop, so Tab carries
+	// on from it once scrolling has dropped focus.
+	overlayStop event.Tag
 	// The modal overlays' shared input areas: the dim backdrop, and a tag that
 	// stops pointer events on the panel from reaching whatever lies beneath it.
 	overlayBackdrop widget.Clickable
@@ -394,6 +403,7 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 	a.w.mixList.Axis = layout.Vertical
 	a.w.mixConfigList.Axis = layout.Vertical
 	a.w.mixSliders = make([]widget.Float, len(mixSliders))
+	a.w.mixSliderSpans = make([]image.Point, len(mixSliders))
 	for i, s := range mixSliders {
 		a.w.mixSliders[i].Value = weightToSlider(*s.field(&a.st.mixWeights))
 	}
@@ -702,20 +712,24 @@ func (a *App) closeOverlay() {
 }
 
 // handleOverlayFocus cycles Tab within an open overlay's panel, as Gio's own
-// traversal would reach the browser beneath, and drops focus outside it.
+// traversal would reach the browser beneath, and drops focus outside it. Gio
+// also drops focus from a widget a frame doesn't lay out, such as a row
+// scrolled away, so Tab then carries on from the last stop the panel focused.
 func (a *App) handleOverlayFocus(gtx layout.Context) {
 	if !a.overlayOpen() {
+		a.w.overlayStop = nil
 		return
 	}
 	stops := a.overlayTabStops()
 	cur := slices.IndexFunc(stops, gtx.Focused)
 	if cur < 0 {
 		gtx.Execute(key.FocusCmd{})
+		cur = slices.Index(stops, a.w.overlayStop)
 	}
 	for {
 		ev, ok := gtx.Event(key.Filter{Name: key.NameTab, Optional: key.ModShift})
 		if !ok {
-			return
+			break
 		}
 		e, ok := ev.(key.Event)
 		if !ok || e.State != key.Press || len(stops) == 0 {
@@ -732,13 +746,42 @@ func (a *App) handleOverlayFocus(gtx layout.Context) {
 		default:
 			cur = (cur + 1) % len(stops)
 		}
-		a.revealSearchStop(stops[cur])
+		a.revealOverlayStop(stops[cur])
 		gtx.Execute(key.FocusCmd{Tag: stops[cur]})
+	}
+	if cur >= 0 {
+		a.w.overlayStop = stops[cur]
+	}
+}
+
+// revealOverlayStop scrolls the open panel so the widget holding tag is fully
+// on screen: Gio drops focus from a widget the frame doesn't lay out.
+func (a *App) revealOverlayStop(tag event.Tag) {
+	if i := slices.Index(a.mixSliderTags(), tag); i >= 0 {
+		a.revealMixSlider(i)
+		return
+	}
+	a.revealSearchStop(tag)
+}
+
+// revealMixSlider scrolls the mix config's single-item list by its pixel
+// offset so slider i lies inside the visible height.
+func (a *App) revealMixSlider(i int) {
+	span, view := a.w.mixSliderSpans[i], a.w.mixConfigView
+	pos := &a.w.mixConfigList.Position
+	if view <= 0 || pos.First != 0 {
+		return
+	}
+	switch {
+	case span.X < pos.Offset:
+		pos.Offset = span.X
+	case span.Y > pos.Offset+view:
+		pos.Offset = span.Y - view
 	}
 }
 
 // revealSearchStop scrolls the search results so the row holding tag is
-// fully on screen: Gio drops focus from a widget the frame doesn't lay out.
+// fully on screen.
 func (a *App) revealSearchStop(tag event.Tag) {
 	row := -1
 	for i := range a.w.searchPlayBtns {

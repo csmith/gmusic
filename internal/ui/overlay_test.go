@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"image"
 	"path/filepath"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -675,4 +676,69 @@ func TestTabScrollsSearchResultsIntoView(t *testing.T) {
 			}
 		}
 	}
+}
+
+func TestTabScrollsTheMixConfigToTheFocusedSlider(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		h := newOverlayHarness(t)
+		h.openMixConfig()
+		h.size = image.Pt(700, 260)
+		h.frame()
+		h.frame()
+		require.Negative(t, h.a.w.mixConfigList.Position.OffsetLast, "the sliders must overflow the panel")
+
+		stops := h.a.mixSliderTags()
+		for n := range 2 * len(stops) {
+			h.tab(back)
+			tag, ok := h.focused(stops)
+			require.True(t, ok, "Tab lost focus (back=%v, step %d)", back, n)
+			i := slices.Index(stops, tag)
+			span, off := h.a.w.mixSliderSpans[i], h.a.w.mixConfigList.Position.Offset
+			assert.True(
+				t,
+				span.X >= off && span.Y <= off+h.a.w.mixConfigView,
+				"slider %d is not on screen (back=%v)",
+				i,
+				back,
+			)
+		}
+	}
+}
+
+func TestTabCarriesOnAfterScrollingTheFocusedRowAway(t *testing.T) {
+	h := newOverlayHarness(t)
+	h.key("K", key.ModCtrl)
+	results := make([]navidrome.Track, 40)
+	for i := range results {
+		results[i] = navidrome.Track{ID: fmt.Sprintf("r%d", i)}
+	}
+	h.a.update(func(s *state) { s.searchResults = results })
+	h.frame()
+	h.frame()
+	stops := h.a.overlayTabStops()
+	require.True(t, h.r.Source().Focused(stops[0]), "opening the search focuses its field")
+	h.tab(false)
+	require.True(t, h.r.Source().Focused(stops[1]), "the first row's Play is focused")
+
+	over := panelOrigin(searchPanelWidthDp, searchPanelHeightDp).Add(f32.Pt(100, 300))
+	for range 10 {
+		h.tick += 50 * time.Millisecond
+		h.r.Queue(
+			pointer.Event{
+				Kind:     pointer.Scroll,
+				Source:   pointer.Mouse,
+				Position: over,
+				Scroll:   f32.Pt(0, 200),
+				Time:     h.tick,
+			},
+		)
+		h.frame()
+	}
+	require.False(t, searchRowShown(h.a, 0), "the wheel must scroll the first row away")
+	_, ok := h.focused(stops)
+	require.False(t, ok, "Gio drops focus from the scrolled-away row")
+
+	h.tab(false)
+	assert.True(t, h.r.Source().Focused(stops[2]), "Tab moves on to the first row's Queue")
+	assert.True(t, searchRowShown(h.a, 0))
 }

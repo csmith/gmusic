@@ -753,6 +753,7 @@ func (a *App) layoutMixConfigPanel(gtx layout.Context) layout.Dimensions {
 				layout.Flexed(
 					1,
 					func(gtx layout.Context) layout.Dimensions {
+						a.w.mixConfigView = gtx.Constraints.Max.Y
 						return material.List(a.theme, &a.w.mixConfigList).Layout(
 							gtx,
 							1,
@@ -787,18 +788,35 @@ func (a *App) layoutMixSliders(gtx layout.Context) layout.Dimensions {
 	)
 }
 
+// layoutMixColumn stacks sliders from..to under their group headings,
+// recording each slider's vertical span for revealMixSlider.
 func (a *App) layoutMixColumn(gtx layout.Context, from, to int) layout.Dimensions {
 	children := make([]layout.FlexChild, 0, to-from+2)
+	// Rigid children lay out in order, so a running total tracks each one's top.
+	y := 0
+	measured := func(w layout.Widget, slider int) layout.FlexChild {
+		return layout.Rigid(
+			func(gtx layout.Context) layout.Dimensions {
+				dims := w(gtx)
+				if slider >= 0 {
+					a.w.mixSliderSpans[slider] = image.Pt(y, y+dims.Size.Y)
+				}
+				y += dims.Size.Y
+				return dims
+			},
+		)
+	}
 	for i := from; i < to; i++ {
 		if i == from || mixSliders[i].group != mixSliders[i-1].group {
-			children = append(children, layout.Rigid(a.mixGroupHeading(mixSliders[i].group, i == from)))
+			children = append(children, measured(a.mixGroupHeading(mixSliders[i].group, i == from), -1))
 		}
 		children = append(
 			children,
-			layout.Rigid(
+			measured(
 				func(gtx layout.Context) layout.Dimensions {
 					return a.layoutMixSlider(gtx, i)
 				},
+				i,
 			),
 		)
 	}

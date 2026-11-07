@@ -30,9 +30,10 @@ import (
 // areas, queue pointer/key events, and run one more pass to drain them —
 // the same flow as app.FrameEvent plus a frame of event delivery.
 type eventTest struct {
-	a   *App
-	gtx layout.Context
-	r   input.Router
+	a    *App
+	gtx  layout.Context
+	r    input.Router
+	size image.Point // the window size frames lay out at; zero is the default
 }
 
 func newEventTest(t *testing.T, a *App) *eventTest {
@@ -47,7 +48,11 @@ func (et *eventTest) frame() {
 	et.gtx.Reset()
 	et.gtx.Metric = unit.Metric{}
 	et.gtx.Now = time.Now()
-	et.gtx.Constraints = layout.Exact(image.Pt(windowWidthDp, windowHeightDp))
+	size := et.size
+	if size == (image.Point{}) {
+		size = image.Pt(windowWidthDp, windowHeightDp)
+	}
+	et.gtx.Constraints = layout.Exact(size)
 	et.a.frame(et.gtx)
 	et.r.Frame(et.gtx.Ops)
 }
