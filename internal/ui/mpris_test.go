@@ -76,6 +76,8 @@ func TestMediaStatusMapsPlaybackStates(t *testing.T) {
 	// track is on its way out.
 	setPS(a, true, player.State{Queue: queue(), Index: 1, Loading: true})
 	assert.Equal(t, media.Playing, adapt.Status().State, "buffering map")
+	setPS(a, true, player.State{Queue: queue(), Index: 1, Loading: true, Paused: true})
+	assert.Equal(t, media.Paused, adapt.Status().State, "paused while buffering map")
 
 	setPS(
 		a,

@@ -59,6 +59,8 @@ func TestWindowTitle(t *testing.T) {
 	paused := playing
 	paused.Playing, paused.Paused = true, true
 	assert.Equal(t, "⏸ One — Duo", windowTitle(paused), "paused")
+	loading.Paused = true
+	assert.Equal(t, "⏸ One — Duo", windowTitle(loading), "paused while loading")
 
 	// While a temporary play-next track is current, it is the one named.
 	assert.Equal(t, "▶ Temp One — Guest", windowTitle(tempRunState(true)), "temp current")

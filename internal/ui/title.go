@@ -23,10 +23,10 @@ func windowTitle(ps player.State) string {
 	}
 	var mark string
 	switch {
-	case ps.Playing && ps.Paused:
-		mark = titleMarkPause
-	case ps.Playing || ps.Loading:
+	case toggleWouldPause(ps):
 		mark = titleMarkPlay
+	case ps.Paused && (ps.Playing || ps.Loading):
+		mark = titleMarkPause
 	default:
 		// Stopped: the queue is parked, nothing is playing.
 		return windowTitleDefault

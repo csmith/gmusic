@@ -843,6 +843,46 @@ func TestTransportPlayPauseUsesDefiniteOps(t *testing.T) {
 	assert.Equal(t, reflect.ValueOf(mediaResumeOp).Pointer(), reflect.ValueOf(cmds[1].op).Pointer(), "paused")
 }
 
+func TestTransportPlayPauseIconMatchesAction(t *testing.T) {
+	cases := []struct {
+		name   string
+		ps     player.State
+		pauses bool
+	}{
+		{"playing", player.State{Queue: queue(), Playing: true}, true},
+		{"loading", player.State{Queue: queue(), Loading: true}, true},
+		{"paused", player.State{Queue: queue(), Playing: true, Paused: true}, false},
+		{"paused while loading", player.State{Queue: queue(), Loading: true, Paused: true}, false},
+		{"stopped", player.State{Queue: queue()}, false},
+	}
+	for _, tc := range cases {
+		t.Run(
+			tc.name,
+			func(t *testing.T) {
+				a := newTestApp(t, config.Config{})
+				var cmds []recordedCmd
+				command := func(name string, op func(*player.Player, context.Context) error) {
+					cmds = append(cmds, recordedCmd{name: name, op: op})
+				}
+				restarted := recordRestarts(t, a)
+				setPS(a, true, tc.ps)
+				a.playPause(command)
+				if !tc.pauses && !tc.ps.Paused {
+					select {
+					case <-restarted:
+					case <-time.After(5 * time.Second):
+						require.Fail(t, "stopped programme did not restart")
+					}
+				}
+
+				paused := len(cmds) == 1 && reflect.ValueOf(cmds[0].op).Pointer() == reflect.ValueOf(mediaPauseOp).Pointer()
+				assert.Equal(t, tc.pauses, paused, "commands = %v", cmdNames(cmds))
+				assert.Equal(t, tc.pauses, toggleWouldPause(tc.ps), "icon")
+			},
+		)
+	}
+}
+
 // locateWidget moves the pointer over the window, bottom row first, until cl
 // reports a hover.
 func locateWidget(t *testing.T, et *eventTest, cl *widget.Clickable) f32.Point {

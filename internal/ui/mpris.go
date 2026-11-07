@@ -43,11 +43,11 @@ func (m *mediaAdapter) Status() media.Status {
 	st.CanNext = ps.HasNext()
 	st.CanPrevious = canGoPrevious(ps)
 	switch {
-	case ps.Playing && ps.Paused:
-		st.State = media.Paused
-	case ps.Playing || ps.Loading:
+	case toggleWouldPause(ps):
 		// Buffering counts as playing: a track is on its way out.
 		st.State = media.Playing
+	case ps.Paused && (ps.Playing || ps.Loading):
+		st.State = media.Paused
 	default:
 		st.State = media.Stopped
 	}
@@ -143,12 +143,16 @@ func (a *App) playPause(command playerCommand) {
 	if !ok {
 		return
 	}
-	if mediaPlayActionFor(ps) == mediaPlayNoop {
-		// Audible or buffering: a toggle means pause here.
+	if toggleWouldPause(ps) {
 		command("pause", mediaPauseOp)
 		return
 	}
 	a.play(command)
+}
+
+// toggleWouldPause reports whether play/pause pauses: audible or buffering.
+func toggleWouldPause(ps player.State) bool {
+	return mediaPlayActionFor(ps) == mediaPlayNoop
 }
 
 // readyState returns the player snapshot, or reports the player unavailable.

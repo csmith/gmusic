@@ -1361,7 +1361,7 @@ func (a *App) layoutTransport(gtx layout.Context) layout.Dimensions {
 													gtx = gtx.Disabled()
 												}
 												kind := iconPlay
-												if s.ps.Playing && !s.ps.Paused {
+												if toggleWouldPause(s.ps) {
 													kind = iconPause
 												}
 												return a.iconButton(gtx, &a.w.pauseBtn, kind, a.cols.accent, "Play or pause")
