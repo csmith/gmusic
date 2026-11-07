@@ -33,7 +33,9 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   design**
 - `internal/mix/` — pure generator behind the live mix: weighted random picks
   from a library snapshot, chained from a seed track, with a 6-hour cooldown
-  that relaxes rather than ending the mix on a small library. Each track's
+  that relaxes rather than ending the mix on a small pool (weighting cooling
+  tracks by how long they have cooled, while the seed and tracks already
+  queued stay out unless nothing else is left). Each track's
   randomness is fixed per shuffle and queue position, so regenerating the tail
   after a weight change only moves the picks that change affects; pressing
   Play reshuffles

@@ -245,6 +245,90 @@ func TestFutureServerPlayIsIgnored(t *testing.T) {
 	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "local mark still expires")
 }
 
+func TestSmallLibraryRepeatsTheSeed(t *testing.T) {
+	g, _ := newGen(navidrome.Track{ID: "only"})
+	g.MarkPlayed("only")
+	assert.Equal(t, []string{"only"}, ids(g.Generate(neutral(), "only", []string{"only"}, 0, 1)))
+}
+
+// coolingLibrary builds four albums of ten tracks, all played within the last
+// cooldown, a minute apart.
+func coolingLibrary(now time.Time) []navidrome.Track {
+	songs := make([]navidrome.Track, 0, 40)
+	for a := range 4 {
+		for n := range 10 {
+			track := playedAt(fmt.Sprintf("t%d-%d", a, n), now.Add(-time.Duration(len(songs)+1)*time.Minute))
+			track.AlbumID = fmt.Sprintf("al%d", a)
+			track.TrackNum = n + 1
+			songs = append(songs, track)
+		}
+	}
+	return songs
+}
+
+func TestRelaxedCooldownKeepsExclusions(t *testing.T) {
+	g, c := newGen()
+	songs := coolingLibrary(c.t)
+	g.SetLibrary(songs)
+
+	for slot := range 500 {
+		seed := songs[slot%len(songs)].ID
+		exclude := []string{songs[(slot+1)%len(songs)].ID, songs[(slot+2)%len(songs)].ID}
+		picks := ids(g.Generate(DefaultWeights(), seed, exclude, slot, 4))
+		require.Len(t, picks, 4)
+		assert.NotContains(t, picks, seed, "slot %d", slot)
+		assert.NotContains(t, picks, exclude[0], "slot %d", slot)
+		assert.NotContains(t, picks, exclude[1], "slot %d", slot)
+		assert.Equal(t, uniq(picks), picks, "slot %d", slot)
+	}
+}
+
+func TestRelaxedCooldownFavoursLongestCooled(t *testing.T) {
+	g, c := newGen()
+	g.SetLibrary([]navidrome.Track{playedAt("recent", c.t.Add(-10*time.Minute)), playedAt("old", c.t.Add(-5*time.Hour))})
+
+	const slots = 2000
+	old := 0
+	for slot := range slots {
+		if g.Generate(neutral(), "", nil, slot, 1)[0].ID == "old" {
+			old++
+		}
+	}
+	assert.InDelta(t, 30.0/31, float64(old)/slots, 0.02)
+}
+
+func TestRelaxedCooldownRepeatsOnceEverythingIsExcluded(t *testing.T) {
+	g, c := newGen()
+	g.SetLibrary([]navidrome.Track{playedAt("a", c.t.Add(-time.Hour)), playedAt("b", c.t.Add(-2*time.Hour))})
+	picks := ids(g.Generate(neutral(), "a", nil, 0, 3))
+	require.Len(t, picks, 3)
+	assert.Equal(t, "b", picks[0])
+}
+
+func TestRelaxedCooldownKeepsPicksAcrossUnrelatedWeightChange(t *testing.T) {
+	g, c := newGen()
+	g.SetLibrary(coolingLibrary(c.t))
+	base := DefaultWeights()
+	before := g.Generate(base, "t0-0", nil, 0, 20)
+
+	// The library has no track past position 10.
+	unused := base
+	unused.ExtendedTrack = 50
+	assert.Equal(t, ids(before), ids(g.Generate(unused, "t0-0", nil, 0, 20)))
+}
+
+func uniq(values []string) []string {
+	seen := make(map[string]bool, len(values))
+	out := make([]string, 0, len(values))
+	for _, v := range values {
+		if !seen[v] {
+			seen[v] = true
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
 func TestSmallLibraryRelaxesServerCooldown(t *testing.T) {
 	g, c := newGen()
 	g.SetLibrary([]navidrome.Track{playedAt("only", c.t.Add(-time.Minute))})

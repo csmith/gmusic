@@ -427,7 +427,12 @@ func (a *App) planRefillLocked(ps player.State) mixRefillPlan {
 	if tail >= mixLookahead {
 		return mixRefillPlan{}
 	}
-	plan := mixRefillPlan{from: len(ps.Queue), seedID: lastPlayed, count: mixLookahead - tail}
+	plan := mixRefillPlan{
+		from:    len(ps.Queue),
+		seedID:  lastPlayed,
+		exclude: []string{lastPlayed},
+		count:   mixLookahead - tail,
+	}
 	for _, t := range ps.Queue[next:] {
 		plan.exclude = append(plan.exclude, t.ID)
 		plan.seedID = t.ID

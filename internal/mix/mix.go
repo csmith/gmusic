@@ -73,17 +73,14 @@ func (g *Generator) Reshuffle() {
 	g.shuffle = g.random()
 }
 
-// Generate picks up to n tracks for the queue positions from slot onwards. The
-// first follows the track seedID, and each later one follows the pick before it.
-// Tracks in exclude and tracks on cooldown are avoided, unless that leaves
-// nothing to pick from: a library shorter than the cooldown repeats rather than
-// ending the mix. Fewer than n tracks come back only when the weights exclude
-// the whole library.
-//
-// Until Reshuffle, the same inputs give the same picks, and changed weights only
-// change a pick that they actually change the winner of.
+// Generate picks up to n tracks for the queue positions from slot onwards, each
+// following the one before it, starting from seedID. The seed, exclude and
+// cooling tracks are avoided while anything else is left. Until Reshuffle, the
+// same inputs give the same picks, and a weight change only moves the picks it
+// changes the winner of.
 func (g *Generator) Generate(w Weights, seedID string, exclude []string, slot, n int) []navidrome.Track {
-	excluded := make(map[string]bool, len(exclude)+n)
+	excluded := make(map[string]bool, len(exclude)+n+1)
+	excluded[seedID] = true
 	for _, id := range exclude {
 		excluded[id] = true
 	}
@@ -147,12 +144,29 @@ func (g *Generator) pick(w Weights, seedID string, excluded map[string]bool, slo
 		w,
 		seed,
 		salt,
-		func(s *navidrome.Track) bool {
-			return !excluded[s.ID] && !g.cooling(s.ID, now)
+		func(s *navidrome.Track) float64 {
+			if excluded[s.ID] || g.cooling(s.ID, now) {
+				return 0
+			}
+			return 1
 		},
 	)
 	if i < 0 {
-		i = g.lowestScore(w, seed, salt, func(*navidrome.Track) bool { return true })
+		// Everything left is cooling: favour what has cooled longest.
+		i = g.lowestScore(
+			w,
+			seed,
+			salt,
+			func(s *navidrome.Track) float64 {
+				if excluded[s.ID] {
+					return 0
+				}
+				return g.cooled(s.ID, now)
+			},
+		)
+	}
+	if i < 0 {
+		i = g.lowestScore(w, seed, salt, func(*navidrome.Track) float64 { return 1 })
 	}
 	if i < 0 {
 		return navidrome.Track{}, false
@@ -165,20 +179,22 @@ func (g *Generator) pick(w Weights, seedID string, excluded map[string]bool, slo
 // is divided by its weight: the lowest wins with probability weight/total. A
 // running total over the library would do the same draw, but changing one
 // track's weight would then shift every track after it, so a fixed random value
-// would land on an unrelated song.
+// would land on an unrelated song. scale multiplies each track's weight, and 0
+// rules the track out.
 func (g *Generator) lowestScore(
 	w Weights,
 	seed *navidrome.Track,
 	salt uint64,
-	eligible func(*navidrome.Track) bool,
+	scale func(*navidrome.Track) float64,
 ) int {
 	best, bestScore := -1, math.Inf(1)
 	for i := range g.songs {
 		s := &g.songs[i]
-		if !eligible(s) {
+		weight := scale(s)
+		if weight <= 0 {
 			continue
 		}
-		weight := trackWeight(w, g.averagePlays, seed, s)
+		weight *= trackWeight(w, g.averagePlays, seed, s)
 		if weight <= 0 {
 			continue
 		}
@@ -192,6 +208,16 @@ func (g *Generator) lowestScore(
 func (g *Generator) cooling(id string, now time.Time) bool {
 	at, ok := g.played[id]
 	return ok && now.Sub(at) < cooldown
+}
+
+// cooled is the share of its cooldown the track has served: 0 when it has just
+// played, 1 once it is pickable again.
+func (g *Generator) cooled(id string, now time.Time) float64 {
+	at, ok := g.played[id]
+	if !ok {
+		return 1
+	}
+	return min(max(float64(now.Sub(at))/float64(cooldown), 0), 1)
 }
 
 // seedCooldown ignores a future time: kept, it would cool the track until long
