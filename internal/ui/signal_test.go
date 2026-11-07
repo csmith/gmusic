@@ -71,8 +71,19 @@ func TestSecondSignalExitsWhileShutdownIsStuck(t *testing.T) {
 	a, _ := newSignalApp(t)
 	// Holding the save lock wedges teardown at its final flush.
 	a.saveMu.Lock()
-	t.Cleanup(a.saveMu.Unlock)
 	sigs, exits := watchSignals(a)
+	t.Cleanup(
+		func() {
+			// Let the wedged shutdown finish its flush before TempDir cleanup
+			// removes the config directory under it.
+			a.saveMu.Unlock()
+			select {
+			case <-exits:
+			case <-time.After(5 * time.Second):
+				t.Error("stuck shutdown did not finish once unblocked")
+			}
+		},
+	)
 
 	sigs <- syscall.SIGINT
 	select {
