@@ -185,7 +185,9 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   form appearing (they don't return when it's dismissed). Gio's hit testing passes
   through areas without a handler, so the backdrop's click handler and a tag on
   the panel are what keep pointer events from the browser beneath; the panel is
-  the backdrop's sibling, as a parent also gets its children's events. Global
+  the backdrop's sibling, as a parent also gets its children's events. Gio's
+  Tab traversal would likewise reach the browser, so while one is up Tab cycles
+  through the panel's own widgets and any focus outside them is dropped. Global
   shortcuts stand down while one is up
 - The mix (`internal/ui/mix.go`) is a synthetic sidebar row, not a playlist:
   `mixSelected` stands in for a selection and `playMix`, committed with the

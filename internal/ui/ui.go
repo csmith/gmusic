@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -670,6 +671,7 @@ func (a *App) handleEvents(gtx layout.Context) {
 	a.handleEditButtons(gtx)
 	a.handleBrowserEvents(gtx)
 	a.dropStaleOverlays()
+	a.handleOverlayFocus(gtx)
 }
 
 // handleEscapeKey closes whichever overlay is up, else the settings form
@@ -697,6 +699,55 @@ func (a *App) overlayOpen() bool {
 func (a *App) closeOverlay() {
 	a.closeSearch()
 	a.mixConfigOpen = false
+}
+
+// handleOverlayFocus cycles Tab within an open overlay's panel, as Gio's own
+// traversal would reach the browser beneath, and drops focus outside it.
+func (a *App) handleOverlayFocus(gtx layout.Context) {
+	if !a.overlayOpen() {
+		return
+	}
+	stops := a.overlayTabStops()
+	cur := slices.IndexFunc(stops, gtx.Focused)
+	if cur < 0 {
+		gtx.Execute(key.FocusCmd{})
+	}
+	for {
+		ev, ok := gtx.Event(key.Filter{Name: key.NameTab, Optional: key.ModShift})
+		if !ok {
+			return
+		}
+		e, ok := ev.(key.Event)
+		if !ok || e.State != key.Press || len(stops) == 0 {
+			continue
+		}
+		back := e.Modifiers.Contain(key.ModShift)
+		switch {
+		case cur < 0 && back:
+			cur = len(stops) - 1
+		case cur < 0:
+			cur = 0
+		case back:
+			cur = (cur + len(stops) - 1) % len(stops)
+		default:
+			cur = (cur + 1) % len(stops)
+		}
+		gtx.Execute(key.FocusCmd{Tag: stops[cur]})
+	}
+}
+
+// overlayTabStops lists the open panel's focusable widgets in Tab order,
+// leaving out search results the list didn't lay out last frame.
+func (a *App) overlayTabStops() []event.Tag {
+	if !a.searchOpen {
+		return nil
+	}
+	stops := []event.Tag{&a.w.searchEd}
+	pos := a.w.searchList.Position
+	for i := pos.First; i < pos.First+pos.Count && i < len(a.w.searchPlayBtns); i++ {
+		stops = append(stops, &a.w.searchPlayBtns[i], &a.w.searchQueueBtns[i])
+	}
+	return stops
 }
 
 // dropStaleOverlays closes an overlay once what it was opened over has gone,

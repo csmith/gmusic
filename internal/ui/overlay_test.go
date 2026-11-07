@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"gioui.org/f32"
+	"gioui.org/io/event"
+	"gioui.org/io/input"
 	"gioui.org/io/key"
 	"gioui.org/io/pointer"
 	"gioui.org/op"
@@ -16,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"chameth.com/gmusic/internal/config"
+	"chameth.com/gmusic/internal/navidrome"
 )
 
 // overlayHarness drives an online app with the mix selected and playing through
@@ -470,6 +473,107 @@ func TestOverlaysSurviveTinyWindows(t *testing.T) {
 				for _, sz := range []image.Point{{X: 700, Y: 300}, {X: 300, Y: 160}, {X: 40, Y: 40}} {
 					assert.Equal(t, sz, frameApp(h.a, sz.X, sz.Y).Size)
 				}
+			},
+		)
+	}
+}
+
+// tab presses Tab the way the window does: a system event that, unless the app
+// claims it, moves focus with Gio's own traversal.
+func (h *overlayHarness) tab(back bool) {
+	var mod key.Modifiers
+	dir := key.FocusForward
+	if back {
+		mod, dir = key.ModShift, key.FocusBackward
+	}
+	h.r.WakeupTime() // a redraw the window would already have made
+	h.r.Queue(input.SystemEvent{Event: key.Event{Name: key.NameTab, Modifiers: mod, State: key.Press}})
+	if _, handled := h.r.WakeupTime(); !handled {
+		h.r.MoveFocus(dir)
+	}
+	h.frame()
+}
+
+func (h *overlayHarness) focused(tags []event.Tag) (event.Tag, bool) {
+	for _, tag := range tags {
+		if h.r.Source().Focused(tag) {
+			return tag, true
+		}
+	}
+	return nil, false
+}
+
+func TestTabStaysInTheSearchPanel(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		h := newOverlayHarness(t)
+		h.key("K", key.ModCtrl)
+		h.a.update(func(s *state) { s.searchResults = []navidrome.Track{{ID: "r1"}, {ID: "r2"}} })
+		h.frame()
+		h.frame()
+		stops := []event.Tag{
+			&h.a.w.searchEd,
+			&h.a.w.searchPlayBtns[0], &h.a.w.searchQueueBtns[0],
+			&h.a.w.searchPlayBtns[1], &h.a.w.searchQueueBtns[1],
+		}
+		_, ok := h.focused(stops[:1])
+		require.True(t, ok, "opening search focuses its field")
+
+		visited := map[event.Tag]bool{}
+		for range 2 * len(stops) {
+			h.tab(back)
+			tag, ok := h.focused(stops)
+			require.True(t, ok, "Tab left the search panel (back=%v)", back)
+			visited[tag] = true
+		}
+		assert.Len(t, visited, len(stops), "Tab must reach every stop in the panel (back=%v)", back)
+	}
+}
+
+func TestTabFocusesNothingBeneathTheMixConfig(t *testing.T) {
+	h := newOverlayHarness(t)
+	h.openMixConfig()
+	for _, back := range []bool{false, true} {
+		for range 10 {
+			h.tab(back)
+			assert.True(t, h.r.Source().Focused(nil), "Tab focused something beneath the overlay")
+		}
+	}
+}
+
+func TestOverlayDropsFocusFromTheBrowser(t *testing.T) {
+	for _, kind := range overlayKinds {
+		t.Run(
+			kind.name,
+			func(t *testing.T) {
+				h := newOverlayHarness(t)
+				h.r.Source().Execute(key.FocusCmd{Tag: &h.a.w.settingsBtn})
+				h.frame()
+				require.True(t, h.r.Source().Focused(&h.a.w.settingsBtn))
+
+				kind.open(h)
+				h.key(key.NameReturn, 0)
+				h.pressSpace()
+				h.frame()
+				assert.False(t, h.r.Source().Focused(&h.a.w.settingsBtn))
+				assert.False(t, h.a.showForm(), "a key press reached the settings button")
+			},
+		)
+	}
+}
+
+func TestTabReachesTheBrowserOnceAnOverlayCloses(t *testing.T) {
+	for _, kind := range overlayKinds {
+		t.Run(
+			kind.name,
+			func(t *testing.T) {
+				h := newOverlayHarness(t)
+				kind.open(h)
+				h.key(key.NameEscape, 0)
+				h.frame()
+				h.r.Source().Execute(key.FocusCmd{})
+				h.frame()
+				h.tab(false)
+				assert.False(t, h.r.Source().Focused(nil), "Tab must move focus again")
 			},
 		)
 	}
