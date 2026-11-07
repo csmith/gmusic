@@ -10,6 +10,11 @@ import (
 	"strconv"
 	"time"
 
+	"gioui.org/io/event"
+	"gioui.org/io/key"
+	"gioui.org/io/pointer"
+	"gioui.org/layout"
+
 	"chameth.com/gmusic/internal/mix"
 	"chameth.com/gmusic/internal/navidrome"
 	"chameth.com/gmusic/internal/player"
@@ -30,6 +35,9 @@ const (
 	// The bottom of each weight slider is a dead zone meaning "excluded"; the
 	// rest is a log scale from 0.1 to 10, with neutral (1) in the middle.
 	mixSliderOffZone = 0.04
+	// An arrow key moves a slider by a twelfth of a decade, on a grid that
+	// lands exactly on Off, neutral and both ends.
+	mixSliderStep = mixSliderOffZone
 )
 
 // mixSlider is one adjustable weight in the mix config overlay.
@@ -448,6 +456,51 @@ func (a *App) openMixConfig() {
 	}
 }
 
+// handleMixSlider applies drags and, while the slider has focus, arrow keys.
+// A press focuses the slider, so the keys act on the one last touched.
+func (a *App) handleMixSlider(gtx layout.Context, i int) {
+	f := &a.w.mixSliders[i]
+	changed := f.Update(gtx)
+	for {
+		ev, ok := gtx.Event(
+			key.FocusFilter{Target: f},
+			key.Filter{Focus: f, Name: key.NameLeftArrow},
+			key.Filter{Focus: f, Name: key.NameRightArrow},
+			key.Filter{Focus: f, Name: key.NameDownArrow},
+			key.Filter{Focus: f, Name: key.NameUpArrow},
+			pointer.Filter{Target: f, Kinds: pointer.Press},
+		)
+		if !ok {
+			break
+		}
+		switch e := ev.(type) {
+		case pointer.Event:
+			gtx.Execute(key.FocusCmd{Tag: f})
+		case key.Event:
+			if e.State != key.Press {
+				continue
+			}
+			step := 1
+			if e.Name == key.NameLeftArrow || e.Name == key.NameDownArrow {
+				step = -1
+			}
+			f.Value = stepSlider(f.Value, step)
+			changed = true
+		}
+	}
+	if changed {
+		a.applyMixWeight(i, sliderToWeight(f.Value))
+	}
+}
+
+func (a *App) mixSliderTags() []event.Tag {
+	tags := make([]event.Tag, len(a.w.mixSliders))
+	for i := range a.w.mixSliders {
+		tags[i] = &a.w.mixSliders[i]
+	}
+	return tags
+}
+
 // applyMixWeight records a slider change. Called on the frame goroutine.
 func (a *App) applyMixWeight(i int, value float64) {
 	a.mu.Lock()
@@ -515,6 +568,18 @@ func sliderToWeight(pos float32) float64 {
 		64,
 	)
 	return rounded
+}
+
+// stepSlider moves pos by steps grid points, from the grid point nearest it,
+// so a value left between points by a drag still moves the way it was pushed.
+func stepSlider(pos float32, steps int) float32 {
+	last := int(math.Round(1 / mixSliderStep))
+	return float32(
+		min(
+			max(int(math.Round(float64(pos/mixSliderStep)))+steps, 0),
+			last,
+		),
+	) / float32(last)
 }
 
 func weightLabel(v float64) string {

@@ -210,9 +210,10 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   newer time wins, and missing, unreadable or future values are ignored. Resume
   records only that a mix was playing (`Resume.Mix`): startup reselects the row
   and cues nothing. The weight sliders live in the mix config overlay, which
-  also closes if the mix stops being selected; their
-  events are drained every frame, and a move settles on its own timer, so closing
-  it mid-debounce loses nothing. While a live mix plays, the view lists the last
+  also closes if the mix stops being selected. Each slider is a Tab stop
+  (focused on press too) that the arrow keys step on a grid through Off and
+  neutral. Their events are drained every frame, and a move settles on its own
+  timer, so closing it mid-debounce loses nothing. While a live mix plays, the view lists the last
   few tracks, the current one and the generated tail, derived from the player
   state on each frame (`newMixQueue`). They use the playlist's track table: rows resolve
   through `metaByID`, so edits need no row bookkeeping, and clicks act on the

@@ -10,6 +10,7 @@ import (
 	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
+	"gioui.org/op"
 	"gioui.org/op/clip"
 	"gioui.org/op/paint"
 	"gioui.org/text"
@@ -841,9 +842,7 @@ func (a *App) layoutMixSlider(gtx layout.Context, i int) layout.Dimensions {
 			func(gtx layout.Context) layout.Dimensions {
 				h := gtx.Dp(26)
 				gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
-				slider := material.Slider(a.theme, &a.w.mixSliders[i])
-				slider.Color = a.cols.accent
-				return slider.Layout(gtx)
+				return a.layoutFocusableSlider(gtx, &a.w.mixSliders[i])
 			},
 		),
 		layout.Rigid(
@@ -858,6 +857,24 @@ func (a *App) layoutMixSlider(gtx layout.Context, i int) layout.Dimensions {
 			),
 		),
 	)
+}
+
+// layoutFocusableSlider registers the slider as a focus target over its whole
+// area and lights it while it has focus.
+func (a *App) layoutFocusableSlider(gtx layout.Context, f *widget.Float) layout.Dimensions {
+	slider := material.Slider(a.theme, f)
+	slider.Color = a.cols.accent
+	macro := op.Record(gtx.Ops)
+	dims := slider.Layout(gtx)
+	call := macro.Stop()
+	area := image.Rectangle{Max: dims.Size}
+	defer clip.Rect(area).Push(gtx.Ops).Pop()
+	event.Op(gtx.Ops, f)
+	if gtx.Focused(f) {
+		paint.FillShape(gtx.Ops, a.cols.selectedBg, clip.UniformRRect(area, gtx.Dp(4)).Op(gtx.Ops))
+	}
+	call.Add(gtx.Ops)
+	return dims
 }
 
 func (a *App) layoutTracks(gtx layout.Context) layout.Dimensions {

@@ -530,15 +530,66 @@ func TestTabStaysInTheSearchPanel(t *testing.T) {
 	}
 }
 
-func TestTabFocusesNothingBeneathTheMixConfig(t *testing.T) {
+func TestTabStaysInTheMixConfig(t *testing.T) {
+	for _, back := range []bool{false, true} {
+		h := newOverlayHarness(t)
+		h.openMixConfig()
+		stops := h.a.mixSliderTags()
+		visited := map[event.Tag]bool{}
+		for range 2 * len(stops) {
+			h.tab(back)
+			tag, ok := h.focused(stops)
+			require.True(t, ok, "Tab left the mix config (back=%v)", back)
+			visited[tag] = true
+		}
+		assert.Len(t, visited, len(stops), "Tab must reach every slider (back=%v)", back)
+	}
+}
+
+func TestArrowKeysAdjustTheFocusedSlider(t *testing.T) {
+	h := newOverlayHarness(t)
+	h.a.update(func(s *state) { s.mixWeights.Starred, s.mixWeights.Rated[4] = 1, 1 })
+	h.a.w.mixSliders[0].Value = weightToSlider(1)
+	h.a.w.mixSliders[1].Value = weightToSlider(1)
+	h.openMixConfig()
+	h.tab(false)
+	require.True(t, h.r.Source().Focused(&h.a.w.mixSliders[0]))
+
+	h.key(key.NameRightArrow, 0)
+	h.key(key.NameUpArrow, 0)
+	up := h.starredWeight()
+	assert.Greater(t, up, 1.0, "Right and Up raise the weight")
+	assert.InDelta(t, sliderToWeight(h.a.w.mixSliders[0].Value), up, 1e-9)
+
+	for range 3 {
+		h.key(key.NameLeftArrow, 0)
+	}
+	h.key(key.NameDownArrow, 0)
+	down := h.starredWeight()
+	assert.Less(t, down, 1.0, "Left and Down lower the weight")
+	h.a.mu.Lock()
+	assert.InDelta(t, 1, h.a.st.mixWeights.Rated[4], 0, "only the focused slider moves")
+	h.a.mu.Unlock()
+
+	waitFor(
+		t,
+		"the weight to settle and persist",
+		func() bool {
+			cfg, err := config.Load(h.cfgPath)
+			return err == nil && cfg.Mix != nil && cfg.Mix.Starred == down
+		},
+	)
+}
+
+func TestPressingASliderFocusesIt(t *testing.T) {
 	h := newOverlayHarness(t)
 	h.openMixConfig()
-	for _, back := range []bool{false, true} {
-		for range 10 {
-			h.tab(back)
-			assert.True(t, h.r.Source().Focused(nil), "Tab focused something beneath the overlay")
-		}
-	}
+	h.release(h.locateFirstSlider())
+	require.True(t, h.r.Source().Focused(&h.a.w.mixSliders[0]))
+
+	before := h.a.w.mixSliders[0].Value
+	h.key(key.NameRightArrow, 0)
+	assert.Greater(t, h.a.w.mixSliders[0].Value, before, "the keys act on the slider last pressed")
 }
 
 func TestOverlayDropsFocusFromTheBrowser(t *testing.T) {

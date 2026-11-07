@@ -770,6 +770,9 @@ func (a *App) revealSearchStop(tag event.Tag) {
 
 // overlayTabStops lists the open panel's focusable widgets in Tab order.
 func (a *App) overlayTabStops() []event.Tag {
+	if a.mixConfigOpen {
+		return a.mixSliderTags()
+	}
 	if !a.searchOpen {
 		return nil
 	}
@@ -897,9 +900,7 @@ func (a *App) handleBrowserEvents(gtx layout.Context) {
 		a.selectMix()
 	}
 	for i := range a.w.mixSliders {
-		if a.w.mixSliders[i].Update(gtx) {
-			a.applyMixWeight(i, sliderToWeight(a.w.mixSliders[i].Value))
-		}
+		a.handleMixSlider(gtx, i)
 	}
 	for i := range a.w.plRows {
 		if a.w.plRows[i].Clicked(gtx) {
