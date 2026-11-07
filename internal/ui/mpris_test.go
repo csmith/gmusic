@@ -186,9 +186,11 @@ func TestMediaPlayActionMatrix(t *testing.T) {
 			player.State{PlayNextPos: -1, PlayNextPlayed: map[int][]player.Track{0: {{ID: "x"}}}},
 			mediaPlaySelected,
 		},
-		// Unreachable in practice (Paused implies a loaded track), but the
-		// safe answer is a no-op, never a replay.
-		{"paused without queue", player.State{Playing: true, Paused: true}, mediaPlayNoop},
+		{
+			"paused queued-only run",
+			player.State{PlayNext: []player.Track{{ID: "x"}}, PlayNextActive: true, Playing: true, Paused: true},
+			mediaPlayResume,
+		},
 	}
 	for _, tc := range cases {
 		assert.Equal(t, tc.want, mediaPlayActionFor(tc.ps), "%s: action", tc.name)
@@ -287,6 +289,28 @@ func TestMediaPauseAndResumeUseSetPaused(t *testing.T) {
 		reflect.ValueOf(mediaPauseOp).Pointer(),
 		reflect.ValueOf(last.op).Pointer(),
 		"playpause while playing did not use the definite SetPaused(true) op",
+	)
+}
+
+func TestMediaPlayPauseResumesPausedQueuedOnlyRun(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	adapt := &mediaAdapter{app: a}
+	commands := sinkCommands(adapt)
+	setPS(
+		a,
+		true,
+		player.State{PlayNext: []player.Track{{ID: "x"}}, PlayNextActive: true, Playing: true, Paused: true},
+	)
+
+	require.NoError(t, adapt.PlayPause(t.Context()), "PlayPause on a paused queued-only run")
+	cmds := commands()
+	require.Len(t, cmds, 1, "commands = %v", cmdNames(cmds))
+	assert.Equal(t, "play", cmds[0].name, "PlayPause on a paused queued-only run")
+	assert.Equal(
+		t,
+		reflect.ValueOf(mediaResumeOp).Pointer(),
+		reflect.ValueOf(cmds[0].op).Pointer(),
+		"PlayPause on a paused queued-only run did not resume",
 	)
 }
 

@@ -89,7 +89,7 @@ const (
 // Pure so the whole decision matrix is testable without a player.
 func mediaPlayActionFor(ps player.State) mediaPlayAction {
 	switch {
-	case len(ps.Queue) > 0 && ps.Paused:
+	case ps.Paused:
 		return mediaPlayResume
 	case ps.Playing || ps.Loading:
 		return mediaPlayNoop
