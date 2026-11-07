@@ -264,7 +264,7 @@ func TestOnlyOneOverlayAtATime(t *testing.T) {
 	assert.False(t, h.a.mixConfigOpen, "the mix config opened over search")
 }
 
-func TestMixConfigDoesNotLinger(t *testing.T) {
+func TestOverlaysCloseWhenTheFormShows(t *testing.T) {
 	cases := []struct {
 		name  string
 		leave func(*App)
@@ -288,27 +288,56 @@ func TestMixConfigDoesNotLinger(t *testing.T) {
 			leave: func(a *App) { a.update(func(s *state) { s.conn = connForm }) },
 			back:  func(a *App) { a.update(func(s *state) { s.conn = connOnline }) },
 		},
-		{
-			name:  "mix deselected",
-			leave: func(a *App) { a.update(func(s *state) { s.mixSelected = false }) },
-			back:  func(a *App) { a.update(func(s *state) { s.mixSelected = true }) },
-		},
 	}
-	for _, tc := range cases {
+	for _, kind := range overlayKinds {
+		for _, tc := range cases {
+			t.Run(
+				kind.name+"/"+tc.name,
+				func(t *testing.T) {
+					h := newOverlayHarness(t)
+					kind.open(h)
+					require.True(t, kind.isOpen(h.a))
+					tc.leave(h.a)
+					h.frame()
+					assert.False(t, kind.isOpen(h.a))
+					tc.back(h.a)
+					h.frame()
+					assert.False(t, kind.isOpen(h.a), "the overlay came back")
+				},
+			)
+		}
+	}
+}
+
+func TestEscapeClosesSettingsOpenedOverAnOverlay(t *testing.T) {
+	for _, kind := range overlayKinds {
 		t.Run(
-			tc.name,
+			kind.name,
 			func(t *testing.T) {
 				h := newOverlayHarness(t)
-				h.openMixConfig()
-				tc.leave(h.a)
+				kind.open(h)
+				h.a.mu.Lock()
+				h.a.settingsOpen = true
+				h.a.mu.Unlock()
 				h.frame()
-				assert.False(t, h.a.mixConfigOpen)
-				tc.back(h.a)
-				h.frame()
-				assert.False(t, h.a.mixConfigOpen, "the overlay came back")
+
+				h.key(key.NameEscape, 0)
+				assert.False(t, h.a.showForm(), "Escape must close the settings form")
+				assert.False(t, kind.isOpen(h.a))
 			},
 		)
 	}
+}
+
+func TestMixConfigClosesWhenTheMixIsDeselected(t *testing.T) {
+	h := newOverlayHarness(t)
+	h.openMixConfig()
+	h.a.update(func(s *state) { s.mixSelected = false })
+	h.frame()
+	assert.False(t, h.a.mixConfigOpen)
+	h.a.update(func(s *state) { s.mixSelected = true })
+	h.frame()
+	assert.False(t, h.a.mixConfigOpen, "the overlay came back")
 }
 
 func TestMixSlidersOnlyInTheOverlay(t *testing.T) {

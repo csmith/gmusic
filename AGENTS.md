@@ -181,7 +181,8 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   (search results about to play or queue) merge into the metadata index
   without overwriting entries the session already knows
 - Overlays are modal, one at a time, and share `layoutOverlay`/`layoutDialog`:
-  Escape or a click on the dim backdrop closes them. Gio's hit testing passes
+  Escape or a click on the dim backdrop closes them, as does the connection
+  form appearing (they don't return when it's dismissed). Gio's hit testing passes
   through areas without a handler, so the backdrop's click handler and a tag on
   the panel are what keep pointer events from the browser beneath; the panel is
   the backdrop's sibling, as a parent also gets its children's events. Global
@@ -207,7 +208,7 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   newer time wins, and missing, unreadable or future values are ignored. Resume
   records only that a mix was playing (`Resume.Mix`): startup reselects the row
   and cues nothing. The weight sliders live in the mix config overlay, which
-  closes if the settings form appears or the mix stops being selected; their
+  also closes if the mix stops being selected; their
   events are drained every frame, and a move settles on its own timer, so closing
   it mid-debounce loses nothing. While a live mix plays, the view lists the last
   few tracks, the current one and the generated tail, derived from the player

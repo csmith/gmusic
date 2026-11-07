@@ -669,7 +669,7 @@ func (a *App) handleEvents(gtx layout.Context) {
 	a.handleButtons(gtx)
 	a.handleEditButtons(gtx)
 	a.handleBrowserEvents(gtx)
-	a.dropStaleMixConfig()
+	a.dropStaleOverlays()
 }
 
 // handleEscapeKey closes whichever overlay is up, else the settings form
@@ -697,6 +697,16 @@ func (a *App) overlayOpen() bool {
 func (a *App) closeOverlay() {
 	a.closeSearch()
 	a.mixConfigOpen = false
+}
+
+// dropStaleOverlays closes an overlay once what it was opened over has gone,
+// so it doesn't reappear when the settings form is dismissed.
+func (a *App) dropStaleOverlays() {
+	if a.showForm() {
+		a.closeOverlay()
+	} else if !a.snap.mixSelected {
+		a.mixConfigOpen = false
+	}
 }
 
 func (a *App) handleFormEditors(gtx layout.Context) {

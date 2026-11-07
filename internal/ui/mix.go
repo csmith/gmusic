@@ -448,14 +448,6 @@ func (a *App) openMixConfig() {
 	}
 }
 
-// dropStaleMixConfig closes the overlay once what it was opened over has gone,
-// so it doesn't reappear when the settings form is dismissed.
-func (a *App) dropStaleMixConfig() {
-	if a.mixConfigOpen && (a.showForm() || !a.snap.mixSelected) {
-		a.mixConfigOpen = false
-	}
-}
-
 // applyMixWeight records a slider change. Called on the frame goroutine.
 func (a *App) applyMixWeight(i int, value float64) {
 	a.mu.Lock()
