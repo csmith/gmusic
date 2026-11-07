@@ -493,7 +493,7 @@ func (a *App) Raise() {
 // the process' main thread; the window loop itself runs on this goroutine.
 func (a *App) Run() {
 	sigs := make(chan os.Signal, 2)
-	signal.Notify(sigs, shutdownSignals()...)
+	signal.Notify(sigs, shutdownSignals(signal.Ignored)...)
 	go a.exitOnSignal(sigs, os.Exit)
 	go func() {
 		w := &app.Window{}
@@ -522,9 +522,9 @@ func (a *App) Run() {
 
 // shutdownSignals lists the signals to shut down on. SIGHUP is left out when
 // already ignored, because notifying for it would undo nohup.
-func shutdownSignals() []os.Signal {
+func shutdownSignals(ignored func(os.Signal) bool) []os.Signal {
 	sigs := []os.Signal{syscall.SIGTERM, syscall.SIGINT}
-	if !signal.Ignored(syscall.SIGHUP) {
+	if !ignored(syscall.SIGHUP) {
 		sigs = append(sigs, syscall.SIGHUP)
 	}
 	return sigs

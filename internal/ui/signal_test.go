@@ -2,7 +2,6 @@ package ui
 
 import (
 	"os"
-	"os/signal"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -55,14 +54,13 @@ func TestSignalFlushesConfigThenExits(t *testing.T) {
 }
 
 func TestShutdownSignalsIncludeHangup(t *testing.T) {
-	assert.Contains(t, shutdownSignals(), syscall.SIGHUP)
+	sigs := shutdownSignals(func(os.Signal) bool { return false })
+
+	assert.Contains(t, sigs, syscall.SIGHUP)
 }
 
 func TestShutdownSignalsLeaveIgnoredHangupAlone(t *testing.T) {
-	signal.Ignore(syscall.SIGHUP)
-	t.Cleanup(func() { signal.Reset(syscall.SIGHUP) })
-
-	sigs := shutdownSignals()
+	sigs := shutdownSignals(func(sig os.Signal) bool { return sig == syscall.SIGHUP })
 
 	assert.NotContains(t, sigs, syscall.SIGHUP)
 	assert.Contains(t, sigs, syscall.SIGTERM)
