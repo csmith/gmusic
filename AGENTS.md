@@ -185,13 +185,27 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   form appearing (they don't return when it's dismissed). Gio's hit testing passes
   through areas without a handler, so the backdrop's click handler and a tag on
   the panel are what keep pointer events from the browser beneath; the panel is
-  the backdrop's sibling, as a parent also gets its children's events. Gio's
-  Tab traversal would likewise reach the browser, so while one is up Tab cycles
-  through the panel's own widgets and any focus outside them is dropped. Tab
-  scrolls the panel to the stop it focuses, and carries on from the last one
-  when scrolling has dropped focus (Gio drops it from widgets a frame doesn't
-  lay out). Focused buttons, fields and sliders take the selection tint. Global
-  shortcuts stand down while one is up
+  the backdrop's sibling, as a parent also gets its children's events. While
+  one is up Tab cycles through the panel's own widgets and any focus outside
+  them is dropped. Global shortcuts stand down while one is up, so Space
+  activates the focused button there
+- Keyboard focus (`internal/ui/focus.go`): Tab is claimed in the browser and
+  overlays, never left to Gio's traversal, which walks every clickable in paint
+  order and only reaches list rows that happen to be laid out. The browser's
+  order is fixed in `browserTabOrder`, filtered to the stops the last frame
+  laid out enabled (`markStop`); the sidebar list and the track table (the
+  mix's too) are one stop each, entered at the selected playlist and at the
+  row last focused (else the playing row), with arrows, Page Up/Down and
+  Home/End moving between rows and across a row's controls. Table focus
+  follows its track by ID when rows shift (the mix advancing) or are rebuilt
+  (their count changed), as Gio drops focus from a dead widget. Moving
+  focus scrolls its target into view first, and Tab carries on from the last
+  stop when scrolling has dropped focus (Gio drops it from widgets a frame
+  doesn't lay out). The form keeps Gio's traversal and focuses its first empty
+  field when it appears; closing an overlay or the settings form returns focus
+  to where it was in the browser. Focused rows and text buttons take an accent
+  ring, small controls, fields and sliders the selection tint. Space stays
+  play/pause in the browser even over a focused button; Enter activates it
 - The mix (`internal/ui/mix.go`) is a synthetic sidebar row, not a playlist:
   `mixSelected` stands in for a selection and `playMix`, committed with the
   programme handovers under `handoverMu`, marks the queue as extendable. Each

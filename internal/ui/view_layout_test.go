@@ -240,16 +240,19 @@ func TestFillRowListElementSize(t *testing.T) {
 		Min: image.Point{},
 		Max: image.Pt(836, layoutListInf), // tracks area width, list main axis
 	}
-	d := fillRow(
-		gtx,
-		a.cols.selectedBg,
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Dimensions{Size: image.Pt(500, 40)}
-		},
-	)
+	for _, focused := range []bool{false, true} {
+		d := a.fillRow(
+			gtx,
+			a.cols.selectedBg,
+			focused,
+			func(gtx layout.Context) layout.Dimensions {
+				return layout.Dimensions{Size: image.Pt(500, 40)}
+			},
+		)
 
-	assert.Equal(t, 40, d.Size.Y, "fillRow height must be the content height")
-	assert.Equal(t, 836, d.Size.X, "fillRow width must be the full offered width")
+		assert.Equal(t, 40, d.Size.Y, "fillRow height must be the content height (focused=%v)", focused)
+		assert.Equal(t, 836, d.Size.X, "fillRow width must be the full offered width (focused=%v)", focused)
+	}
 }
 
 func TestRootFrameStatesRender(t *testing.T) {

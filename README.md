@@ -34,8 +34,12 @@ browse your playlists and play them through local mpv playback in a single
 - Transport bar: previous / play-pause / next, position and duration, the
   current track's loved heart and star rating as reported by the server
   (both editable as full-size hover-lit buttons), and a volume slider that
-  is debounced to mpv and persisted. Space toggles play/pause while browsing
-  (without interfering with text entry in settings)
+  is debounced to mpv and persisted
+- Keyboard: Tab moves between the sidebar, the track table and the
+  controls, each list counting as one stop; the arrow keys (with Page Up/Down
+  and Home/End) move within a list and across a track's heart, stars and
+  queue action, and adjust the focused volume slider. Enter activates what
+  has focus, and Space toggles play/pause while browsing
 - Connection form on first run (and via the settings cog beside the
   playlist refresh): server URL, username and a masked password;
   credentials are only written to the private config file after the server

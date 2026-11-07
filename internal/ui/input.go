@@ -21,10 +21,14 @@ const wheelNotchUnits = 10
 // has no state: ScrollBy keeps the list position normalized.
 type tableScrollState struct{}
 
-// handleSpaceKey toggles play/pause on Space. The filter is global, so the
-// guards keep it from firing while text is entered or an overlay is up; typed
+// handleSpaceKey toggles play/pause on Space in the browser, even over a
+// focused button (Enter activates those). The key is left alone while the form
+// or an overlay is up, so Space activates their focused buttons; typed
 // characters reach editors through the separate edit-event path.
 func (a *App) handleSpaceKey(gtx layout.Context) {
+	if a.showForm() || a.overlayOpen() {
+		return
+	}
 	for {
 		ev, ok := gtx.Event(key.Filter{Name: key.NameSpace})
 		if !ok {
@@ -34,7 +38,7 @@ func (a *App) handleSpaceKey(gtx layout.Context) {
 		if !ok || e.State != key.Press {
 			continue
 		}
-		if a.showForm() || a.overlayOpen() || a.textEntryFocused(gtx) || !a.spaceMayToggle() {
+		if a.textEntryFocused(gtx) || !a.spaceMayToggle() {
 			continue
 		}
 		a.transportPlayPause()

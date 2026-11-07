@@ -11,8 +11,6 @@ import (
 	"time"
 
 	"gioui.org/io/event"
-	"gioui.org/io/key"
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 
 	"chameth.com/gmusic/internal/mix"
@@ -450,45 +448,16 @@ func (a *App) planRefillLocked(ps player.State) mixRefillPlan {
 
 // The mix config overlay's state is frame-goroutine-only. Its sliders keep their
 // values while it's closed, and a pending weight change settles on its own timer.
-func (a *App) openMixConfig() {
-	if !a.searchOpen {
+func (a *App) openMixConfig(gtx layout.Context) {
+	if !a.searchOpen && !a.mixConfigOpen {
+		a.rememberFocus(gtx)
 		a.mixConfigOpen = true
 	}
 }
 
-// handleMixSlider applies drags and, while the slider has focus, arrow keys.
-// A press focuses the slider, so the keys act on the one last touched.
 func (a *App) handleMixSlider(gtx layout.Context, i int) {
 	f := &a.w.mixSliders[i]
-	changed := f.Update(gtx)
-	for {
-		ev, ok := gtx.Event(
-			key.FocusFilter{Target: f},
-			key.Filter{Focus: f, Name: key.NameLeftArrow},
-			key.Filter{Focus: f, Name: key.NameRightArrow},
-			key.Filter{Focus: f, Name: key.NameDownArrow},
-			key.Filter{Focus: f, Name: key.NameUpArrow},
-			pointer.Filter{Target: f, Kinds: pointer.Press},
-		)
-		if !ok {
-			break
-		}
-		switch e := ev.(type) {
-		case pointer.Event:
-			gtx.Execute(key.FocusCmd{Tag: f})
-		case key.Event:
-			if e.State != key.Press {
-				continue
-			}
-			step := 1
-			if e.Name == key.NameLeftArrow || e.Name == key.NameDownArrow {
-				step = -1
-			}
-			f.Value = stepSlider(f.Value, step)
-			changed = true
-		}
-	}
-	if changed {
+	if updateFocusableSlider(gtx, f, mixSliderStep) {
 		a.applyMixWeight(i, sliderToWeight(f.Value))
 	}
 }
@@ -570,13 +539,14 @@ func sliderToWeight(pos float32) float64 {
 	return rounded
 }
 
-// stepSlider moves pos by steps grid points, from the grid point nearest it,
-// so a value left between points by a drag still moves the way it was pushed.
-func stepSlider(pos float32, steps int) float32 {
-	last := int(math.Round(1 / mixSliderStep))
+// stepSlider moves pos by steps points of a grid spaced grid apart, from the
+// point nearest it, so a value left between points by a drag still moves the
+// way it was pushed.
+func stepSlider(pos float32, steps int, grid float32) float32 {
+	last := int(math.Round(float64(1 / grid)))
 	return float32(
 		min(
-			max(int(math.Round(float64(pos/mixSliderStep)))+steps, 0),
+			max(int(math.Round(float64(pos/grid)))+steps, 0),
 			last,
 		),
 	) / float32(last)

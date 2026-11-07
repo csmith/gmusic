@@ -26,6 +26,7 @@ import (
 // dead connection) or the browser: sidebar + track table over a transport
 // bar.
 func (a *App) layoutRoot(gtx layout.Context) layout.Dimensions {
+	clear(a.w.shownStops)
 	if a.showForm() {
 		return a.layoutForm(gtx)
 	}
@@ -157,10 +158,7 @@ func (a *App) layoutFormBody(gtx layout.Context) layout.Dimensions {
 							if s.connecting {
 								gtx = gtx.Disabled()
 							}
-							btn := material.Button(a.theme, &a.w.connectBtn, "Connect")
-							btn.Background = a.cols.accent
-							btn.Color = a.cols.background
-							return btn.Layout(gtx)
+							return a.textButton(gtx, &a.w.connectBtn, "Connect", a.cols.accent, a.cols.background)
 						},
 					),
 					layout.Rigid(spacer(8)),
@@ -173,10 +171,7 @@ func (a *App) layoutFormBody(gtx layout.Context) layout.Dimensions {
 							if !s.settingsOpen {
 								return layout.Dimensions{}
 							}
-							btn := material.Button(a.theme, &a.w.cancelBtn, "Cancel")
-							btn.Background = color.NRGBA{}
-							btn.Color = a.cols.secondary
-							return btn.Layout(gtx)
+							return a.textButton(gtx, &a.w.cancelBtn, "Cancel", color.NRGBA{}, a.cols.secondary)
 						},
 					),
 					layout.Rigid(
@@ -206,25 +201,43 @@ func (a *App) labeledEditor(gtx layout.Context, ed *widget.Editor, label, hint s
 		),
 		layout.Rigid(
 			func(gtx layout.Context) layout.Dimensions {
-				return widget.Border{
-					Color:        a.cols.divider,
-					Width:        unit.Dp(1),
-					CornerRadius: unit.Dp(4),
-				}.Layout(
-					gtx,
-					func(gtx layout.Context) layout.Dimensions {
-						return layout.UniformInset(unit.Dp(8)).Layout(
-							gtx,
-							func(gtx layout.Context) layout.Dimensions {
-								e := material.Editor(a.theme, ed, hint)
-								e.Color = a.cols.primary
-								return e.Layout(gtx)
-							},
-						)
-					},
-				)
+				return a.borderedEditor(gtx, ed, hint)
 			},
 		),
+	)
+}
+
+// borderedEditor is a single-line editor in a rounded border, lit with the
+// selection tint while it has focus.
+func (a *App) borderedEditor(gtx layout.Context, ed *widget.Editor, hint string) layout.Dimensions {
+	return widget.Border{
+		Color:        a.cols.divider,
+		Width:        unit.Dp(1),
+		CornerRadius: unit.Dp(4),
+	}.Layout(
+		gtx,
+		func(gtx layout.Context) layout.Dimensions {
+			return layout.Background{}.Layout(
+				gtx,
+				func(gtx layout.Context) layout.Dimensions {
+					area := image.Rectangle{Max: gtx.Constraints.Min}
+					if gtx.Focused(ed) {
+						paint.FillShape(gtx.Ops, a.cols.selectedBg, clip.UniformRRect(area, gtx.Dp(4)).Op(gtx.Ops))
+					}
+					return layout.Dimensions{Size: area.Max}
+				},
+				func(gtx layout.Context) layout.Dimensions {
+					return layout.UniformInset(unit.Dp(8)).Layout(
+						gtx,
+						func(gtx layout.Context) layout.Dimensions {
+							e := material.Editor(a.theme, ed, hint)
+							e.Color = a.cols.primary
+							return e.Layout(gtx)
+						},
+					)
+				},
+			)
+		},
 	)
 }
 
@@ -547,6 +560,7 @@ func (a *App) layoutPlaylistRow(gtx layout.Context, i int, pl navidrome.Playlist
 }
 
 func (a *App) layoutMixRow(gtx layout.Context) layout.Dimensions {
+	a.markStop(gtx, &a.w.sidebarAt)
 	return a.layoutSidebarRow(gtx, &a.w.mixRow, a.snap.mixSelected, "Mix", a.mixSummary())
 }
 
@@ -580,9 +594,10 @@ func (a *App) layoutSidebarRow(
 	return cl.Layout(
 		gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			return fillRow(
+			return a.fillRow(
 				gtx,
 				bg,
+				gtx.Focused(cl),
 				func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(
 						gtx,
@@ -617,48 +632,21 @@ func (a *App) layoutSidebarRow(
 // layoutMix replaces the track table while the mix is selected: its Play and
 // config buttons and, while it plays, the tracks around the cursor.
 func (a *App) layoutMix(gtx layout.Context) layout.Dimensions {
-	return layout.Flex{Axis: layout.Vertical}.Layout(
-		gtx,
-		layout.Rigid(a.layoutMixHeader),
-		layout.Rigid(a.hDivider),
-		layout.Flexed(
-			1,
-			func(gtx layout.Context) layout.Dimensions {
-				return material.List(a.theme, &a.w.mixList).Layout(
-					gtx,
-					1,
-					func(gtx layout.Context, _ int) layout.Dimensions {
-						return a.layoutMixQueue(gtx)
-					},
-				)
-			},
-		),
-	)
-}
-
-func (a *App) layoutMixQueue(gtx layout.Context) layout.Dimensions {
-	n := len(a.snap.tracks)
-	if n == 0 {
-		return layout.Dimensions{}
-	}
-	children := make([]layout.FlexChild, 0, n+1)
-	children = append(children, layout.Rigid(a.layoutTableHeader))
-	for i := range n {
+	children := []layout.FlexChild{layout.Rigid(a.layoutMixHeader), layout.Rigid(a.hDivider)}
+	if n := len(a.snap.tracks); n > 0 {
 		children = append(
 			children,
-			layout.Rigid(
+			layout.Rigid(a.layoutTableHeader),
+			layout.Flexed(
+				1,
 				func(gtx layout.Context) layout.Dimensions {
-					return a.layoutTrackRow(gtx, i)
+					a.markStop(gtx, &a.w.tableAt)
+					return a.trackListStyle(&a.w.mixList).Layout(gtx, n, a.layoutTrackRow)
 				},
 			),
 		)
 	}
-	return layout.Inset{Bottom: unit.Dp(16)}.Layout(
-		gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
-		},
-	)
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx, children...)
 }
 
 func (a *App) layoutMixHeader(gtx layout.Context) layout.Dimensions {
@@ -715,10 +703,8 @@ func (a *App) layoutMixHeader(gtx layout.Context) layout.Dimensions {
 						if s.librarySongs == 0 || s.resolving {
 							gtx = gtx.Disabled()
 						}
-						btn := material.Button(a.theme, &a.w.playBtn, "Play")
-						btn.Background = a.cols.accent
-						btn.Color = a.cols.background
-						return btn.Layout(gtx)
+						a.markStop(gtx, &a.w.playBtn)
+						return a.textButton(gtx, &a.w.playBtn, "Play", a.cols.accent, a.cols.background)
 					},
 				),
 			)
@@ -973,10 +959,8 @@ func (a *App) layoutTracksHeader(gtx layout.Context) layout.Dimensions {
 						if len(s.tracks) == 0 || s.resolving {
 							gtx = gtx.Disabled()
 						}
-						btn := material.Button(a.theme, &a.w.playBtn, "Play")
-						btn.Background = a.cols.accent
-						btn.Color = a.cols.background
-						return btn.Layout(gtx)
+						a.markStop(gtx, &a.w.playBtn)
+						return a.textButton(gtx, &a.w.playBtn, "Play", a.cols.accent, a.cols.background)
 					},
 				),
 			)
@@ -1111,7 +1095,8 @@ func (a *App) layoutTableRows(gtx layout.Context) layout.Dimensions {
 			},
 		)
 	}
-	dims := a.trackListStyle().Layout(gtx, len(s.tracks), a.layoutTrackRow)
+	a.markStop(gtx, &a.w.tableAt)
+	dims := a.trackListStyle(&a.w.trackList).Layout(gtx, len(s.tracks), a.layoutTrackRow)
 	// Wheel scrolling: a scroll-only handler over the list's exact area,
 	// laid out after the list so it wins hit-testing. It consumes wheel
 	// events whole (see handleTableWheel), leaving the list's built-in
@@ -1127,8 +1112,8 @@ func (a *App) layoutTableRows(gtx layout.Context) layout.Dimensions {
 	return dims
 }
 
-func (a *App) trackListStyle() material.ListStyle {
-	list := material.List(a.theme, &a.w.trackList)
+func (a *App) trackListStyle(state *widget.List) material.ListStyle {
+	list := material.List(a.theme, state)
 	// Rows must have the same available width as the header. The shared
 	// right gutter accommodates the scrollbar without covering cell text.
 	list.AnchorStrategy = material.Overlay
@@ -1147,9 +1132,10 @@ func (a *App) layoutTrackRow(gtx layout.Context, i int) layout.Dimensions {
 	return cl.Layout(
 		gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			return fillRow(
+			return a.fillRow(
 				gtx,
 				bg,
+				gtx.Focused(cl),
 				func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(
 						gtx,
@@ -1504,13 +1490,11 @@ func (a *App) editControl(
 	sz := gtx.Dp(editTargetDp)
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = sz, sz
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = sz, sz
+	a.markStop(gtx, cl)
 	return cl.Layout(
 		gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			bg := color.NRGBA{}
-			if cl.Hovered() {
-				bg = a.cols.hoverBg
-			}
+			bg := a.controlBg(gtx, cl)
 			defer clip.UniformRRect(image.Rectangle{Max: image.Pt(sz, sz)}, gtx.Dp(5)).Push(gtx.Ops).Pop()
 			semantic.DescriptionOp(description).Add(gtx.Ops)
 			semantic.Button.Add(gtx.Ops)
@@ -1543,10 +1527,7 @@ func (a *App) tableEditControl(
 	return cl.Layout(
 		gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			bg := color.NRGBA{}
-			if cl.Hovered() {
-				bg = a.cols.hoverBg
-			}
+			bg := a.controlBg(gtx, cl)
 			defer clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(4)).Push(gtx.Ops).Pop()
 			semantic.DescriptionOp(description).Add(gtx.Ops)
 			semantic.Button.Add(gtx.Ops)
@@ -1637,9 +1618,8 @@ func (a *App) layoutVolume(gtx layout.Context) layout.Dimensions {
 				w, h := gtx.Dp(150), gtx.Dp(26)
 				gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
 				gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
-				slider := material.Slider(a.theme, &a.w.volume)
-				slider.Color = a.cols.accent
-				return slider.Layout(gtx)
+				a.markStop(gtx, &a.w.volume)
+				return a.layoutFocusableSlider(gtx, &a.w.volume)
 			},
 		),
 		layout.Rigid(
@@ -1669,16 +1649,11 @@ func (a *App) iconButton(
 	size := gtx.Dp(iconButtonSizeDp)
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = size, size
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = size, size
+	a.markStop(gtx, cl)
 	return cl.Layout(
 		gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			bg := color.NRGBA{}
-			switch {
-			case gtx.Focused(cl):
-				bg = a.cols.selectedBg
-			case cl.Hovered():
-				bg = a.cols.hoverBg
-			}
+			bg := a.controlBg(gtx, cl)
 			defer clip.UniformRRect(image.Rectangle{Max: image.Pt(size, size)}, gtx.Dp(6)).Push(gtx.Ops).Pop()
 			semantic.DescriptionOp(description).Add(gtx.Ops)
 			semantic.Button.Add(gtx.Ops)
@@ -1696,8 +1671,52 @@ func (a *App) iconButton(
 	)
 }
 
-// fillRow paints bg across the full available width behind a row widget.
-func fillRow(gtx layout.Context, bg color.NRGBA, w layout.Widget) layout.Dimensions {
+// textButton is a material button, ringed just outside its edge while it has
+// keyboard focus: on its own, material marks focus the same as hover.
+func (a *App) textButton(gtx layout.Context, cl *widget.Clickable, label string, bg, fg color.NRGBA) layout.Dimensions {
+	btn := material.Button(a.theme, cl, label)
+	btn.Background, btn.Color = bg, fg
+	dims := btn.Layout(gtx)
+	if gtx.Focused(cl) {
+		a.focusRing(gtx, dims.Size, gtx.Dp(3))
+	}
+	return dims
+}
+
+// focusRing outlines a widget of the given size in the accent colour, grown by
+// outset on every side.
+func (a *App) focusRing(gtx layout.Context, size image.Point, outset int) {
+	width := gtx.Dp(2)
+	paint.FillShape(
+		gtx.Ops,
+		a.cols.accent,
+		clip.Stroke{
+			Path: clip.UniformRRect(
+				image.Rectangle{Max: size}.Inset(width/2-outset),
+				gtx.Dp(4)+outset,
+			).Path(gtx.Ops),
+			Width: float32(width),
+		}.Op(),
+	)
+}
+
+// controlBg is a small control's background: the selection tint while it has
+// keyboard focus, else the hover tint while hovered.
+func (a *App) controlBg(gtx layout.Context, cl *widget.Clickable) color.NRGBA {
+	switch {
+	case gtx.Focused(cl):
+		return a.cols.selectedBg
+	case cl.Hovered():
+		return a.cols.hoverBg
+	default:
+		return color.NRGBA{}
+	}
+}
+
+// fillRow paints bg across the full available width behind a row widget, and
+// rings the row while it has keyboard focus: a tint alone would be lost on a
+// selected or playing row's background.
+func (a *App) fillRow(gtx layout.Context, bg color.NRGBA, focused bool, w layout.Widget) layout.Dimensions {
 	return layout.Stack{Alignment: layout.NW}.Layout(
 		gtx,
 		layout.Expanded(
@@ -1706,6 +1725,14 @@ func fillRow(gtx layout.Context, bg color.NRGBA, w layout.Widget) layout.Dimensi
 			},
 		),
 		layout.Stacked(w),
+		layout.Expanded(
+			func(gtx layout.Context) layout.Dimensions {
+				if focused {
+					a.focusRing(gtx, gtx.Constraints.Min, 0)
+				}
+				return layout.Dimensions{Size: gtx.Constraints.Min}
+			},
+		),
 	)
 }
 
@@ -1786,35 +1813,7 @@ func (a *App) layoutSearchBody(gtx layout.Context) layout.Dimensions {
 		),
 		layout.Rigid(
 			func(gtx layout.Context) layout.Dimensions {
-				return widget.Border{
-					Color:        a.cols.divider,
-					Width:        unit.Dp(1),
-					CornerRadius: unit.Dp(4),
-				}.Layout(
-					gtx,
-					func(gtx layout.Context) layout.Dimensions {
-						return layout.Background{}.Layout(
-							gtx,
-							func(gtx layout.Context) layout.Dimensions {
-								area := image.Rectangle{Max: gtx.Constraints.Min}
-								if gtx.Focused(&a.w.searchEd) {
-									paint.FillShape(gtx.Ops, a.cols.selectedBg, clip.UniformRRect(area, gtx.Dp(4)).Op(gtx.Ops))
-								}
-								return layout.Dimensions{Size: area.Max}
-							},
-							func(gtx layout.Context) layout.Dimensions {
-								return layout.UniformInset(unit.Dp(8)).Layout(
-									gtx,
-									func(gtx layout.Context) layout.Dimensions {
-										e := material.Editor(a.theme, &a.w.searchEd, "Title, artist or album…")
-										e.Color = a.cols.primary
-										return e.Layout(gtx)
-									},
-								)
-							},
-						)
-					},
-				)
+				return a.borderedEditor(gtx, &a.w.searchEd, "Title, artist or album…")
 			},
 		),
 		layout.Rigid(

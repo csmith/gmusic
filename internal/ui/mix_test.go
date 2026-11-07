@@ -553,17 +553,33 @@ func TestSliderScale(t *testing.T) {
 }
 
 func TestSliderSteps(t *testing.T) {
-	assert.Zero(t, sliderToWeight(stepSlider(mixSliderOffZone, -1)), "one step down from the lowest weight is off")
-	assert.Zero(t, stepSlider(0, -1), "the bottom holds")
-	assert.InDelta(t, 0.1, sliderToWeight(stepSlider(0, 1)), 1e-9, "one step up from off is the lowest weight")
-	assert.InDelta(t, 1, sliderToWeight(stepSlider(weightToSlider(0.1), 12)), 1e-9, "neutral is on the grid")
-	assert.InDelta(t, 10, sliderToWeight(stepSlider(weightToSlider(1), 12)), 1e-9)
-	assert.InDelta(t, 1, stepSlider(1, 1), 0, "the top holds")
+	assert.Zero(
+		t,
+		sliderToWeight(stepSlider(mixSliderOffZone, -1, mixSliderStep)),
+		"one step down from the lowest weight is off",
+	)
+	assert.Zero(t, stepSlider(0, -1, mixSliderStep), "the bottom holds")
+	assert.InDelta(
+		t,
+		0.1,
+		sliderToWeight(stepSlider(0, 1, mixSliderStep)),
+		1e-9,
+		"one step up from off is the lowest weight",
+	)
+	assert.InDelta(
+		t,
+		1,
+		sliderToWeight(stepSlider(weightToSlider(0.1), 12, mixSliderStep)),
+		1e-9,
+		"neutral is on the grid",
+	)
+	assert.InDelta(t, 10, sliderToWeight(stepSlider(weightToSlider(1), 12, mixSliderStep)), 1e-9)
+	assert.InDelta(t, 1, stepSlider(1, 1, mixSliderStep), 0, "the top holds")
 
 	// A drag can leave the slider between grid points; a step still moves it
 	// the way it was pushed, onto the grid.
 	for _, pos := range []float32{0.3, 0.319, 0.321, 0.339} {
-		up, down := stepSlider(pos, 1), stepSlider(pos, -1)
+		up, down := stepSlider(pos, 1, mixSliderStep), stepSlider(pos, -1, mixSliderStep)
 		assert.Greater(t, up, pos)
 		assert.Less(t, down, pos)
 		assert.InDelta(t, 2*mixSliderStep, up-down, 1e-6, "from %v", pos)
@@ -1213,11 +1229,11 @@ func TestMixQueueShownOnlyForALiveMix(t *testing.T) {
 				a.snapshotState()
 				a.ensureRowWidgets()
 				a.ensureRowEditWidgets()
-				d := a.layoutMixQueue(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp))
+				a.layoutMix(headlessContext(&op.Ops{}, windowWidthDp, windowHeightDp))
 				if tc.wantShown {
-					assert.Positive(t, d.Size.Y)
+					assert.Positive(t, a.w.mixList.Position.Count)
 				} else {
-					assert.Zero(t, d.Size.Y)
+					assert.Zero(t, a.w.mixList.Position.Count)
 				}
 			},
 		)
@@ -1312,8 +1328,8 @@ func TestMixTableMatchesPlaylistTable(t *testing.T) {
 	var ops op.Ops
 	gtx := rigidSlotContext(&ops, windowWidthDp-sidebarWidthDp, windowHeightDp)
 	gtx.Constraints.Max.Y = 1 << 20
-	d := a.layoutMixQueue(gtx)
-	assert.GreaterOrEqual(t, d.Size.Y, 5*playlistRow, "every row is laid out")
+	d := a.layoutMix(gtx)
+	assert.Equal(t, 5, a.w.mixList.Position.Count, "every row is laid out")
 	assert.Equal(t, windowWidthDp-sidebarWidthDp, d.Size.X, "as wide as the table it mirrors")
 }
 

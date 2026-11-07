@@ -17,7 +17,7 @@ func TestTrackListPreservesHeaderWidth(t *testing.T) {
 		a := newTestApp(t, config.Config{})
 		var ops op.Ops
 		gtx := headlessContext(&ops, width, 300)
-		list := a.trackListStyle()
+		list := a.trackListStyle(&a.w.trackList)
 		require.LessOrEqual(t, gtx.Dp(list.Width()), gtx.Dp(tableInset.Right), "scrollbar width exceeds table gutter")
 		rows := 0
 		list.Layout(

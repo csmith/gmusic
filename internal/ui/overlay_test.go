@@ -265,7 +265,7 @@ func TestOnlyOneOverlayAtATime(t *testing.T) {
 
 	h.key("K", key.ModCtrl)
 	require.True(t, h.a.searchOpen)
-	h.a.openMixConfig()
+	h.a.openMixConfig(h.gtx)
 	assert.False(t, h.a.mixConfigOpen, "the mix config opened over search")
 }
 

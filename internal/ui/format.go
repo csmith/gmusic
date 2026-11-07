@@ -62,6 +62,9 @@ func clamp01(v float64) float64 {
 	return v
 }
 
+// volumeStep is how far one arrow key press moves the volume slider: 5%.
+const volumeStep = 0.05
+
 // sliderToVolume maps the slider's 0..1 onto 0..100, rounded to a tenth so
 // float32 noise never persists.
 func sliderToVolume(v float32) float64 {

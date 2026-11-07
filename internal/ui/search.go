@@ -24,6 +24,7 @@ func (a *App) openSearch(gtx layout.Context) {
 	if a.searchOpen {
 		return
 	}
+	a.rememberFocus(gtx)
 	a.searchOpen = true
 	// Focus resolves after this frame's ops are collected, so the editor —
 	// laid out later in the same frame — receives the keyboard.
