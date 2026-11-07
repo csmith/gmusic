@@ -126,9 +126,10 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   overtaken by a handover that lands first; the state lock is never held
   across the blocking mpv IPC
 - The track table's play count, rating, loved mark and album track
-  position are server-authoritative values from `getPlaylist` entries and
-  library scans, displayed verbatim; nothing in the UI derives or optimistically bumps
-  them, so they change only through server responses. The transport bar
+  position come from `getPlaylist` entries and library scans, displayed
+  verbatim. Play count and album position are purely server-driven: nothing
+  in the UI derives or bumps them. Rating and loved edits apply
+  optimistically (see the transport bar edits below). The transport bar
   shows the same metadata for the playing track when the session has it
   (`snapshot.curMeta`/`curMetaOK`, resolved alongside the album art)
 - Current-track album art (sidebar bottom) is resolved from the playing
