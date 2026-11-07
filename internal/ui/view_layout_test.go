@@ -745,6 +745,18 @@ func TestTransportGatesAfterQueuedOnlyRunDrains(t *testing.T) {
 			prev:  true,
 		},
 		{
+			name:  "armed queued-only run",
+			ready: true,
+			ps:    player.State{PlayNext: []player.Track{x}, PlayNextPos: 0},
+			pause: true, next: true,
+		},
+		{
+			name:  "stopped mid queued-only run",
+			ready: true,
+			ps:    player.State{PlayNext: []player.Track{x}, PlayNextPos: 0, PlayNextActive: true},
+			prev:  true, pause: true, next: true,
+		},
+		{
 			name: "player not ready",
 			ps:   player.State{PlayNextPos: -1, PlayNextPlayed: map[int][]player.Track{0: {x}}},
 		},

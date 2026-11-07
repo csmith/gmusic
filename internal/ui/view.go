@@ -1931,10 +1931,9 @@ func hasProgramme(ps player.State) bool {
 	return len(ps.Queue) > 0 || len(ps.PlayNext) > 0
 }
 
-// canGoPrevious also holds once a queued-only run has drained: no programme
-// is left, but Previous can still walk back into what played.
+// canGoPrevious mirrors Player.Previous: an unstarted run has nothing behind it.
 func canGoPrevious(ps player.State) bool {
-	return hasProgramme(ps) || len(ps.Played()) > 0
+	return len(ps.Queue) > 0 || ps.PlayNextActive || len(ps.PlayNextPlayed[ps.Index]) > 0
 }
 
 // volumePercent rounds a 0..100 volume for display.

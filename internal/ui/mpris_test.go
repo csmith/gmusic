@@ -473,7 +473,7 @@ func TestMediaStatusMapsPlayNextRun(t *testing.T) {
 	setPS(a, true, player.State{PlayNext: run})
 	st := adapt.Status()
 	assert.True(t, st.CanNext, "armed run next")
-	assert.True(t, st.CanPrevious, "armed run previous")
+	assert.False(t, st.CanPrevious, "armed run has nothing to go back to")
 	assert.Empty(t, st.Track.ID, "armed run published a track before anything loaded")
 
 	// Temp track current with source remaining behind the cursor: Next
