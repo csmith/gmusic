@@ -190,7 +190,7 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   through the panel's own widgets and any focus outside them is dropped. Tab
   scrolls the panel to the stop it focuses, and carries on from the last one
   when scrolling has dropped focus (Gio drops it from widgets a frame doesn't
-  lay out). Global
+  lay out). Focused buttons, fields and sliders take the selection tint. Global
   shortcuts stand down while one is up
 - The mix (`internal/ui/mix.go`) is a synthetic sidebar row, not a playlist:
   `mixSelected` stands in for a selection and `playMix`, committed with the

@@ -1673,7 +1673,10 @@ func (a *App) iconButton(
 		gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			bg := color.NRGBA{}
-			if cl.Hovered() {
+			switch {
+			case gtx.Focused(cl):
+				bg = a.cols.selectedBg
+			case cl.Hovered():
 				bg = a.cols.hoverBg
 			}
 			defer clip.UniformRRect(image.Rectangle{Max: image.Pt(size, size)}, gtx.Dp(6)).Push(gtx.Ops).Pop()
@@ -1790,12 +1793,24 @@ func (a *App) layoutSearchBody(gtx layout.Context) layout.Dimensions {
 				}.Layout(
 					gtx,
 					func(gtx layout.Context) layout.Dimensions {
-						return layout.UniformInset(unit.Dp(8)).Layout(
+						return layout.Background{}.Layout(
 							gtx,
 							func(gtx layout.Context) layout.Dimensions {
-								e := material.Editor(a.theme, &a.w.searchEd, "Title, artist or album…")
-								e.Color = a.cols.primary
-								return e.Layout(gtx)
+								area := image.Rectangle{Max: gtx.Constraints.Min}
+								if gtx.Focused(&a.w.searchEd) {
+									paint.FillShape(gtx.Ops, a.cols.selectedBg, clip.UniformRRect(area, gtx.Dp(4)).Op(gtx.Ops))
+								}
+								return layout.Dimensions{Size: area.Max}
+							},
+							func(gtx layout.Context) layout.Dimensions {
+								return layout.UniformInset(unit.Dp(8)).Layout(
+									gtx,
+									func(gtx layout.Context) layout.Dimensions {
+										e := material.Editor(a.theme, &a.w.searchEd, "Title, artist or album…")
+										e.Color = a.cols.primary
+										return e.Layout(gtx)
+									},
+								)
 							},
 						)
 					},
