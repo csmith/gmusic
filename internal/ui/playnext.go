@@ -98,6 +98,8 @@ func (a *App) applyPlayNext(req pnAppend) {
 		a.st.playPlaylist = ""
 		a.st.playMix = false
 	}
+	// A pending startup restore would cue over this run, discarding it.
+	a.resumePending = nil
 	a.mu.Unlock()
 
 	if err := a.playNextHandover(p, req.tracks); err != nil {

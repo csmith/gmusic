@@ -586,3 +586,57 @@ func TestResumeRestoreSkipsPlayNextRun(t *testing.T) {
 	a.mu.Unlock()
 	assert.True(t, consumed, "the overruled pending record was not dropped")
 }
+
+// resumeReadyApp stages a pending restore whose preconditions all hold: the
+// saved playlist is selected, its tracks are loaded and the player is idle.
+func resumeReadyApp(t *testing.T) (*App, *cueSink) {
+	t.Helper()
+	a := newPlayNextApp(t)
+	sink := &cueSink{}
+	sink.install(a)
+	a.mu.Lock()
+	a.st.creds.ServerURL = "https://music.example.com"
+	a.st.creds.Username = "alice"
+	a.st.selectedID = "a"
+	a.st.tracks = []navidrome.Track{{ID: "t1"}, {ID: "t2"}}
+	a.resumePending = &config.Resume{
+		ServerURL: "https://music.example.com", Username: "alice", PlaylistID: "a",
+		TrackIndex: 0, TrackID: "t1",
+	}
+	a.mu.Unlock()
+	return a, sink
+}
+
+func TestResumeRestoreSkipsArmedPlayNextRun(t *testing.T) {
+	a, sink := resumeReadyApp(t)
+	a.playNextHandover = func(_ *player.Player, _ []player.Track) error { return nil }
+
+	// Queued into the idle player: the run is armed, not yet active, and the
+	// watcher has not reported it yet.
+	a.applyPlayNext(pnAppend{tracks: []player.Track{{ID: "x1"}}, gen: 1, playSeq: a.playSeq})
+
+	a.mu.Lock()
+	_, ok := a.resumeSelectionLocked([]navidrome.Playlist{{ID: "a"}})
+	a.mu.Unlock()
+	assert.False(t, ok, "resume selection offered a restore over an armed play-next run")
+
+	a.cueResumeTry()
+	time.Sleep(20 * time.Millisecond)
+	assert.Empty(t, sink.recorded(), "a pending restore cued over an armed play-next run")
+}
+
+func TestResumeCueInFlightYieldsToPlayNextRun(t *testing.T) {
+	a, sink := resumeReadyApp(t)
+
+	// The cue is dispatched, then an append consumes the pending record
+	// before the cue reaches its handover.
+	a.handoverMu.Lock()
+	a.cueResumeTry()
+	a.mu.Lock()
+	a.resumePending = nil
+	a.mu.Unlock()
+	a.handoverMu.Unlock()
+
+	time.Sleep(20 * time.Millisecond)
+	assert.Empty(t, sink.recorded(), "an in-flight cue landed over a play-next run")
+}

@@ -225,7 +225,8 @@ func (a *App) cueResumeTry() {
 		// player IPC.
 		a.handoverMu.Lock()
 		a.mu.Lock()
-		stale := seq != a.playSeq || tracksSeq != a.tracksSeq || gen != a.st.gen
+		stale := seq != a.playSeq || tracksSeq != a.tracksSeq || gen != a.st.gen ||
+			a.resumePending != r
 		if !stale {
 			// The handover will go ahead: this queue belongs to this
 			// session and to the saved playlist, so recording and
