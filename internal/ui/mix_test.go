@@ -197,6 +197,21 @@ func TestMixRefillRunningDryAppendsFullLookahead(t *testing.T) {
 	assert.Len(t, calls[0].ids, mixLookahead)
 }
 
+func TestMixRefillExcludesPlayingTrack(t *testing.T) {
+	a := newTestApp(t, config.Config{})
+	ps := player.State{
+		Queue:       []player.Track{{ID: "playing"}, {ID: "next"}, {ID: "last"}},
+		Playing:     true,
+		PlayNextPos: -1,
+	}
+	a.mu.Lock()
+	plan := a.planRefillLocked(ps)
+	a.mu.Unlock()
+
+	assert.Equal(t, "last", plan.seedID, "chains from the end of the tail")
+	assert.ElementsMatch(t, []string{"playing", "next", "last"}, plan.exclude)
+}
+
 func TestMixFollowsPlayNextTrackOnce(t *testing.T) {
 	// The tail was generated to follow the previous track. Once a play-next
 	// track starts, what comes next should follow that instead.
