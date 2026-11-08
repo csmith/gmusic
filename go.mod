@@ -6,7 +6,7 @@ require (
 	gioui.org v0.10.3
 	github.com/csmith/envflag/v2 v2.0.0
 	github.com/csmith/slogflags v1.2.0
-	github.com/godbus/dbus/v5 v5.2.2
+	github.com/godbus/dbus/v5 v5.2.3
 	github.com/stretchr/testify v1.12.1
 )
 
