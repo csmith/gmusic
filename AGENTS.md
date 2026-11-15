@@ -66,9 +66,9 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
     is clamped inside the file's real duration, so resuming never rolls
     into the next track.
   - Hybrid stream cache: uncached tracks play immediately, local files are
-    preferred. Next tracks are prefetched one at a time, only once mpv
-    reports the playing stream buffered (`demuxer-cache-idle`), so
-    downloads never starve playback.
+    preferred. The next two tracks are prefetched, one download at a time,
+    only once mpv reports the playing stream buffered
+    (`demuxer-cache-idle`), so downloads never starve playback.
   - Subsonic JSON failure envelopes and HTML pages (e.g. a proxy's login
     page) sent instead of audio are never cached, and stale JSON entries
     are purged at load time. A cached file mpv fails to play is deleted and

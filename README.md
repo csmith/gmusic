@@ -17,17 +17,19 @@ browse your playlists and play them through local mpv playback in a single
   one row per notch. The Play button starts the loaded playlist from the top.
   Metadata comes from the server; explicit love/rating edits appear
   immediately and revert if rejected. Play counts are never bumped locally
-- Search: Ctrl+K opens a search overlay (Escape closes); typing searches
-  the server's library after a short pause in typing, and each result has
-  explicit Play (replaces the playing queue with that track) and Queue
-  (adds it to the play-next run) actions
+- Search: the sidebar's search icon, Ctrl+K, Ctrl+F or / opens a search
+  overlay (Escape closes); typing searches the server's library after a
+  short pause in typing, and each result has explicit Play (replaces the
+  playing queue with that track) and Queue (adds it to the play-next run)
+  actions
 - Mix: the row at the top of the sidebar plays an endless mix of the whole
   library, generated as it goes. Tracks are picked at random, weighted by
   rating, play count, album position and how well they follow the last track
-  played, and don't repeat for 6 hours. Selecting the row shows a slider for
-  each weight, from Off through 0.1 to 10, and while the mix plays, the last
-  few tracks, the current one and those coming up. Moving a slider only changes
-  the upcoming tracks it affects, and pressing Play draws a new mix
+  played, and don't repeat for 6 hours. Selecting the row shows the last few
+  tracks, the current one and those coming up while the mix plays; the
+  sliders button in its header opens a slider for each weight, from Off
+  through 0.1 to 10. Moving a slider only changes the upcoming tracks it
+  affects, and pressing Play draws a new mix
 - The window title follows playback — ▶ or ⏸ plus the current track's
   name and artist (a queued temp track when that is what plays) — and
   shows the plain app name when nothing is playing
