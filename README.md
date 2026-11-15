@@ -154,8 +154,6 @@ make test     # go test ./...
 make fmt      # gofmt -w (formatting fixes are not part of verify)
 ```
 
-CI (Forgejo) runs `go build` and `go test` on every push.
-
 ## Caveats and non-goals
 
 - Playback is streaming: mpv buffers roughly five minutes of audio ahead,
