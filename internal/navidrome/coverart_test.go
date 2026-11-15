@@ -1,9 +1,11 @@
 package navidrome
 
 import (
+	"bytes"
 	"context"
 	"image"
 	"image/color"
+	"image/gif"
 	"image/png"
 	"net/http"
 	"net/http/httptest"
@@ -57,6 +59,42 @@ func TestCoverArtFetchAndDecode(t *testing.T) {
 	_, err = c.CoverArt(context.Background(), "cv-1", 0)
 	require.NoError(t, err, "CoverArt with size 0")
 	assert.NotContains(t, lastQuery, "size", "size query should be omitted")
+}
+
+func TestCoverArtDecodesOtherFormats(t *testing.T) {
+	img := image.NewPaletted(image.Rect(0, 0, 3, 2), color.Palette{color.Black})
+	var gifBody bytes.Buffer
+	require.NoError(t, gif.Encode(&gifBody, img, nil), "encode gif")
+
+	for name, body := range map[string][]byte{
+		// A 3×2 lossless WebP; the standard library has no WebP encoder.
+		"webp": {
+			0x52, 0x49, 0x46, 0x46, 0x20, 0x00, 0x00, 0x00, 0x57, 0x45, 0x42, 0x50,
+			0x56, 0x50, 0x38, 0x4c, 0x14, 0x00, 0x00, 0x00, 0x2f, 0x02, 0x40, 0x00,
+			0x00, 0x07, 0x50, 0x81, 0x54, 0x08, 0x20, 0x00, 0x0a, 0x9a, 0xfe, 0xc7,
+			0x88, 0x88, 0xfe, 0x07,
+		},
+		"gif": gifBody.Bytes(),
+	} {
+		t.Run(
+			name,
+			func(t *testing.T) {
+				srv := httptest.NewServer(
+					http.HandlerFunc(
+						func(w http.ResponseWriter, r *http.Request) {
+							w.Write(body)
+						},
+					),
+				)
+				defer srv.Close()
+				c, err := New(srv.URL, testUser, testPassword)
+				require.NoError(t, err, "New")
+				img, err := c.CoverArt(context.Background(), "cv", 300)
+				require.NoError(t, err, "CoverArt")
+				assert.Equal(t, image.Pt(3, 2), img.Bounds().Size(), "decoded size")
+			},
+		)
+	}
 }
 
 func TestCoverArtRequiresID(t *testing.T) {

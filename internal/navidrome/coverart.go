@@ -6,12 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"image"
-	_ "image/jpeg" // decode the formats Navidrome serves covers in
+	_ "image/gif" // decode the formats Navidrome serves covers in
+	_ "image/jpeg"
 	_ "image/png"
 	"io"
 	"net/http"
 	"net/url"
 	"strconv"
+
+	_ "golang.org/x/image/webp"
 )
 
 // maxCoverPixels bounds the dimensions of a decoded cover, so a hostile or
