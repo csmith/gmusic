@@ -10,6 +10,8 @@ A native Gio UI for [Navidrome](https://www.navidrome.org) music servers:
 browse your playlists and play them through local mpv playback in a single
 1100×720 desktop window.
 
+![](./screenshots/mix.png?raw=true)
+
 ## Features
 
 - Playlist sidebar with refresh, showing track counts and total duration
