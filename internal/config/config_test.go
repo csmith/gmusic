@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"chameth.com/gmusic/internal/mix"
 )
 
 func TestLoadMissingFileReturnsDefaults(t *testing.T) {
@@ -40,6 +42,18 @@ func TestLoadDefaultsPreservedForAbsentFields(t *testing.T) {
 	require.NoError(t, err, "Load")
 	assert.Equal(t, "https://x.example", cfg.ServerURL)
 	assert.InDelta(t, float64(DefaultVolume), cfg.Volume, 1e-9)
+}
+
+func TestLoadMixKeepsDefaultsForAbsentWeights(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	require.NoError(t, os.WriteFile(path, []byte(`{"mix":{"starred":0,"same_album":2}}`), 0o600))
+	cfg, err := Load(path)
+	require.NoError(t, err, "Load")
+	require.NotNil(t, cfg.Mix)
+	want := mix.DefaultWeights()
+	want.Starred = 0
+	want.SameAlbum = 2
+	assert.Equal(t, want, *cfg.Mix)
 }
 
 func TestLoadInvalidJSON(t *testing.T) {

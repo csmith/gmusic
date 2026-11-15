@@ -1,6 +1,7 @@
 package mix
 
 import (
+	"encoding/json"
 	"hash/fnv"
 	"math"
 	"time"
@@ -47,6 +48,18 @@ func DefaultWeights() Weights {
 		LateTrack:        1,
 		ExtendedTrack:    0.75,
 	}
+}
+
+// UnmarshalJSON decodes over the defaults, so a weight missing from saved
+// JSON (one added after it was written) keeps its default instead of Off.
+func (w *Weights) UnmarshalJSON(data []byte) error {
+	type plain Weights
+	p := plain(DefaultWeights())
+	if err := json.Unmarshal(data, &p); err != nil {
+		return err
+	}
+	*w = Weights(p)
+	return nil
 }
 
 // Generator picks tracks from one library snapshot. It is not safe for
