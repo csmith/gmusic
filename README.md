@@ -1,5 +1,11 @@
 # gmusic
 
+> [!CAUTION]
+> This code was written entirely by LLMs and hasn't been reviewed by a
+> human. I think it's worth releasing because it does something useful,
+> and I use it regularly myself. It works for how I use it, but I offer
+> no guarantees beyond that.
+
 A native Gio UI for [Navidrome](https://www.navidrome.org) music servers:
 browse your playlists and play them through local mpv playback in a single
 1100×720 desktop window.
