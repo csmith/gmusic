@@ -11,6 +11,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"chameth.com/x/desktop"
 )
 
 // mpvProcess is the handle to the spawned mpv executable. Tests inject a
@@ -147,12 +149,12 @@ func mpvArgs(socket string, t tuning, extra []string) []string {
 }
 
 // ipcSocketLocation chooses a private directory for the mpv IPC socket:
-// XDG_RUNTIME_DIR when present (per-user, typically 0700 tmpfs), otherwise a
+// the user runtime directory when present (per-user, typically 0700 tmpfs), otherwise a
 // fresh 0700 temp directory. created reports whether the directory must be
 // removed at shutdown.
 func ipcSocketLocation() (dir, name string, created bool, err error) {
 	name = fmt.Sprintf("gmusic-mpv-%d-%s.sock", os.Getpid(), randHex(4))
-	if x := os.Getenv("XDG_RUNTIME_DIR"); x != "" {
+	if x, rerr := desktop.RuntimeDir(); rerr == nil {
 		if fi, serr := os.Stat(x); serr == nil && fi.IsDir() {
 			return x, name, false, nil
 		}

@@ -158,8 +158,7 @@ func TestDownloaderRefusesToCacheSubsonicJSONFailure(t *testing.T) {
 	assert.Equal(t, int64(1), hits.Load(), "hits (permanent failure must not retry)")
 	_, cached := c.peek(cacheKey(url))
 	assert.False(t, cached, "JSON failure response must not be cached")
-	entries, _ := os.ReadDir(c.tmpDir)
-	assert.Empty(t, entries, "tmp dir not clean")
+	assert.Empty(t, tmpFiles(t, c), "temporary files left behind")
 }
 
 func TestDownloaderSniffsJSONDespiteAudioContentType(t *testing.T) {
@@ -644,9 +643,7 @@ func TestCachedJSONEntryIsPurgedAndStreamsRemotely(t *testing.T) {
 	require.NoError(t, err, "newAudioCache")
 	url := ts.URL + "/x"
 	key := cacheKey(url)
-	tmp := c.newTmpFile(key)
-	writeFile(t, tmp, navidromeMissingFileEnvelope)
-	require.NoError(t, c.finalize(key, tmp), "finalize")
+	storeFile(t, c, key, navidromeMissingFileEnvelope)
 
 	env := newTestPlayer(
 		t,
@@ -685,9 +682,7 @@ func cacheTrack(t *testing.T, cacheDir, url, content string) string {
 	c, err := newAudioCache(cacheDir, 1<<20, 1<<20)
 	require.NoError(t, err, "newAudioCache")
 	key := cacheKey(url)
-	tmp := c.newTmpFile(key)
-	writeFile(t, tmp, content)
-	require.NoError(t, c.finalize(key, tmp), "finalize")
+	storeFile(t, c, key, content)
 	return c.path(key)
 }
 
@@ -720,8 +715,7 @@ func TestDownloaderContentTypeFilter(t *testing.T) {
 					_, permanent := errors.AsType[permanentError](err)
 					assert.True(t, permanent, "non-audio type must fail permanently; got %v", err)
 				}
-				entries, _ := os.ReadDir(c.tmpDir)
-				assert.Empty(t, entries, "tmp dir not clean")
+				assert.Empty(t, tmpFiles(t, c), "temporary files left behind")
 			},
 		)
 	}

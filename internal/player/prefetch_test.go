@@ -270,14 +270,13 @@ func TestPrefetchCancelledOnQueueReplacement(t *testing.T) {
 	slowKey := env.p.cache.path(cacheKey(ts.URL + "/slow"))
 	assert.NoFileExists(t, slowKey, "cancelled download must not land in the cache")
 	// No tmp litter left behind.
-	entries, _ := os.ReadDir(env.p.cache.tmpDir)
-	assert.Empty(t, entries, "tmp dir not clean")
+	assert.Empty(t, tmpFiles(t, env.p.cache), "temporary files left behind")
 }
 
 func TestCloseJoinsPrefetchAndLeavesNoTmpFiles(t *testing.T) {
-	// Regression: Close must join in-flight prefetch goroutines so no .part
+	// Regression: Close must join in-flight prefetch goroutines so no temporary
 	// file outlives the player. The handler sends headers, so the downloader
-	// opens its .part file, then stalls until the download is cancelled.
+	// opens its temporary file, then stalls until the download is cancelled.
 	ts := httptest.NewServer(
 		http.HandlerFunc(
 			func(w http.ResponseWriter, r *http.Request) {
@@ -302,13 +301,11 @@ func TestCloseJoinsPrefetchAndLeavesNoTmpFiles(t *testing.T) {
 
 	deadline := time.Now().Add(3 * time.Second)
 	for {
-		entries, err := os.ReadDir(env.p.cache.tmpDir)
-		require.NoError(t, err, "read tmp dir")
-		if len(entries) > 0 {
-			break // a prefetch .part file is open
+		if len(tmpFiles(t, env.p.cache)) > 0 {
+			break // a prefetch temporary file is open
 		}
 		if time.Now().After(deadline) {
-			require.FailNow(t, "prefetch never created a .part file")
+			require.FailNow(t, "prefetch never created a temporary file")
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -316,9 +313,7 @@ func TestCloseJoinsPrefetchAndLeavesNoTmpFiles(t *testing.T) {
 	// Close returns only after the prefetch goroutines have unwound and
 	// abandoned their partial downloads.
 	require.NoError(t, env.p.Close())
-	entries, err := os.ReadDir(env.p.cache.tmpDir)
-	require.NoError(t, err, "read tmp dir after Close")
-	assert.Empty(t, entries, ".part files outlived Close")
+	assert.Empty(t, tmpFiles(t, env.p.cache), "temporary files outlived Close")
 }
 
 func TestRetryTransientFailuresWithBackoff(t *testing.T) {
@@ -381,8 +376,7 @@ func TestSizeBoundEnforcedAndNoTmpLitter(t *testing.T) {
 	require.ErrorContains(t, d.fetch(context.Background(), url, cacheKey(url)), "prefetch limit")
 	_, ok := c.peek(cacheKey(url))
 	assert.False(t, ok, "oversized download must not be cached")
-	entries, _ := os.ReadDir(c.tmpDir)
-	assert.Empty(t, entries, "tmp dir not clean")
+	assert.Empty(t, tmpFiles(t, c), "temporary files left behind")
 }
 
 func TestDownloaderRedactsURLFromNetworkErrors(t *testing.T) {
@@ -414,10 +408,7 @@ func TestCacheHitSkipsRedownload(t *testing.T) {
 	c, err := newAudioCache(cacheDir, 1<<20, 1<<30)
 	require.NoError(t, err, "newAudioCache")
 	url := ts.URL + "/x"
-	key := cacheKey(url)
-	tmp := c.newTmpFile(key)
-	writeFile(t, tmp, "ONCE")
-	require.NoError(t, c.finalize(key, tmp), "finalize")
+	storeFile(t, c, cacheKey(url), "ONCE")
 	hits.Add(1) // the pre-session download; only /x hits matter
 
 	// The player must skip the download and prefer the cached file at every

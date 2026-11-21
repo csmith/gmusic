@@ -18,18 +18,11 @@ import (
 // must fail the test, never hang it.
 var soon = 5 * time.Second
 
-func TestSessionDirRejectsRelativeBase(t *testing.T) {
-	for _, variable := range []string{"XDG_RUNTIME_DIR", "XDG_CONFIG_HOME"} {
-		t.Run(
-			variable,
-			func(t *testing.T) {
-				t.Setenv("XDG_RUNTIME_DIR", "")
-				t.Setenv(variable, "./run")
-				_, err := sessionDir()
-				require.Error(t, err)
-			},
-		)
-	}
+func TestSessionDirRejectsRelativeConfigBase(t *testing.T) {
+	t.Setenv("XDG_RUNTIME_DIR", "")
+	t.Setenv("XDG_CONFIG_HOME", "./run")
+	_, err := sessionDir()
+	require.Error(t, err)
 }
 
 func TestAcquireIsExclusive(t *testing.T) {
@@ -278,17 +271,24 @@ func TestSessionDirPrefersRuntimeDir(t *testing.T) {
 }
 
 func TestSessionDirFallsBackToConfigDir(t *testing.T) {
-	configHome := t.TempDir()
-	t.Setenv("XDG_RUNTIME_DIR", "")
-	t.Setenv("XDG_CONFIG_HOME", configHome)
+	for name, runtime := range map[string]string{"unset": "", "relative": "./run"} {
+		t.Run(
+			name,
+			func(t *testing.T) {
+				configHome := t.TempDir()
+				t.Setenv("XDG_RUNTIME_DIR", runtime)
+				t.Setenv("XDG_CONFIG_HOME", configHome)
 
-	dir, err := sessionDir()
-	require.NoError(t, err)
-	assert.Equal(t, filepath.Join(configHome, "gmusic"), dir)
+				dir, err := sessionDir()
+				require.NoError(t, err)
+				assert.Equal(t, filepath.Join(configHome, "gmusic"), dir)
 
-	fi, err := os.Stat(dir)
-	require.NoError(t, err)
-	assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm())
+				fi, err := os.Stat(dir)
+				require.NoError(t, err)
+				assert.Equal(t, os.FileMode(0o700), fi.Mode().Perm())
+			},
+		)
+	}
 }
 
 func TestOversizedCommandRefused(t *testing.T) {

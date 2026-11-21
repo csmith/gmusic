@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"syscall"
 	"time"
+
+	"chameth.com/x/desktop"
 )
 
 // ErrActive reports that another live gmusic instance owns the session.
@@ -102,15 +104,11 @@ func (i *Instance) Close() {
 // private gmusic config directory when the runtime dir is unavailable.
 // Shared, world-writable locations like /tmp are never used.
 func sessionDir() (string, error) {
-	base := os.Getenv("XDG_RUNTIME_DIR")
-	if base == "" {
-		var err error
+	base, err := desktop.RuntimeDir()
+	if err != nil {
 		if base, err = os.UserConfigDir(); err != nil {
 			return "", fmt.Errorf("singleinstance: resolve session dir: %w", err)
 		}
-	}
-	if !filepath.IsAbs(base) {
-		return "", errors.New("singleinstance: session base directory must be absolute")
 	}
 	dir := filepath.Join(base, "gmusic")
 	if err := os.MkdirAll(dir, 0o700); err != nil {

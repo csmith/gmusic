@@ -1897,7 +1897,7 @@ func (p *Player) shutdown() {
 		}
 	}
 	// Join prefetch goroutines: their download contexts were cancelled above,
-	// so each is already unwinding (abandoning its .part file); the bound
+	// so each is already unwinding (removing its temporary file); the bound
 	// only guards a wedged transport so teardown can never hang.
 	joined := make(chan struct{})
 	go func() {

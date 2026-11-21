@@ -1,6 +1,8 @@
 package player
 
 import (
+	"errors"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -165,8 +167,8 @@ func TestTmpCleanupRemovesStalePartials(t *testing.T) {
 	dir := t.TempDir()
 	c, err := newAudioCache(dir, 1<<20, 1<<30)
 	require.NoError(t, err, "newAudioCache")
-	stale := filepath.Join(c.tmpDir, "stale.part")
-	recent := filepath.Join(c.tmpDir, "recent.part")
+	stale := filepath.Join(c.filesDir, ".stale.tmp-1")
+	recent := filepath.Join(c.filesDir, ".recent.tmp-2")
 	writeFile(t, stale, "x")
 	writeFile(t, recent, "y")
 	stampMtime(t, stale, time.Now().Add(-2*time.Hour))
@@ -181,19 +183,60 @@ func TestTmpCleanupRemovesStalePartials(t *testing.T) {
 	_ = c2
 }
 
-func TestFinalizeIsAtomicRenameIntoFiles(t *testing.T) {
+func TestStoreFailureCachesNothing(t *testing.T) {
 	c, err := newAudioCache(t.TempDir(), 1<<20, 1<<30)
 	require.NoError(t, err, "newAudioCache")
-	tmp := c.newTmpFile("key1")
-	writeFile(t, tmp, "audio-bytes")
-	require.NoError(t, c.finalize("key1", tmp), "finalize")
-	got, ok := c.peek("key1")
-	require.True(t, ok, "finalized file not visible in cache")
-	data, err := os.ReadFile(got)
-	require.NoError(t, err)
-	require.Equal(t, "audio-bytes", string(data), "cached content")
-	_, err = os.Stat(tmp)
-	require.ErrorIs(t, err, fs.ErrNotExist, "tmp file should be gone after rename")
+	failure := errors.New("download failed")
+	err = c.store(
+		"key1",
+		func(w io.Writer) error {
+			_, _ = io.WriteString(w, "partial")
+			return failure
+		},
+	)
+	require.ErrorIs(t, err, failure)
+	_, ok := c.peek("key1")
+	assert.False(t, ok, "failed download must not be cached")
+	assert.Empty(t, tmpFiles(t, c), "temporary file left behind")
+}
+
+func TestEvictionSkipsInProgressDownloads(t *testing.T) {
+	c, err := newAudioCache(t.TempDir(), 1<<20, 4)
+	require.NoError(t, err, "newAudioCache")
+	partial := filepath.Join(c.filesDir, ".key2.tmp-1")
+	writeFile(t, partial, "in progress")
+	storeFile(t, c, "key1", "1234")
+	_, err = os.Stat(partial)
+	require.NoError(t, err, "eviction must not delete an in-progress download")
+	_, ok := c.peek("key1")
+	assert.True(t, ok, "temporary files must not count towards the bound")
+}
+
+// storeFile caches content under key the way a finished download does.
+func storeFile(t *testing.T, c *audioCache, key, content string) {
+	t.Helper()
+	err := c.store(
+		key,
+		func(w io.Writer) error {
+			_, err := io.WriteString(w, content)
+			return err
+		},
+	)
+	require.NoError(t, err, "store %s", key)
+}
+
+// tmpFiles lists the cache's in-progress downloads.
+func tmpFiles(t *testing.T, c *audioCache) []string {
+	t.Helper()
+	entries, err := os.ReadDir(c.filesDir)
+	require.NoError(t, err, "read cache dir")
+	var names []string
+	for _, e := range entries {
+		if isTmpName(e.Name()) {
+			names = append(names, e.Name())
+		}
+	}
+	return names
 }
 
 func writeFile(t *testing.T, path, content string) {

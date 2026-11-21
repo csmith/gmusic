@@ -3,6 +3,7 @@ package player
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io"
 	"io/fs"
 	"net/url"
 	"os"
@@ -11,17 +12,18 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"chameth.com/x/file"
 )
 
 // audioCache is a content-addressed on-disk cache of fully downloaded audio
-// files. Files live under <dir>/files/<key> and are only ever created by an
-// atomic rename from <dir>/tmp/…, so a path returned by get is always a
-// complete file. The total cache size is bounded and evicted least-recently
+// files. Files live under <dir>/files/<key> and are only ever written
+// atomically, via dot-prefixed temporary files beside them, so a path
+// returned by get is always a complete file. The total cache size is bounded and evicted least-recently
 // used, never deleting the currently active track.
 type audioCache struct {
 	dir      string
 	filesDir string
-	tmpDir   string
 	maxFile  int64
 	maxTotal int64
 
@@ -33,15 +35,14 @@ func newAudioCache(dir string, maxFile, maxTotal int64) (*audioCache, error) {
 	c := &audioCache{
 		dir:      dir,
 		filesDir: filepath.Join(dir, "files"),
-		tmpDir:   filepath.Join(dir, "tmp"),
 		maxFile:  maxFile,
 		maxTotal: maxTotal,
 	}
-	for _, d := range []string{c.filesDir, c.tmpDir} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
-			return nil, err
-		}
+	if err := os.MkdirAll(c.filesDir, 0o700); err != nil {
+		return nil, err
 	}
+	// Older versions downloaded into a separate tmp directory.
+	_ = os.RemoveAll(filepath.Join(dir, "tmp"))
 	c.cleanTmp(time.Hour)
 	return c, nil
 }
@@ -128,20 +129,13 @@ func (c *audioCache) setActive(key string) {
 	c.mu.Unlock()
 }
 
-// newTmpFile returns a unique temporary path for an in-progress download.
-func (c *audioCache) newTmpFile(key string) string {
-	return filepath.Join(c.tmpDir, key+".part-"+randHex(6))
-}
-
-// finalize atomically moves a fully downloaded temporary file into the cache
-// and trims the cache back inside its size bound.
-func (c *audioCache) finalize(key, tmpPath string) error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if err := os.Rename(tmpPath, c.path(key)); err != nil {
+// store atomically writes a downloaded file into the cache, then trims the
+// cache back inside its size bound. If write fails nothing is cached.
+func (c *audioCache) store(key string, write func(io.Writer) error) error {
+	if err := file.WriteFunc(c.path(key), 0o600, write); err != nil {
 		return err
 	}
-	c.evictLocked()
+	c.evict()
 	return nil
 }
 
@@ -167,7 +161,7 @@ func (c *audioCache) evictLocked() {
 	items := make([]item, 0, len(entries))
 	var total int64
 	for _, e := range entries {
-		if e.IsDir() {
+		if e.IsDir() || isTmpName(e.Name()) {
 			continue
 		}
 		info, err := e.Info()
@@ -202,20 +196,21 @@ func (c *audioCache) evictLocked() {
 	}
 }
 
-// abandon removes a temporary download file (error / cancel path).
-func (c *audioCache) abandon(tmpPath string) {
-	_ = os.Remove(tmpPath)
+// isTmpName reports whether a cache file name is an in-progress write, which
+// keys (hex digests) never are.
+func isTmpName(name string) bool {
+	return strings.HasPrefix(name, ".")
 }
 
 // cleanTmp removes stale partial downloads left behind by crashes.
 func (c *audioCache) cleanTmp(maxAge time.Duration) {
-	entries, err := os.ReadDir(c.tmpDir)
+	entries, err := os.ReadDir(c.filesDir)
 	if err != nil {
 		return
 	}
 	cutoff := time.Now().Add(-maxAge)
 	for _, e := range entries {
-		if e.IsDir() {
+		if e.IsDir() || !isTmpName(e.Name()) {
 			continue
 		}
 		var fi fs.FileInfo
@@ -223,7 +218,7 @@ func (c *audioCache) cleanTmp(maxAge time.Duration) {
 			continue
 		}
 		if fi.ModTime().Before(cutoff) {
-			_ = os.Remove(filepath.Join(c.tmpDir, e.Name()))
+			_ = os.Remove(filepath.Join(c.filesDir, e.Name()))
 		}
 	}
 }

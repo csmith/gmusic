@@ -8,6 +8,8 @@ import (
 	"os"
 	"path/filepath"
 
+	"chameth.com/x/file"
+
 	"chameth.com/gmusic/internal/mix"
 )
 
@@ -99,38 +101,8 @@ func Save(path string, cfg Config) error {
 		return fmt.Errorf("config: secure %s: %w", dir, err)
 	}
 
-	tmp, err := os.CreateTemp(dir, "."+filepath.Base(path)+".*")
-	if err != nil {
-		return fmt.Errorf("config: create temp file: %w", err)
-	}
-	tmpName := tmp.Name()
-	defer os.Remove(tmpName) // no-op once the rename below has succeeded
-
-	// CreateTemp already uses 0600; the explicit chmod keeps the guarantee
-	// even if that ever changes.
-	if err := tmp.Chmod(0o600); err != nil {
-		tmp.Close()
-		return fmt.Errorf("config: secure temp file: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return fmt.Errorf("config: write: %w", err)
-	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return fmt.Errorf("config: sync: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		return fmt.Errorf("config: close: %w", err)
-	}
-
-	if err := os.Rename(tmpName, path); err != nil {
-		return fmt.Errorf("config: replace %s: %w", path, err)
-	}
-	// Flush the directory entry so the rename itself survives a crash.
-	if d, err := os.Open(dir); err == nil {
-		d.Sync()
-		d.Close()
+	if err := file.Write(path, data, 0o600); err != nil {
+		return fmt.Errorf("config: write %s: %w", path, err)
 	}
 	return nil
 }

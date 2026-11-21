@@ -67,15 +67,15 @@ exactly like `SetVolume` — 0 means muted and survives restarts.
 - **Prefetch**: next 2 tracks, sequentially, held until the playing remote
   stream is buffered (`demuxer-cache-idle`), ≤96MiB each, 10min/attempt, 4 attempts with
   exponential backoff (0.75s→10s) for transient failures (network, HTTP
-  408/429/5xx); 4xx and size violations are permanent. Atomic via
-  `tmp/…part` → `rename` into `files/<key>`. New generation cancels the old
+  408/429/5xx); 4xx and size violations are permanent. Written atomically
+  into `files/<key>` via a dot-prefixed temporary file beside it. New generation cancels the old
   on every queue change.
 - **Cache identity**: sha256 over scheme+userinfo+host+path+query minus auth
   params (`s`, `t`, `token`, `salt`, `password`, `p`, `jwt`, …) — survives
   navidrome's fresh salt/token per `StreamURL` call while isolating servers,
   users, tracks and transcoding params. Filenames are bare digests.
 - **Bounds**: cache total ≤512MiB, LRU-evicted (mtime recency), active track
-  never evicted; stale `tmp/` partials cleaned hourly. mpv buffers up to
+  never evicted; partials over an hour old cleaned at startup. mpv buffers up to
   ~300s of readahead — pinned explicitly via `--cache-secs`/`--demuxer-readahead-secs`
   (confirmed against mpv 0.41: the readahead default is 1s for non-cached
   playback and `--cache-secs` defaults to ~100 hours, so the effective target
@@ -106,7 +106,7 @@ exactly like `SetVolume` — 0 means muted and survives restarts.
   both subsequent transitions are cache hits (server hit count stays 2),
   teardown reaps mpv and removes the socket. Unit regressions cover the
   configured readahead flags, a saved mute (0 / negative) surviving New,
-  Close joining in-flight downloads (no `.part` outlives the player) and
+  Close joining in-flight downloads (no temporary file outlives the player) and
   DNS-form connection errors redacting the host name.
 
 ## Caveats (MVP)

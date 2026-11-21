@@ -7,12 +7,14 @@ import (
 	"encoding/hex"
 	"image"
 	"image/jpeg"
+	"io"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"time"
 
+	"chameth.com/x/file"
 	"gioui.org/op/paint"
 
 	"chameth.com/gmusic/internal/navidrome"
@@ -154,22 +156,11 @@ func writeArtFile(dir, path string, img image.Image) error {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return err
 	}
-	f, err := os.CreateTemp(dir, ".cover-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmp := f.Name()
-	err = jpeg.Encode(f, img, &jpeg.Options{Quality: 90})
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	if err == nil {
-		err = os.Rename(tmp, path)
-	}
-	if err != nil {
-		_ = os.Remove(tmp)
-	}
-	return err
+	return file.WriteFunc(
+		path,
+		0o600,
+		func(w io.Writer) error { return jpeg.Encode(w, img, &jpeg.Options{Quality: 90}) },
+	)
 }
 
 // pruneArtFiles removes the least recently used covers beyond artFileLimit.
