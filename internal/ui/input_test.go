@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	xgio "chameth.com/x/ui/gio"
 	"gioui.org/f32"
 	"gioui.org/io/input"
 	"gioui.org/io/key"
@@ -121,7 +122,7 @@ func TestTableWheelScrollsOneRowPerNotch(t *testing.T) {
 					Kind:     pointer.Scroll,
 					Source:   pointer.Mouse,
 					Position: pos,
-					Scroll:   f32.Pt(0, wheelNotchUnits*dir),
+					Scroll:   f32.Pt(0, xgio.WheelNotch*dir),
 					Time:     tick,
 				},
 			)

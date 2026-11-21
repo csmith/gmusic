@@ -114,6 +114,36 @@ func TestSearchEnterSubmitsThroughRouter(t *testing.T) {
 	assert.NotContains(t, a.w.searchEd.Text(), "\n", "editor text must have no inserted newline")
 }
 
+func TestSearchWordDeletionResearches(t *testing.T) {
+	a, s := newSearchApp(t)
+	et := newEventTest(t, a)
+	et.frame()
+	et.r.Queue(
+		key.Event{Name: "K", Modifiers: key.ModCtrl, State: key.Press},
+		key.Event{Name: "K", Modifiers: key.ModCtrl, State: key.Release},
+	)
+	et.frame()
+	require.True(t, a.searchOpen, "Ctrl+K did not open the search overlay")
+
+	a.w.searchEd.SetText("neon lights")
+	a.w.searchEd.SetCaret(len("neon lights"), len("neon lights"))
+	et.r.Queue(
+		key.Event{Name: key.NameDeleteBackward, Modifiers: key.ModCtrl, State: key.Press},
+		key.Event{Name: key.NameDeleteBackward, Modifiers: key.ModCtrl, State: key.Release},
+	)
+	et.frame()
+
+	assert.Equal(t, "neon ", a.w.searchEd.Text())
+	waitFor(
+		t,
+		"search after word deletion",
+		func() bool {
+			return s.searchRequests.Load() == 1
+		},
+	)
+	assert.Equal(t, []string{"neon"}, s.searchLogCopy(), "search log")
+}
+
 func TestSearchStaleResultsDropped(t *testing.T) {
 	a, s := newSearchApp(t)
 	gate := s.queueSearchResponse()

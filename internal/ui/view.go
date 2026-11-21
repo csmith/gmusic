@@ -7,7 +7,6 @@ import (
 	"strings"
 
 	"gioui.org/io/event"
-	"gioui.org/io/pointer"
 	"gioui.org/io/semantic"
 	"gioui.org/layout"
 	"gioui.org/op"
@@ -540,11 +539,18 @@ func (a *App) layoutPlaylistList(gtx layout.Context) layout.Dimensions {
 			},
 		)
 	}
-	return material.List(a.theme, &a.w.plList).Layout(
+	return layoutWheelList(
 		gtx,
-		len(s.playlists),
-		func(gtx layout.Context, i int) layout.Dimensions {
-			return a.layoutPlaylistRow(gtx, i, s.playlists[i])
+		&a.w.plWheel,
+		&a.w.plList,
+		func(gtx layout.Context) layout.Dimensions {
+			return material.List(a.theme, &a.w.plList).Layout(
+				gtx,
+				len(s.playlists),
+				func(gtx layout.Context, i int) layout.Dimensions {
+					return a.layoutPlaylistRow(gtx, i, s.playlists[i])
+				},
+			)
 		},
 	)
 }
@@ -641,7 +647,14 @@ func (a *App) layoutMix(gtx layout.Context) layout.Dimensions {
 				1,
 				func(gtx layout.Context) layout.Dimensions {
 					a.markStop(gtx, &a.w.tableAt)
-					return a.trackListStyle(&a.w.mixList).Layout(gtx, n, a.layoutTrackRow)
+					return layoutWheelList(
+						gtx,
+						&a.w.mixWheel,
+						&a.w.mixList,
+						func(gtx layout.Context) layout.Dimensions {
+							return a.trackListStyle(&a.w.mixList).Layout(gtx, n, a.layoutTrackRow)
+						},
+					)
 				},
 			),
 		)
@@ -1096,20 +1109,14 @@ func (a *App) layoutTableRows(gtx layout.Context) layout.Dimensions {
 		)
 	}
 	a.markStop(gtx, &a.w.tableAt)
-	dims := a.trackListStyle(&a.w.trackList).Layout(gtx, len(s.tracks), a.layoutTrackRow)
-	// Wheel scrolling: a scroll-only handler over the list's exact area,
-	// laid out after the list so it wins hit-testing. It consumes wheel
-	// events whole (see handleTableWheel), leaving the list's built-in
-	// fixed 10 dp notch step idle; scrollbar and drag gestures enter
-	// through separate press/drag areas and keep working unchanged.
-	defer clip.Rect{Max: dims.Size}.Push(gtx.Ops).Pop()
-	// Keep this interceptor pass-through so the list rows, edit controls,
-	// and scrollbar remain eligible for pointer hit testing. Scroll events
-	// are still claimed by the interceptor's scroll filter, so the list
-	// does not also apply its own raw scroll step.
-	defer pointer.PassOp{}.Push(gtx.Ops).Pop()
-	event.Op(gtx.Ops, &a.w.tableWheel)
-	return dims
+	return layoutWheelList(
+		gtx,
+		&a.w.tableWheel,
+		&a.w.trackList,
+		func(gtx layout.Context) layout.Dimensions {
+			return a.trackListStyle(&a.w.trackList).Layout(gtx, len(s.tracks), a.layoutTrackRow)
+		},
+	)
 }
 
 func (a *App) trackListStyle(state *widget.List) material.ListStyle {
@@ -1882,11 +1889,18 @@ func (a *App) layoutSearchResults(gtx layout.Context) layout.Dimensions {
 			},
 		)
 	}
-	return material.List(a.theme, &a.w.searchList).Layout(
+	return layoutWheelList(
 		gtx,
-		len(s.searchResults),
-		func(gtx layout.Context, i int) layout.Dimensions {
-			return a.layoutSearchResult(gtx, i, s.searchResults[i])
+		&a.w.searchWheel,
+		&a.w.searchList,
+		func(gtx layout.Context) layout.Dimensions {
+			return material.List(a.theme, &a.w.searchList).Layout(
+				gtx,
+				len(s.searchResults),
+				func(gtx layout.Context, i int) layout.Dimensions {
+					return a.layoutSearchResult(gtx, i, s.searchResults[i])
+				},
+			)
 		},
 	)
 }

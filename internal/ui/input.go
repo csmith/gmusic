@@ -1,25 +1,13 @@
 package ui
 
 import (
-	"math"
-
+	xgio "chameth.com/x/ui/gio"
 	"gioui.org/io/key"
-	"gioui.org/io/pointer"
 	"gioui.org/layout"
 	"gioui.org/widget"
 
 	"chameth.com/gmusic/internal/navidrome"
 )
-
-// wheelNotchUnits is gio's scroll-unit distance for one mouse wheel notch:
-// the X11 backend emits ±10 per notch and the Wayland backend scales its
-// discrete notches onto the same base. Scroll events carry whole multiples
-// of it for notched wheels and fractions for smooth trackpads.
-const wheelNotchUnits = 10
-
-// tableScrollState is the track table's wheel-scroll interceptor tag. It
-// has no state: ScrollBy keeps the list position normalized.
-type tableScrollState struct{}
 
 // handleSpaceKey toggles play/pause on Space in the browser, even over a
 // focused button (Enter activates those). The key is left alone while the form
@@ -57,42 +45,15 @@ func (a *App) textEntryFocused(gtx layout.Context) bool {
 		gtx.Focused(&a.w.passEd) || gtx.Focused(&a.w.searchEd)
 }
 
-// handleTableWheel scrolls the track table roughly one row per wheel
-// notch. Gio's built-in list scrolling advances a fixed 10 dp per notch —
-// around two and a half notches per table row. The table therefore lays a
-// scroll-only input handler in front of the list (later areas win gio's
-// hit-testing) whose filter claims the whole scroll range: wheel events are
-// consumed here before the list's own gesture ever sees them, and the
-// scaled delta below is the only one applied. Scrollbar dragging and
-// content drag-scrolling go through press/drag handlers and are unaffected.
-func (a *App) handleTableWheel(gtx layout.Context) {
-	n := len(a.snap.tracks)
-	if n == 0 {
-		return
-	}
-	for {
-		ev, ok := gtx.Event(
-			pointer.Filter{
-				Target: &a.w.tableWheel,
-				Kinds:  pointer.Scroll,
-				// Unbounded range: every wheel unit is claimed here, leaving
-				// none for the list's built-in fixed-step handling.
-				ScrollX: pointer.ScrollRange{Min: -math.MaxInt, Max: math.MaxInt},
-				ScrollY: pointer.ScrollRange{Min: -math.MaxInt, Max: math.MaxInt},
-			},
-		)
-		if !ok {
-			return
-		}
-		e, ok := ev.(pointer.Event)
-		if !ok || e.Scroll.Y == 0 {
-			continue
-		}
-		// Pass-through affects hit testing for presses, while this bounded
-		// scroll filter still claims wheel events ahead of the list's own
-		// gesture. ScrollBy therefore remains the sole scroll operation.
-		a.w.trackList.ScrollBy(e.Scroll.Y / wheelNotchUnits)
-	}
+// wheelRowsPerNotch is how many rows one wheel notch scrolls a list by.
+// Gio's own wheel scrolling moves a list a fixed 10 dp per notch, a fraction
+// of a row.
+const wheelRowsPerNotch = 1
+
+// layoutWheelList lays out w, which lays out list, scrolling list by whole
+// rows per wheel notch.
+func layoutWheelList(gtx layout.Context, wheel *xgio.WheelList, list *widget.List, w layout.Widget) layout.Dimensions {
+	return wheel.Layout(gtx, list, wheelRowsPerNotch, w)
 }
 
 // handleTableRowEvents drains the track table's row interactions: a click

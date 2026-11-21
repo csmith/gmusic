@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	xgio "chameth.com/x/ui/gio"
 	"gioui.org/app"
 	"gioui.org/io/event"
 	"gioui.org/io/key"
@@ -179,11 +180,12 @@ type widgets struct {
 	plRows                []widget.Clickable
 	trackRows             []widget.Clickable
 	rowQueueBtns          []widget.Clickable // per-row queue-to-play-next
-	// Track table row edit controls and the wheel-scroll interceptor; all
-	// frame-goroutine-only. See input.go for how they are driven.
+	// Track table row edit controls; frame-goroutine-only. See input.go for
+	// how they are driven.
 	rowLoveBtns  []widget.Clickable
 	rowStarsBtns [][5]widget.Clickable
-	tableWheel   tableScrollState
+	// Wheel scrolling for each row list.
+	plWheel, tableWheel, mixWheel, searchWheel xgio.WheelList
 	// Search overlay widgets: the query editor, its result list and the
 	// per-result Play and Queue buttons; all frame-goroutine-only.
 	searchEd        widget.Editor
@@ -742,6 +744,7 @@ func (a *App) dropStaleOverlays() {
 
 func (a *App) handleFormEditors(gtx layout.Context) {
 	for _, ed := range []*widget.Editor{&a.w.urlEd, &a.w.userEd, &a.w.passEd} {
+		xgio.HandleWordEditing(gtx, ed)
 		for {
 			ev, ok := ed.Update(gtx)
 			if !ok {
@@ -758,6 +761,9 @@ func (a *App) handleFormEditors(gtx layout.Context) {
 // debounced query, Enter dispatches immediately, and each result row's
 // buttons play or queue that track.
 func (a *App) handleSearchEvents(gtx layout.Context) {
+	if xgio.HandleWordEditing(gtx, &a.w.searchEd) {
+		a.scheduleSearch()
+	}
 	for {
 		ev, ok := a.w.searchEd.Update(gtx)
 		if !ok {
@@ -855,10 +861,8 @@ func (a *App) handleBrowserEvents(gtx layout.Context) {
 			a.selectPlaylist(i)
 		}
 	}
-	// Row clicks and the table's accelerated wheel scrolling; the row
-	// handler routes play clicks around the rows' edit controls.
+	// The row handler routes play clicks around the rows' edit controls.
 	a.handleTableRowEvents(gtx)
-	a.handleTableWheel(gtx)
 
 	// The slider is the source of truth while it moves; the debounced
 	// timers carry the value out to mpv and the config file.

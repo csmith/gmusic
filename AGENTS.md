@@ -92,12 +92,18 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
     `Pdeathsig` from a locked OS thread held until it is reaped (the signal
     follows the forking thread, not the process), and its IPC socket is
     unlinked as soon as the player has connected
-- `internal/ui/` — the Gio window: playlist sidebar, track table (rows
-  play on click, with loved/rating edits and a queue-to-play-next action
-  per row), transport bar, a search overlay (sidebar icon, Ctrl+K, Ctrl+F
-  or /: debounced track search with Play/Queue actions per result), a mix config
-  overlay (the mix's weight sliders, opened from the mix view's header), and a
-  window title that follows playback (▶/⏸ + current track, app name when idle)
+- `internal/ui/` — the Gio window:
+  - Playlist sidebar and track table. Rows play on click, and each has
+    loved/rating edits and a queue-to-play-next action.
+  - Transport bar, and a window title that follows playback (▶/⏸ + current
+    track, app name when idle).
+  - Search overlay: debounced track search with Play/Queue actions per
+    result. The sidebar icon, Ctrl+K, Ctrl+F or / open it.
+  - Mix config overlay: the mix's weight sliders, opened from the mix
+    view's header.
+  - Row lists scroll a whole row per wheel notch, and editors get Ctrl word
+    motion and deletion. Both come from `chameth.com/x/ui/gio`, since Gio
+    lacks them
 
 ## Key details
 
