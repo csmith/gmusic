@@ -2,9 +2,12 @@ package ui
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -206,4 +209,74 @@ func TestNowPlayingArtPanelRenders(t *testing.T) {
 		frameApp(a, windowWidthDp, windowHeightDp).Size,
 		"art frame",
 	)
+}
+
+func TestArtAndRatingPublishedToMediaClients(t *testing.T) {
+	a, s, _ := newScrobbleApp(t)
+	s.setCover(testPNG(t, 8, 8, color.NRGBA{R: 0x10, G: 0x20, B: 0x30, A: 0xff}))
+	a.mu.Lock()
+	meta := a.metaByID["t1"]
+	meta.Rating = 3
+	a.metaByID["t1"] = meta
+	a.mu.Unlock()
+	adapt := &mediaAdapter{app: a}
+
+	playQueue(a, 0)
+	assert.Empty(t, adapt.Status().Track.ArtPath, "no cover file before the fetch")
+	assert.Equal(t, 3, adapt.Status().Track.Rating, "rating")
+
+	a.fetchCurrentArt() // no frame needed
+	waitFor(t, "cover file published", func() bool { return adapt.Status().Track.ArtPath != "" })
+	path := adapt.Status().Track.ArtPath
+	assert.Equal(t, filepath.Join(a.cacheDir, "art"), filepath.Dir(path), "cover file lives in the cache")
+	f, err := os.Open(path)
+	require.NoError(t, err)
+	defer f.Close()
+	_, format, err := image.DecodeConfig(f)
+	require.NoError(t, err, "cover file decodes")
+	assert.Equal(t, "jpeg", format)
+
+	// A reconnect forgets the files: a new server's cover ids are its own.
+	a.mu.Lock()
+	a.resetSessionLocked()
+	a.mu.Unlock()
+	assert.Empty(t, adapt.Status().Track.ArtPath, "cover file after reset")
+}
+
+func TestSaveArtFileReusesAndPrunes(t *testing.T) {
+	dir := t.TempDir()
+	img := image.NewNRGBA(image.Rect(0, 0, 2, 2))
+
+	path, _, err := saveArtFile(dir, artFileName("https://srv/", "cv"), img)
+	require.NoError(t, err)
+	old := time.Now().Add(-time.Hour)
+	require.NoError(t, os.Chtimes(path, old, old))
+	require.NoError(t, os.WriteFile(path, []byte("marker"), 0o600))
+
+	again, _, err := saveArtFile(dir, artFileName("https://srv", "cv"), img)
+	require.NoError(t, err)
+	assert.Equal(t, path, again, "trailing slash names the same server")
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	assert.Equal(t, "marker", string(data), "an existing file is not rewritten")
+	info, err := os.Stat(path)
+	require.NoError(t, err)
+	assert.True(t, info.ModTime().After(old), "reuse refreshes the modification time")
+	assert.NotEqual(t, path, filepath.Join(dir, artFileName("https://other", "cv")), "servers never share a file")
+
+	// Fill past the limit with older files: the oldest go, the fresh one stays.
+	for i := range artFileLimit - 1 {
+		p, _, err := saveArtFile(dir, artFileName("https://srv", fmt.Sprint("old-", i)), img)
+		require.NoError(t, err)
+		at := old.Add(time.Duration(i) * time.Second)
+		require.NoError(t, os.Chtimes(p, at, at))
+	}
+	_, pruned, err := saveArtFile(dir, artFileName("https://srv", "new"), img)
+	require.NoError(t, err)
+	assert.Equal(t, []string{filepath.Join(dir, artFileName("https://srv", "old-0"))}, pruned)
+	entries, err := os.ReadDir(dir)
+	require.NoError(t, err)
+	assert.Len(t, entries, artFileLimit)
+	_, err = os.Stat(path)
+	assert.NoError(t, err, "the cover just used survives pruning")
 }

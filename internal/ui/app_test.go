@@ -33,6 +33,7 @@ func newTestAppAt(t *testing.T, cfg config.Config, path string) *App {
 	// New starts background pumps (the play-next handover queue); cancel
 	// the context so they exit when the test ends.
 	t.Cleanup(a.cancel)
+	a.cacheDir = t.TempDir()
 	a.mu.Lock()
 	a.st.player = &player.Player{}
 	a.st.playerReady = true

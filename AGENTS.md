@@ -142,7 +142,11 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   request (artSeq + generation; a newer fetch or reconnect drops stale
   results), decoded off the UI thread, FIFO-cached (`artCache`) with a
   per-cover failure backoff — cosmetic failures never reach the transport
-  error bar
+  error bar. Each fetched cover is also kept as a JPEG under the cache
+  dir's `art/` (named by a hash of server + cover id, reused rather than
+  rewritten, least recently used pruned) for MPRIS's `mpris:artUrl`;
+  every `invalidate` wakes a pump that republishes MPRIS state, so
+  rating edits and scans reach desktop clients too
 - Stream URLs are resolved once per track when play is pressed (cached in
   `urlCache`) and the whole queue is handed to the player in one call; the
   buffering/prefetch strategy lives entirely in `internal/player`

@@ -30,6 +30,13 @@ func (m *mediaAdapter) Status() media.Status {
 	a := m.app
 	a.mu.Lock()
 	ps, ready := a.st.ps, a.st.playerReady
+	var rating int
+	var artPath string
+	if t, ok := currentOrParkedTrack(ps); ok {
+		if meta, known := a.metaByID[t.ID]; known {
+			rating, artPath = meta.Rating, a.artFiles[coverIDOf(meta)]
+		}
+	}
 	a.mu.Unlock()
 
 	st := media.Status{Volume: ps.Volume}
@@ -57,7 +64,7 @@ func (m *mediaAdapter) Status() media.Status {
 	// parked fallbacks cover Stop mid-run (the interrupted temporary track)
 	// and Stop on the source queue. The stream URL never crosses this
 	// boundary: media.Track has no field for it (stream URLs embed auth
-	// tokens).
+	// tokens), and art is only ever a local file's path.
 	if t, ok := currentOrParkedTrack(ps); ok {
 		dur := secondsDur(ps.Duration)
 		if dur <= 0 {
@@ -69,6 +76,8 @@ func (m *mediaAdapter) Status() media.Status {
 			Artist:   t.Artist,
 			Album:    t.Album,
 			Duration: dur,
+			Rating:   rating,
+			ArtPath:  artPath,
 		}
 		st.Position = secondsDur(ps.Position)
 	}

@@ -374,8 +374,12 @@ type App struct {
 	lastSelected int  // detects selection changes to reset table scroll
 
 	// MPRIS media keys; inert without a session bus and in tests
-	// because only Run starts it.
-	media *media.Server
+	// because only Run starts it. Every invalidate wakes mediaCh's pump,
+	// which publishes whatever changed. artFiles (a.mu-guarded) maps cover
+	// ids to the on-disk copies media clients are pointed at.
+	media    *media.Server
+	mediaCh  chan struct{}
+	artFiles map[string]string
 }
 
 // New creates the app. cfg holds the persisted settings; cfgPath is where
@@ -400,6 +404,8 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 		searchDebounce: searchDebounceDelay,
 		pnCh:           make(chan pnAppend, pnAppendQueue),
 		mixCh:          make(chan struct{}, 1),
+		mediaCh:        make(chan struct{}, 1),
+		artFiles:       make(map[string]string),
 
 		libraryInterval: libraryRefreshInterval,
 		libraryRetry:    libraryRetryInterval,
@@ -441,6 +447,7 @@ func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
 	a.w.passEd.SetText(cfg.Password)
 	a.w.volume.Value = float32(clamp01(cfg.Volume / 100))
 	a.media = media.New("gmusic", &mediaAdapter{app: a}, log)
+	go a.pumpMedia()
 	a.transportPlayPause = func() {
 		a.playPause(a.playerOp)
 	}
@@ -1015,6 +1022,7 @@ func (a *App) resetSessionLocked() {
 	a.artOrder = nil
 	a.artFailAfter = make(map[string]time.Time)
 	a.artInflight = ""
+	a.artFiles = make(map[string]string)
 	a.st.playlists = nil
 	a.st.playlistsErr = ""
 	a.st.playlistsLoading = false
@@ -1406,7 +1414,6 @@ func (a *App) ensurePlayer() {
 		a.st.playerErr = ""
 		a.mu.Unlock()
 		a.invalidate()
-		a.media.Update() // capabilities just changed: the player exists now
 		go a.watchPlayer(p)
 		// The player may have been the last missing piece of a pending
 		// startup restore.
@@ -1432,8 +1439,7 @@ func (a *App) watchPlayer(p *player.Player) {
 		a.mixTick(ps)
 		a.playlogTick(ps)
 		a.recordTitle(ps)
-		// Publish status/metadata/capabilities to the desktop (MPRIS).
-		a.media.Update()
+		a.fetchCurrentArt()
 		a.invalidate()
 	}
 }
@@ -1580,8 +1586,25 @@ func (a *App) update(fn func(s *state)) {
 }
 
 func (a *App) invalidate() {
+	select {
+	case a.mediaCh <- struct{}{}:
+	default:
+	}
 	if a.window != nil {
 		a.window.Invalidate()
+	}
+}
+
+// pumpMedia publishes state changes to the desktop (MPRIS) off the caller,
+// as invalidate may run with a.mu held and Status takes it.
+func (a *App) pumpMedia() {
+	for {
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-a.mediaCh:
+			a.media.Update()
+		}
 	}
 }
 

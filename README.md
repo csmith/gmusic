@@ -69,7 +69,7 @@ browse your playlists and play them through local mpv playback in a single
   the server cannot serve it
 - Global media keys via MPRIS: play / pause / stop / next /
   previous work system-wide (desktop shells and `playerctl`), which also
-  see the current track's title, artist and album
+  see the current track's title, artist, album, rating and cover
 - Resume: the playback position is remembered per server account — the
   next start reconnects, opens that playlist and cues the same track and
   position, paused, waiting for you; nothing ever auto-plays. If the
@@ -174,5 +174,7 @@ make fmt      # gofmt -w (formatting fixes are not part of verify)
   seeking (`CanSeek` is false) and volume is published but read-only.
   Stop halts playback and reports Stopped while retaining the queue; the
   media-key Play then restarts it at the stopped track. Published
-  metadata contains only title/artist/album/duration — never stream URLs
-  or their auth tokens.
+  metadata contains only title/artist/album/duration/rating and a
+  `file://` URL to a copy of the cover in gmusic's cache directory (the
+  least recently used are pruned) — never stream or cover URLs, which
+  carry auth tokens.

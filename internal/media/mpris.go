@@ -3,6 +3,8 @@ package media
 import (
 	"context"
 	"log/slog"
+	"net/url"
+	"path/filepath"
 	"reflect"
 	"sync"
 	"time"
@@ -336,9 +338,10 @@ func unitVolume(v float64) float64 {
 	}
 }
 
-// metadataFor builds the MPRIS Metadata a{sv}. It deliberately contains no
-// URLs of any kind: stream URLs embed this server's auth tokens, so only
-// display metadata and a sanitized object-path track identifier are shared.
+// metadataFor builds the MPRIS Metadata a{sv}. The only URL it ever carries
+// is a file:// URL built from a local cover path: stream and cover URLs
+// embed this server's auth tokens, so only display metadata, a sanitized
+// object-path track identifier and the local art file are shared.
 func metadataFor(t Track) map[string]dbus.Variant {
 	m := map[string]dbus.Variant{}
 	if t.ID == "" {
@@ -356,6 +359,13 @@ func metadataFor(t Track) map[string]dbus.Variant {
 	}
 	if t.Album != "" {
 		m["xesam:album"] = dbus.MakeVariant(t.Album)
+	}
+	if t.Rating > 0 {
+		m["xesam:userRating"] = dbus.MakeVariant(float64(min(t.Rating, 5)) / 5)
+	}
+	if filepath.IsAbs(t.ArtPath) {
+		u := url.URL{Scheme: "file", Path: filepath.ToSlash(t.ArtPath)}
+		m["mpris:artUrl"] = dbus.MakeVariant(u.String())
 	}
 	return m
 }

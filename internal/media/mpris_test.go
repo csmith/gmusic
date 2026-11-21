@@ -70,7 +70,8 @@ func TestMetadataHasNoURLsOrTokens(t *testing.T) {
 		},
 	)
 	assert.NotContains(t, m, "mpris:url", "stream URLs embed auth tokens")
-	assert.NotContains(t, m, "mpris:artUrl", "the app has no vetted art source")
+	assert.NotContains(t, m, "mpris:artUrl", "no local cover file")
+	assert.NotContains(t, m, "xesam:userRating", "unrated")
 	id, ok := m["mpris:trackid"].Value().(dbus.ObjectPath)
 	require.True(t, ok, "mpris:trackid = %v, want an object path", m["mpris:trackid"].Value())
 	assert.False(t, containsSecretShape(string(id)), "mpris:trackid = %q looks like a URL or token", id)
@@ -78,6 +79,16 @@ func TestMetadataHasNoURLsOrTokens(t *testing.T) {
 	assert.Equal(t, []string{"artist"}, m["xesam:artist"].Value())
 
 	assert.Empty(t, metadataFor(Track{}))
+}
+
+func TestMetadataRatingAndArt(t *testing.T) {
+	m := metadataFor(Track{ID: "tr-1", Rating: 4, ArtPath: "/home/u/.cache/gmusic/art/a b.jpg"})
+	assert.InDelta(t, 0.8, m["xesam:userRating"].Value(), 1e-9)
+	assert.Equal(t, "file:///home/u/.cache/gmusic/art/a%20b.jpg", m["mpris:artUrl"].Value())
+
+	// Only absolute local paths become URLs: anything else is left out.
+	m = metadataFor(Track{ID: "tr-1", ArtPath: "https://music.example.com/rest/getCoverArt?t=abc"})
+	assert.NotContains(t, m, "mpris:artUrl")
 }
 
 // containsSecretShape reports whether s is URL-shaped or carries the t= /

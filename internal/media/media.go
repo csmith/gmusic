@@ -36,6 +36,8 @@ type Track struct {
 	Artist   string
 	Album    string
 	Duration time.Duration
+	Rating   int    // the user's 0–5 stars, 0 when unrated
+	ArtPath  string // absolute path of a local cover file, "" when none
 }
 
 // Status is the snapshot the server publishes.

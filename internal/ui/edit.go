@@ -136,6 +136,9 @@ func (a *App) editTrack(id string, tr navidrome.Track, kind editKind, value int,
 			}
 		}
 		a.mu.Unlock()
+		if current {
+			a.invalidate()
+		}
 		if current && err != nil {
 			a.setOpErr(kind.label() + ": " + sanitizeErr(err))
 		}
