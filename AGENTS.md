@@ -31,6 +31,16 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   restores into another session. Missing file = defaults (volume 70).
   Saved atomically, dir 0700 / file 0600, **password in plaintext by
   design**
+- `internal/media/` — MPRIS server on the session bus (media keys,
+  `playerctl`, desktop shells), UI-agnostic: it drives a `Controller` the UI
+  implements (`internal/ui/mpris.go`) and publishes its `Status`. Best
+  effort — no session bus, or the name already owned, leaves it inert.
+  `Update` emits one batched PropertiesChanged with only what changed
+  (never Position, per the spec). Transport calls reply at once and run on
+  their own goroutine with a timeout, so a wedged mpv never blocks a media
+  key. Read-only properties, no seeking. Metadata never carries stream or
+  cover URLs (they embed auth tokens): track ids are sanitized into object
+  paths, and art is only a `file://` URL to a local cache copy
 - `internal/mix/` — pure generator behind the live mix: weighted random picks
   from a library snapshot, chained from a seed track, with a 6-hour cooldown
   that relaxes rather than ending the mix on a small pool (weighting cooling
