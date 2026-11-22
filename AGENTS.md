@@ -10,7 +10,10 @@ Module: `chameth.com/gmusic` | Go 1.27 | License: MIT
 
 ## Makefile targets
 
-- `make build` — compile and produce `gmusic` binary (requires CGO + Wayland/X11 dev headers)
+- `make build` — compile and produce `gmusic` binary with the Gio app ID
+  `com.chameth.gmusic` (requires CGO + Wayland/X11 dev headers)
+- `make install` — build, then install the binary, icon and desktop entry
+  (`assets/`) under `PREFIX` (default `~/.local`)
 - `make verify` — build, vet, staticcheck, gofmt check, test (non-mutating; `make fmt` formats in place)
 - `make test` — `go test ./...`
 

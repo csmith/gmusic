@@ -118,8 +118,13 @@ install hint and playback retries the next time you press play.
 ## Running
 
 ```sh
-go run .          # or: make build && ./gmusic
+make install
 ```
+
+This builds gmusic and installs the binary, with a desktop entry and icon,
+under `~/.local` (or `PREFIX`), so it can be started from your launcher or
+as `gmusic`. A plain `go build` or `go run .` lacks the app ID the desktop
+entry is matched by, so its window gets no icon.
 
 Only one instance runs per user: launching gmusic again while it is up
 asks the running window to raise itself and exits immediately, before

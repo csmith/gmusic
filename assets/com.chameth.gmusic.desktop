@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=gmusic
+Comment=Navidrome music player
+Exec=gmusic
+Icon=com.chameth.gmusic
+StartupWMClass=com.chameth.gmusic
+Terminal=false
+Categories=AudioVideo;Audio;Player;
