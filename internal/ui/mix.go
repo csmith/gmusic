@@ -538,9 +538,7 @@ func sliderToWeight(pos float32) float64 {
 	return rounded
 }
 
-// stepSlider moves pos by steps points of a grid spaced grid apart, from the
-// point nearest it, so a value left between points by a drag still moves the
-// way it was pushed.
+// stepSlider moves pos by steps grid points, starting from its nearest point.
 func stepSlider(pos float32, steps int, grid float32) float32 {
 	last := int(math.Round(float64(1 / grid)))
 	return float32(min(max(int(math.Round(float64(pos/grid)))+steps, 0), last)) / float32(last)
