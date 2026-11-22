@@ -41,9 +41,7 @@ func (e transientError) Error() string { return e.err.Error() }
 func (e transientError) Unwrap() error { return e.err }
 
 func isTransientStatus(code int) bool {
-	return code == http.StatusRequestTimeout ||
-		code == http.StatusTooManyRequests ||
-		code >= 500
+	return code == http.StatusRequestTimeout || code == http.StatusTooManyRequests || code >= 500
 }
 
 // readHead consumes up to sniffLen leading bytes of resp.Body.
@@ -121,7 +119,9 @@ func (d *downloader) fetchOnce(ctx context.Context, rawURL, key string) error {
 		return permanentError{errors.New(msg)}
 	}
 	if resp.ContentLength > d.maxFile {
-		return permanentError{fmt.Errorf("track size %d exceeds prefetch limit %d bytes", resp.ContentLength, d.maxFile)}
+		return permanentError{
+			fmt.Errorf("track size %d exceeds prefetch limit %d bytes", resp.ContentLength, d.maxFile),
+		}
 	}
 
 	// The temporary file exists before the first blocking body read, so a
@@ -146,10 +146,7 @@ func (d *downloader) fetchOnce(ctx context.Context, rawURL, key string) error {
 			if msg, ok := nonAudioType(resp.Header.Get("Content-Type")); ok {
 				return permanentError{errors.New(msg)}
 			}
-			n, err := io.Copy(
-				w,
-				io.LimitReader(io.MultiReader(bytes.NewReader(head), resp.Body), d.maxFile+1),
-			)
+			n, err := io.Copy(w, io.LimitReader(io.MultiReader(bytes.NewReader(head), resp.Body), d.maxFile+1))
 			if err != nil {
 				if ctx.Err() != nil {
 					return ctx.Err()

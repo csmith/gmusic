@@ -605,30 +605,31 @@ func (a *App) layoutSidebarRow(
 				bg,
 				gtx.Focused(cl),
 				func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(
-						gtx,
-						func(gtx layout.Context) layout.Dimensions {
-							return layout.Flex{Axis: layout.Vertical}.Layout(
-								gtx,
-								layout.Rigid(
-									func(gtx layout.Context) layout.Dimensions {
-										t := material.Body1(a.theme, title)
-										t.Color = a.cols.primary
-										t.MaxLines = 1
-										t.Truncator = "…"
-										return t.Layout(gtx)
-									},
-								),
-								layout.Rigid(
-									func(gtx layout.Context) layout.Dimensions {
-										t := material.Caption(a.theme, summary)
-										t.Color = a.cols.secondary
-										return t.Layout(gtx)
-									},
-								),
-							)
-						},
-					)
+					return layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(14), Right: unit.Dp(14)}.
+						Layout(
+							gtx,
+							func(gtx layout.Context) layout.Dimensions {
+								return layout.Flex{Axis: layout.Vertical}.Layout(
+									gtx,
+									layout.Rigid(
+										func(gtx layout.Context) layout.Dimensions {
+											t := material.Body1(a.theme, title)
+											t.Color = a.cols.primary
+											t.MaxLines = 1
+											t.Truncator = "…"
+											return t.Layout(gtx)
+										},
+									),
+									layout.Rigid(
+										func(gtx layout.Context) layout.Dimensions {
+											t := material.Caption(a.theme, summary)
+											t.Color = a.cols.secondary
+											return t.Layout(gtx)
+										},
+									),
+								)
+							},
+						)
 				},
 			)
 		},
@@ -951,7 +952,10 @@ func (a *App) layoutTracksHeader(gtx layout.Context) layout.Dimensions {
 									if len(s.tracks) == 0 {
 										return layout.Dimensions{}
 									}
-									t := material.Caption(a.theme, playlistSummary(len(s.tracks), sumDurations(s.tracks)))
+									t := material.Caption(
+										a.theme,
+										playlistSummary(len(s.tracks), sumDurations(s.tracks)),
+									)
 									t.Color = a.cols.secondary
 									return t.Layout(gtx)
 								},
@@ -1379,7 +1383,12 @@ func (a *App) layoutTransport(gtx layout.Context) layout.Dimensions {
 												if !s.playerReady || !canGoPrevious(s.ps) {
 													gtx = gtx.Disabled()
 												}
-												return a.iconButton(gtx, &a.w.prevBtn, iconPrev, a.cols.primary, "Previous track")
+												return a.iconButton(gtx,
+													&a.w.prevBtn,
+													iconPrev,
+													a.cols.primary,
+													"Previous track",
+												)
 											},
 										),
 										layout.Rigid(spacer(2)),
@@ -1392,7 +1401,12 @@ func (a *App) layoutTransport(gtx layout.Context) layout.Dimensions {
 												if toggleWouldPause(s.ps) {
 													kind = iconPause
 												}
-												return a.iconButton(gtx, &a.w.pauseBtn, kind, a.cols.accent, "Play or pause")
+												return a.iconButton(gtx,
+													&a.w.pauseBtn,
+													kind,
+													a.cols.accent,
+													"Play or pause",
+												)
 											},
 										),
 										layout.Rigid(spacer(2)),
@@ -1401,7 +1415,12 @@ func (a *App) layoutTransport(gtx layout.Context) layout.Dimensions {
 												if !s.playerReady || !hasProgramme(s.ps) {
 													gtx = gtx.Disabled()
 												}
-												return a.iconButton(gtx, &a.w.nextBtn, iconNext, a.cols.primary, "Next track")
+												return a.iconButton(gtx,
+													&a.w.nextBtn,
+													iconNext,
+													a.cols.primary,
+													"Next track",
+												)
 											},
 										),
 									)
@@ -1698,10 +1717,7 @@ func (a *App) focusRing(gtx layout.Context, size image.Point, outset int) {
 		gtx.Ops,
 		a.cols.accent,
 		clip.Stroke{
-			Path: clip.UniformRRect(
-				image.Rectangle{Max: size}.Inset(width/2-outset),
-				gtx.Dp(4)+outset,
-			).Path(gtx.Ops),
+			Path:  clip.UniformRRect(image.Rectangle{Max: size}.Inset(width/2-outset), gtx.Dp(4)+outset).Path(gtx.Ops),
 			Width: float32(width),
 		}.Op(),
 	)
@@ -1849,10 +1865,7 @@ func (a *App) layoutSearchBody(gtx layout.Context) layout.Dimensions {
 										t.MaxLines = 2
 										return layout.Inset{Right: unit.Dp(8)}.Layout(gtx, t.Layout)
 									case len(s.searchResults) > 0:
-										t := material.Caption(
-											a.theme,
-											itoa(len(s.searchResults))+" results",
-										)
+										t := material.Caption(a.theme, itoa(len(s.searchResults))+" results")
 										t.Color = a.cols.secondary
 										return t.Layout(gtx)
 									default:

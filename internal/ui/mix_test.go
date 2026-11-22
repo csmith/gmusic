@@ -1217,7 +1217,11 @@ func TestMixQueueShownOnlyForALiveMix(t *testing.T) {
 						s.playGen = 2
 						s.playMix = true
 						s.ps = player.State{
-							Queue:       []player.Track{{ID: "a", Title: "A"}, {ID: "b", Title: "B"}, {ID: "c", Title: "C"}},
+							Queue: []player.Track{
+								{ID: "a", Title: "A"},
+								{ID: "b", Title: "B"},
+								{ID: "c", Title: "C"},
+							},
 							Index:       1,
 							Playing:     true,
 							PlayNextPos: -1,
@@ -1265,7 +1269,10 @@ func liveMixApp(a *App, ps player.State) {
 func abcdeQueue(index int) player.State {
 	return player.State{
 		Queue: []player.Track{
-			{ID: "a", Title: "A"}, {ID: "b", Title: "B"}, {ID: "c", Title: "C"}, {ID: "d", Title: "D"}, {ID: "e", Title: "E"},
+			{
+				ID:    "a",
+				Title: "A",
+			}, {ID: "b", Title: "B"}, {ID: "c", Title: "C"}, {ID: "d", Title: "D"}, {ID: "e", Title: "E"},
 		},
 		Index:       index,
 		Playing:     true,

@@ -177,11 +177,7 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 		p.Begin(gtx.Ops)
 		p.MoveTo(f32.Pt(12*px, 21*px))
 		for _, c := range heartCurves {
-			p.CubeTo(
-				f32.Pt(c[0].X*px, c[0].Y*px),
-				f32.Pt(c[1].X*px, c[1].Y*px),
-				f32.Pt(c[2].X*px, c[2].Y*px),
-			)
+			p.CubeTo(f32.Pt(c[0].X*px, c[0].Y*px), f32.Pt(c[1].X*px, c[1].Y*px), f32.Pt(c[2].X*px, c[2].Y*px))
 		}
 		p.Close()
 		fill(p.End())

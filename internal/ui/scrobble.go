@@ -125,9 +125,7 @@ func (a *App) scrobbleTickLocked(ps player.State) {
 	if duration <= 0 {
 		duration = float64(tr.Duration)
 	}
-	if duration <= scrobbleMinTrackSeconds ||
-		s.listened < scrobbleThresholdSeconds(duration) ||
-		!a.sessionOwnsQueue() {
+	if duration <= scrobbleMinTrackSeconds || s.listened < scrobbleThresholdSeconds(duration) || !a.sessionOwnsQueue() {
 		return
 	}
 	s.submitted = true

@@ -94,10 +94,7 @@ func TestSearchEnterSubmitsThroughRouter(t *testing.T) {
 	require.True(t, a.searchOpen, "Ctrl+K did not open the search overlay")
 
 	a.w.searchEd.SetText("immediate")
-	et.r.Queue(
-		key.Event{Name: key.NameReturn, State: key.Press},
-		key.Event{Name: key.NameReturn, State: key.Release},
-	)
+	et.r.Queue(key.Event{Name: key.NameReturn, State: key.Press}, key.Event{Name: key.NameReturn, State: key.Release})
 	et.frame()
 
 	// Enter must reach searchSubmit through the editor's submit filter —

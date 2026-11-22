@@ -32,8 +32,14 @@ func TestScrobbleRetryUsesPlaybackClockBoundary(t *testing.T) {
 	a.mu.Unlock()
 	require.True(t, retryAt.Equal(clock.Now().Add(delay)), "retryAt = %v, want playback clock + delay", retryAt)
 	server.setFailSubmission(false)
-	ps := player.State{Queue: scrobbleQueue(), Index: 0, Playing: true,
-		Position: position, Duration: 300, PlaySeq: 1}
+	ps := player.State{
+		Queue:    scrobbleQueue(),
+		Index:    0,
+		Playing:  true,
+		Position: position,
+		Duration: 300,
+		PlaySeq:  1,
+	}
 	clock.Advance(delay - time.Nanosecond)
 	a.scrobbleTick(ps)
 	a.mu.Lock()

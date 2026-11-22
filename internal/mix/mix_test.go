@@ -285,7 +285,10 @@ func TestRelaxedCooldownKeepsExclusions(t *testing.T) {
 
 func TestRelaxedCooldownFavoursLongestCooled(t *testing.T) {
 	g, c := newGen()
-	g.SetLibrary([]navidrome.Track{playedAt("recent", c.t.Add(-10*time.Minute)), playedAt("old", c.t.Add(-5*time.Hour))})
+	g.SetLibrary([]navidrome.Track{
+		playedAt("recent", c.t.Add(-10*time.Minute)),
+		playedAt("old", c.t.Add(-5*time.Hour)),
+	})
 
 	const slots = 2000
 	old := 0
@@ -396,7 +399,12 @@ func TestWeightChangeOnlyMovesPicksItAffects(t *testing.T) {
 
 	nudged := base
 	nudged.Rated[2] *= 1.05
-	assert.Greater(t, sharedPositions(before, g.Generate(nudged, "", nil, 0, 200)), 60, "a nudge keeps most of the list")
+	assert.Greater(
+		t,
+		sharedPositions(before, g.Generate(nudged, "", nil, 0, 200)),
+		60,
+		"a nudge keeps most of the list",
+	)
 
 	// The library has no track past position 10.
 	unused := base

@@ -529,10 +529,7 @@ func (a *App) Run() {
 	go a.exitOnSignal(sigs, os.Exit)
 	go func() {
 		w := &app.Window{}
-		w.Option(
-			app.Size(unit.Dp(windowWidthDp), unit.Dp(windowHeightDp)),
-			app.Title(windowTitleDefault),
-		)
+		w.Option(app.Size(unit.Dp(windowWidthDp), unit.Dp(windowHeightDp)), app.Title(windowTitleDefault))
 		// Publish the window under the lock so Raise (called from other
 		// goroutines) can never race this write.
 		a.mu.Lock()
@@ -1319,9 +1316,7 @@ func (a *App) handOverQueue(tracks []navidrome.Track, plID string, isMix bool, i
 		// check and commit, never across the blocking player IPC.
 		a.handoverMu.Lock()
 		a.mu.Lock()
-		stale := seq != a.playSeq ||
-			(tableSeq > 0 && tableSeq != a.tracksSeq) ||
-			gen != a.st.gen
+		stale := seq != a.playSeq || (tableSeq > 0 && tableSeq != a.tracksSeq) || gen != a.st.gen
 		if !stale {
 			// The handover will go ahead: this queue belongs to this
 			// session, so scrobbling may proceed for it, and the resume

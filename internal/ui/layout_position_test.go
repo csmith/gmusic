@@ -115,12 +115,7 @@ func TestAlbumArtCenteredWithinSidebar(t *testing.T) {
 	var imgOps op.Ops
 	gtx = headlessContext(&imgOps, sidebarWidthDp, windowHeightDp)
 	gtx.Constraints = layout.Constraints{Max: image.Pt(innerW, side)}
-	assert.Equal(
-		t,
-		image.Pt(side, side),
-		a.layoutArtSquare(gtx, side).Size,
-		"decoded cover must fill the same square",
-	)
+	assert.Equal(t, image.Pt(side, side), a.layoutArtSquare(gtx, side).Size, "decoded cover must fill the same square")
 }
 
 func TestSidebarSectionRulesPositionAndDoNotDouble(t *testing.T) {
@@ -175,12 +170,7 @@ func TestSidebarSectionRulesPositionAndDoNotDouble(t *testing.T) {
 	// Gio-derived ordering: every rigid slot is offered the space
 	// still remaining after the rigid slots laid out before it, so the
 	// recorded maxima pin each rule and the art to their boundaries.
-	assert.Equal(
-		t,
-		windowHeightDp-headerH,
-		rec.cons["rule-heading"].Max.Y,
-		"rule-heading directly follows the heading",
-	)
+	assert.Equal(t, windowHeightDp-headerH, rec.cons["rule-heading"].Max.Y, "rule-heading directly follows the heading")
 	assert.Equal(
 		t,
 		windowHeightDp-headerH-1-errH,
@@ -231,12 +221,7 @@ func TestSidebarSectionRulesPositionAndDoNotDouble(t *testing.T) {
 	errH = rec.dims["mix"].Size.Y + rec.dims["playlists-error"].Size.Y
 	artH = rec.dims["art"].Size.Y
 	flexSize = rec.cons["playlists"].Max.Y
-	assert.Equal(
-		t,
-		flexSize,
-		rec.dims["playlists"].Size.Y,
-		"playlist list must still fill its flexed slot",
-	)
+	assert.Equal(t, flexSize, rec.dims["playlists"].Size.Y, "playlist list must still fill its flexed slot")
 	assert.Equal(
 		t,
 		windowHeightDp,
@@ -251,12 +236,7 @@ func TestSidebarSectionRulesPositionAndDoNotDouble(t *testing.T) {
 		rec.cons["queue"].Max.Y,
 		"queue section directly follows rule-queue",
 	)
-	assert.Equal(
-		t,
-		windowHeightDp-headerH-1-errH-1-queueH-1,
-		rec.cons["art"].Max.Y,
-		"art directly follows rule-art",
-	)
+	assert.Equal(t, windowHeightDp-headerH-1-errH-1-queueH-1, rec.cons["art"].Max.Y, "art directly follows rule-art")
 	assert.Equal(
 		t,
 		windowHeightDp-artH,
@@ -278,14 +258,7 @@ func TestSidebarDegradesGracefullyAtSmallHeights(t *testing.T) {
 	for _, h := range []int{windowHeightDp, 300, 200, 120, 24, 0} {
 		rec, _ := laySidebarContent(a, h)
 		for _, name := range []string{"rule-heading", "rule-queue"} {
-			require.Equal(
-				t,
-				image.Pt(sidebarWidthDp, 1),
-				rec.dims[name].Size,
-				"%s at height %d",
-				name,
-				h,
-			)
+			require.Equal(t, image.Pt(sidebarWidthDp, 1), rec.dims[name].Size, "%s at height %d", name, h)
 		}
 		rigidPrefix := rec.dims["header"].Size.Y + 1 + rec.dims["mix"].Size.Y + rec.dims["playlists-error"].Size.Y + 1 +
 			rec.dims["queue"].Size.Y + 1
@@ -382,21 +355,13 @@ scan:
 			}
 		}
 	}
-	require.NotEqual(
-		t,
-		f32.Point{},
-		inPanel,
-		"first result's action button not found inside the panel",
-	)
+	require.NotEqual(t, f32.Point{}, inPanel, "first result's action button not found inside the panel")
 
 	// Pass 2: the full frame. Hover is edge-triggered (gio fires Enter
 	// only when the pointer moves into an area), so first park the pointer
 	// on a neutral point, then move to the button's expected position:
 	// the whole-window-centred panel origin plus its in-panel offset.
-	origin := f32.Pt(
-		float32(windowWidthDp-searchPanelWidthDp)/2,
-		float32(windowHeightDp-searchPanelHeightDp)/2,
-	)
+	origin := f32.Pt(float32(windowWidthDp-searchPanelWidthDp)/2, float32(windowHeightDp-searchPanelHeightDp)/2)
 	at := origin.Add(inPanel)
 	et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: f32.Pt(5, 5)})
 	et.frame()
@@ -415,10 +380,5 @@ scan:
 	// nothing may hover.
 	et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: inPanel})
 	et.frame()
-	assert.False(
-		t,
-		hovered(),
-		"a result action hovers at the un-centred panel offset %v",
-		inPanel,
-	)
+	assert.False(t, hovered(), "a result action hovers at the un-centred panel offset %v", inPanel)
 }

@@ -156,7 +156,12 @@ func TestFriendlyPlayerError(t *testing.T) {
 	assert.True(t, strings.HasPrefix(got, "mpv was not found"), "friendlyPlayerError(missing mpv) = %q", got)
 
 	err = errors.New("open failed: https://host/stream?t=secret busy")
-	assert.Equal(t, "open failed: <url> busy", friendlyPlayerError(err), "friendlyPlayerError(url leak) must be redacted")
+	assert.Equal(
+		t,
+		"open failed: <url> busy",
+		friendlyPlayerError(err),
+		"friendlyPlayerError(url leak) must be redacted",
+	)
 }
 
 func TestNowPlayingText(t *testing.T) {

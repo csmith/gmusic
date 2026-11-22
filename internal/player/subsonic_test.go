@@ -654,7 +654,12 @@ func TestCachedJSONEntryIsPurgedAndStreamsRemotely(t *testing.T) {
 	)
 	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: url}}, 0), "Play")
 	waitFor(t, env.p, "remote stream playing", func(s State) bool { return s.Playing })
-	assert.Equal(t, []string{url}, env.mpv.LoadFiles(), "loadfile target must be the remote URL (poisoned entry ignored)")
+	assert.Equal(
+		t,
+		[]string{url},
+		env.mpv.LoadFiles(),
+		"loadfile target must be the remote URL (poisoned entry ignored)",
+	)
 	_, err = os.Stat(c.path(key))
 	require.ErrorIs(t, err, fs.ErrNotExist, "poisoned cache entry not removed")
 }
@@ -666,11 +671,7 @@ func TestIsJSONFile(t *testing.T) {
 	audioPath := filepath.Join(dir, "a")
 	require.NoError(
 		t,
-		os.WriteFile(
-			audioPath,
-			append([]byte("RIFF\x24\x00\x00\x00WAVEfmt "), make([]byte, sniffLen)...),
-			0o600,
-		),
+		os.WriteFile(audioPath, append([]byte("RIFF\x24\x00\x00\x00WAVEfmt "), make([]byte, sniffLen)...), 0o600),
 	)
 	assert.True(t, isJSONFile(jsonPath), "JSON file not detected")
 	assert.False(t, isJSONFile(audioPath), "audio file misdetected as JSON")

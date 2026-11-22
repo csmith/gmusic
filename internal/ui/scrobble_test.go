@@ -58,8 +58,7 @@ func newScrobbleApp(t *testing.T) (*App, *fakeServer, *scrobbleClock) {
 			return stateOf(
 				a,
 				func(st *state) bool {
-					return st.conn == connOnline &&
-						equalStrings(trackIDs(st.tracks), []string{"t1", "t2"})
+					return st.conn == connOnline && equalStrings(trackIDs(st.tracks), []string{"t1", "t2"})
 				},
 			)
 		},

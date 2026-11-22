@@ -34,10 +34,7 @@ func TestXvfbVisualSmoke(t *testing.T) {
 	}
 
 	w := new(app.Window)
-	w.Option(
-		app.Size(unit.Dp(windowWidthDp), unit.Dp(windowHeightDp)),
-		app.Title("gmusic visual smoke"),
-	)
+	w.Option(app.Size(unit.Dp(windowWidthDp), unit.Dp(windowHeightDp)), app.Title("gmusic visual smoke"))
 	a := newTestApp(t, config.Config{})
 
 	done := make(chan struct{})

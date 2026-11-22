@@ -188,12 +188,7 @@ func TestPlayNextAtEndOfSourceDrainsToIdle(t *testing.T) {
 	assert.Equal(t, len(source), st.Index, "cursor one past the end")
 
 	env.mpv.EndFile("eof")
-	waitFor(
-		t,
-		env.p,
-		"second temp",
-		func(s State) bool { return s.PlaySeq == 3 && s.PlayNextPos == 1 && !s.Loading },
-	)
+	waitFor(t, env.p, "second temp", func(s State) bool { return s.PlaySeq == 3 && s.PlayNextPos == 1 && !s.Loading })
 	env.mpv.EndFile("eof")
 	st = waitFor(t, env.p, "drained to idle", func(s State) bool { return !s.Playing && !s.Loading })
 	assert.Equal(t, len(source), st.Index, "Index after idle drain")
@@ -422,12 +417,7 @@ func TestPlayNextThenDrainWithoutSourceIdles(t *testing.T) {
 
 	require.NoError(t, env.p.PlayNext(ctx, temp))
 	require.NoError(t, env.p.Next(ctx))
-	waitFor(
-		t,
-		env.p,
-		"x0",
-		func(s State) bool { return s.PlayNextActive && !s.Loading && env.mpv.LoadedCount() == 1 },
-	)
+	waitFor(t, env.p, "x0", func(s State) bool { return s.PlayNextActive && !s.Loading && env.mpv.LoadedCount() == 1 })
 	env.mpv.EndFile("eof")
 	waitFor(
 		t,
@@ -460,12 +450,7 @@ func TestPlayAndCueReplaceRun(t *testing.T) {
 
 	require.NoError(t, env.p.PlayNext(ctx, temp))
 	require.NoError(t, env.p.Cue(ctx, source, 1, 30))
-	st = waitFor(
-		t,
-		env.p,
-		"cued",
-		func(s State) bool { return s.Paused && !s.Loading && env.mpv.LoadedCount() == 3 },
-	)
+	st = waitFor(t, env.p, "cued", func(s State) bool { return s.Paused && !s.Loading && env.mpv.LoadedCount() == 3 })
 	assertRunCleared(t, st)
 	// The run is gone: EOF of the cued track (after resume) must advance in
 	// the source, not into a stale temp track.
@@ -556,12 +541,7 @@ func TestPlayNextArmedWhileIdleStartsOnNext(t *testing.T) {
 	require.NoError(t, env.p.Play(ctx, source, 0))
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
 	env.mpv.EndFile("eof")
-	waitFor(
-		t,
-		env.p,
-		"t1",
-		func(s State) bool { return s.Index == 1 && !s.Loading && env.mpv.LoadedCount() == 2 },
-	)
+	waitFor(t, env.p, "t1", func(s State) bool { return s.Index == 1 && !s.Loading && env.mpv.LoadedCount() == 2 })
 	env.mpv.EndFile("eof")
 	waitFor(t, env.p, "idle at end of queue", func(s State) bool { return !s.Playing && !s.Loading })
 
@@ -580,10 +560,7 @@ func TestPlayNextArmedWhileIdleStartsOnNext(t *testing.T) {
 }
 
 func TestPlayNextPrefetchFollowsRun(t *testing.T) {
-	hs := newHitServer(
-		t,
-		map[string]string{"/temp0.mp3": "AAAACONTENT", "/temp1.mp3": "BBBBCONTENT"},
-	)
+	hs := newHitServer(t, map[string]string{"/temp0.mp3": "AAAACONTENT", "/temp1.mp3": "BBBBCONTENT"})
 	env := newTestPlayer(
 		t,
 		func(cfg *testConfig) {
@@ -684,8 +661,7 @@ func TestPlayNextTempTracksPlayFromCachedFiles(t *testing.T) {
 		env.p,
 		"temp0 playing",
 		func(s State) bool {
-			return s.PlayNextActive && s.PlayNextPos == 0 && s.Playing && !s.Loading &&
-				env.mpv.LoadedCount() == 2
+			return s.PlayNextActive && s.PlayNextPos == 0 && s.Playing && !s.Loading && env.mpv.LoadedCount() == 2
 		},
 	)
 	loads := env.mpv.LoadFiles()
@@ -699,8 +675,7 @@ func TestPlayNextTempTracksPlayFromCachedFiles(t *testing.T) {
 		env.p,
 		"temp1 playing",
 		func(s State) bool {
-			return s.PlayNextActive && s.PlayNextPos == 1 && s.Playing && !s.Loading &&
-				env.mpv.LoadedCount() == 3
+			return s.PlayNextActive && s.PlayNextPos == 1 && s.Playing && !s.Loading && env.mpv.LoadedCount() == 3
 		},
 	)
 	loads = env.mpv.LoadFiles()
@@ -714,8 +689,7 @@ func TestPlayNextTempTracksPlayFromCachedFiles(t *testing.T) {
 		env.p,
 		"source resumed",
 		func(s State) bool {
-			return !s.PlayNextActive && s.Index == 1 && s.Playing && !s.Loading &&
-				env.mpv.LoadedCount() == 4
+			return !s.PlayNextActive && s.Index == 1 && s.Playing && !s.Loading && env.mpv.LoadedCount() == 4
 		},
 	)
 	s1 := env.p.cache.path(cacheKey(source[1].URL))
@@ -781,8 +755,7 @@ func TestPlayNextPrefetchWindowFollowsEffectiveOrderThroughDrain(t *testing.T) {
 		env.p,
 		"temp0 playing",
 		func(s State) bool {
-			return s.PlayNextActive && s.PlayNextPos == 0 && s.Playing && !s.Loading &&
-				env.mpv.LoadedCount() == 2
+			return s.PlayNextActive && s.PlayNextPos == 0 && s.Playing && !s.Loading && env.mpv.LoadedCount() == 2
 		},
 	)
 	waitForCacheHit(t, env.p, source[3].URL)
@@ -800,8 +773,7 @@ func TestPlayNextPrefetchWindowFollowsEffectiveOrderThroughDrain(t *testing.T) {
 		env.p,
 		"temp1 playing",
 		func(s State) bool {
-			return s.PlayNextActive && s.PlayNextPos == 1 && s.Playing && !s.Loading &&
-				env.mpv.LoadedCount() == 3
+			return s.PlayNextActive && s.PlayNextPos == 1 && s.Playing && !s.Loading && env.mpv.LoadedCount() == 3
 		},
 	)
 	waitForCacheHit(t, env.p, source[5].URL)
@@ -817,8 +789,7 @@ func TestPlayNextPrefetchWindowFollowsEffectiveOrderThroughDrain(t *testing.T) {
 		env.p,
 		"source resumed",
 		func(s State) bool {
-			return !s.PlayNextActive && s.Index == 1 && s.Playing && !s.Loading &&
-				env.mpv.LoadedCount() == 4
+			return !s.PlayNextActive && s.Index == 1 && s.Playing && !s.Loading && env.mpv.LoadedCount() == 4
 		},
 	)
 	waitForCacheHit(t, env.p, source[7].URL)
@@ -839,8 +810,7 @@ func TestPlayNextPrefetchWindowFollowsEffectiveOrderThroughDrain(t *testing.T) {
 		env.p,
 		"advanced to track 2",
 		func(s State) bool {
-			return !s.PlayNextActive && s.Index == 2 && s.Playing && !s.Loading &&
-				env.mpv.LoadedCount() == 5
+			return !s.PlayNextActive && s.Index == 2 && s.Playing && !s.Loading && env.mpv.LoadedCount() == 5
 		},
 	)
 	waitForCacheHit(t, env.p, source[7].URL)
@@ -893,12 +863,7 @@ func TestPlayNextAppendsToExistingRun(t *testing.T) {
 	extra := []Track{{ID: "x-late", Title: "Late", URL: "http://media.invalid/late.mp3", Duration: 180}}
 	require.NoError(t, env.p.PlayNext(ctx, extra), "second PlayNext")
 	env.mpv.EndFile("eof")
-	waitFor(
-		t,
-		env.p,
-		"x0",
-		func(s State) bool { return s.PlayNextActive && !s.Loading && env.mpv.LoadedCount() == 2 },
-	)
+	waitFor(t, env.p, "x0", func(s State) bool { return s.PlayNextActive && !s.Loading && env.mpv.LoadedCount() == 2 })
 	env.mpv.EndFile("eof")
 	waitFor(
 		t,
@@ -1110,7 +1075,12 @@ func runPlayedThrough(t *testing.T, env *testEnv, source, run []Track) State {
 	}
 	seq := env.p.Snapshot().PlaySeq
 	env.mpv.EndFile("eof")
-	return waitFor(t, env.p, "source resumed", func(s State) bool { return s.PlaySeq == seq+1 && s.Playing && !s.Loading })
+	return waitFor(
+		t,
+		env.p,
+		"source resumed",
+		func(s State) bool { return s.PlaySeq == seq+1 && s.Playing && !s.Loading },
+	)
 }
 
 func stepPrevious(t *testing.T, env *testEnv) State {

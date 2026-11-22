@@ -82,8 +82,7 @@ func (a *App) resumeRecordLocked(ps player.State) (changed, moved bool) {
 	if old != nil && *old == *r {
 		return false, false
 	}
-	moved = old == nil || old.PlaylistID != r.PlaylistID ||
-		old.TrackIndex != r.TrackIndex || old.TrackID != r.TrackID
+	moved = old == nil || old.PlaylistID != r.PlaylistID || old.TrackIndex != r.TrackIndex || old.TrackID != r.TrackID
 	a.st.creds.Resume = r
 	return true, moved
 }
@@ -132,8 +131,7 @@ func (a *App) foldFinalResumeLocked(p *player.Player) {
 // (which also drops the record). Call with a.mu held.
 func (a *App) resumeSelectionLocked(pls []navidrome.Playlist) (index int, ok bool) {
 	r := a.resumePending
-	if r == nil || !sameAccount(r, a.st.creds) ||
-		len(a.st.ps.Queue) > 0 || a.st.ps.PlayNextActive {
+	if r == nil || !sameAccount(r, a.st.creds) || len(a.st.ps.Queue) > 0 || a.st.ps.PlayNextActive {
 		return 0, false
 	}
 	for i, p := range pls {
@@ -193,8 +191,7 @@ func (a *App) cueResumeTry() {
 	// index; otherwise the playlist changed under us and the restore
 	// resets to the playlist start.
 	index, pos := 0, 0.0
-	if r.TrackIndex >= 0 && r.TrackIndex < len(a.st.tracks) &&
-		a.st.tracks[r.TrackIndex].ID == r.TrackID {
+	if r.TrackIndex >= 0 && r.TrackIndex < len(a.st.tracks) && a.st.tracks[r.TrackIndex].ID == r.TrackID {
 		index, pos = r.TrackIndex, r.PositionSecs
 	}
 	if pos < 0 {
@@ -225,8 +222,7 @@ func (a *App) cueResumeTry() {
 		// player IPC.
 		a.handoverMu.Lock()
 		a.mu.Lock()
-		stale := seq != a.playSeq || tracksSeq != a.tracksSeq || gen != a.st.gen ||
-			a.resumePending != r
+		stale := seq != a.playSeq || tracksSeq != a.tracksSeq || gen != a.st.gen || a.resumePending != r
 		if !stale {
 			// The handover will go ahead: this queue belongs to this
 			// session and to the saved playlist, so recording and

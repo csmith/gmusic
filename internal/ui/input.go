@@ -41,8 +41,7 @@ func (a *App) spaceMayToggle() bool {
 // textEntryFocused reports whether one of the app's editors — the
 // connection form's or the search overlay's — holds the keyboard focus.
 func (a *App) textEntryFocused(gtx layout.Context) bool {
-	return gtx.Focused(&a.w.urlEd) || gtx.Focused(&a.w.userEd) ||
-		gtx.Focused(&a.w.passEd) || gtx.Focused(&a.w.searchEd)
+	return gtx.Focused(&a.w.urlEd) || gtx.Focused(&a.w.userEd) || gtx.Focused(&a.w.passEd) || gtx.Focused(&a.w.searchEd)
 }
 
 // wheelRowsPerNotch is how many rows one wheel notch scrolls a list by.

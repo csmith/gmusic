@@ -60,10 +60,7 @@ func (et *eventTest) frame() {
 
 // pressSpace queues a Space keystroke (press and release).
 func (et *eventTest) pressSpace() {
-	et.r.Queue(
-		key.Event{Name: key.NameSpace, State: key.Press},
-		key.Event{Name: key.NameSpace, State: key.Release},
-	)
+	et.r.Queue(key.Event{Name: key.NameSpace, State: key.Press}, key.Event{Name: key.NameSpace, State: key.Release})
 }
 
 // seedTracks replaces the visible tracks with n synthetic ones so the
@@ -285,8 +282,18 @@ func TestTableRowsWithWheelInterceptorRouteAllPointerTargets(t *testing.T) {
 	et.frame()
 	click := func(p f32.Point) {
 		et.r.Queue(pointer.Event{Kind: pointer.Move, Source: pointer.Mouse, Position: p})
-		et.r.Queue(pointer.Event{Kind: pointer.Press, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p})
-		et.r.Queue(pointer.Event{Kind: pointer.Release, Source: pointer.Mouse, Buttons: pointer.ButtonPrimary, Position: p})
+		et.r.Queue(pointer.Event{
+			Kind:     pointer.Press,
+			Source:   pointer.Mouse,
+			Buttons:  pointer.ButtonPrimary,
+			Position: p,
+		})
+		et.r.Queue(pointer.Event{
+			Kind:     pointer.Release,
+			Source:   pointer.Mouse,
+			Buttons:  pointer.ButtonPrimary,
+			Position: p,
+		})
 		et.frame()
 	}
 	// First visible row sits below the table header; these points are in the

@@ -109,8 +109,14 @@ func playlogQueue() []player.Track {
 
 // playingAt is a genuinely playing snapshot of the source queue's track.
 func playingAt(seq uint64, pos float64) player.State {
-	return player.State{Queue: playlogQueue(), Index: 0, Playing: true,
-		Position: pos, Duration: 300, PlaySeq: seq}
+	return player.State{
+		Queue:    playlogQueue(),
+		Index:    0,
+		Playing:  true,
+		Position: pos,
+		Duration: 300,
+		PlaySeq:  seq,
+	}
 }
 
 // pausedAt is the same track loaded but paused (a user pause, or a cued
@@ -167,12 +173,24 @@ func TestPlaylogLogsReplayAndNextAsNewOccurrences(t *testing.T) {
 	first.Queue = playlogPair()
 	a.playlogTick(first)
 	a.playlogTick(
-		player.State{Queue: playlogPair(), Index: 0, Playing: true,
-			Position: 1, Duration: 300, PlaySeq: 2},
+		player.State{
+			Queue:    playlogPair(),
+			Index:    0,
+			Playing:  true,
+			Position: 1,
+			Duration: 300,
+			PlaySeq:  2,
+		},
 	)
 	a.playlogTick(
-		player.State{Queue: playlogPair(), Index: 1, Playing: true,
-			Position: 1, Duration: 300, PlaySeq: 3},
+		player.State{
+			Queue:    playlogPair(),
+			Index:    1,
+			Playing:  true,
+			Position: 1,
+			Duration: 300,
+			PlaySeq:  3,
+		},
 	)
 
 	assert.Equal(t, 3, lc.count("track playing"))
@@ -364,8 +382,7 @@ func TestConnectAndBrowsingLogged(t *testing.T) {
 			return stateOf(
 				a,
 				func(st *state) bool {
-					return st.conn == connOnline &&
-						equalStrings(trackIDs(st.tracks), []string{"t1"})
+					return st.conn == connOnline && equalStrings(trackIDs(st.tracks), []string{"t1"})
 				},
 			) && lc.count("playlist loaded") == 1
 		},

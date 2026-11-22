@@ -90,10 +90,14 @@ func TestSearchTracksParsesSongs(t *testing.T) {
 
 func TestSearchTracksEmptyResults(t *testing.T) {
 	for name, payload := range map[string]map[string]any{
-		"missing key":   okPayload(),
-		"empty songs":   {"status": "ok", "version": apiVersion, "searchResult3": map[string]any{}},
-		"null songs":    {"status": "ok", "version": apiVersion, "searchResult3": map[string]any{"song": nil}},
-		"empty results": {"status": "ok", "version": apiVersion, "searchResult3": map[string]any{"song": []map[string]any{}}},
+		"missing key": okPayload(),
+		"empty songs": {"status": "ok", "version": apiVersion, "searchResult3": map[string]any{}},
+		"null songs":  {"status": "ok", "version": apiVersion, "searchResult3": map[string]any{"song": nil}},
+		"empty results": {
+			"status":        "ok",
+			"version":       apiVersion,
+			"searchResult3": map[string]any{"song": []map[string]any{}},
+		},
 	} {
 		t.Run(
 			name,
@@ -307,8 +311,7 @@ func TestSearchTracksDecodesFromRealEnvelope(t *testing.T) {
 		Response subsonicResponse `json:"subsonic-response"`
 	}
 	require.NoError(t, json.Unmarshal([]byte(body), &envelope), "unmarshal")
-	if assert.NotNil(t, envelope.Response.SearchResult3) &&
-		assert.Len(t, envelope.Response.SearchResult3.Songs, 1) {
+	if assert.NotNil(t, envelope.Response.SearchResult3) && assert.Len(t, envelope.Response.SearchResult3.Songs, 1) {
 		assert.Equal(t, "tr-9", envelope.Response.SearchResult3.Songs[0].ID)
 	}
 }
@@ -337,7 +340,11 @@ func TestLibrarySongsPagesUntilShortPage(t *testing.T) {
 				respond(
 					t,
 					w,
-					map[string]any{"status": "ok", "version": apiVersion, "searchResult3": map[string]any{"song": songs}},
+					map[string]any{
+						"status":        "ok",
+						"version":       apiVersion,
+						"searchResult3": map[string]any{"song": songs},
+					},
 				)
 			},
 		),

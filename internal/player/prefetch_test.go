@@ -67,10 +67,7 @@ func newTestDownloader(t *testing.T, client *http.Client, maxFile int64) (*downl
 }
 
 func TestPrefetchDownloadsNextTwoTracks(t *testing.T) {
-	hs := newHitServer(
-		t,
-		map[string]string{"/track1.mp3": "AAAACONTENT", "/track2.mp3": "BBBBCONTENT"},
-	)
+	hs := newHitServer(t, map[string]string{"/track1.mp3": "AAAACONTENT", "/track2.mp3": "BBBBCONTENT"})
 	env := newTestPlayer(
 		t,
 		func(cfg *testConfig) {

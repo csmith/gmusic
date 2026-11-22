@@ -136,7 +136,8 @@ func friendlyPlayerError(err error) string {
 	msg := sanitizeErr(err)
 	if errors.Is(err, exec.ErrNotFound) ||
 		strings.Contains(msg, "executable file not found") ||
-		strings.Contains(strings.ToLower(msg), "mpv") && strings.Contains(strings.ToLower(msg), "not found") {
+		strings.Contains(strings.ToLower(msg), "mpv") &&
+			strings.Contains(strings.ToLower(msg), "not found") {
 		return "mpv was not found. Install it (e.g. pacman -S mpv or apt install mpv), then try again."
 	}
 	return msg

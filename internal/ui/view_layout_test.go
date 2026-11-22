@@ -67,7 +67,9 @@ func goOnline(a *App) {
 	a.st.selected = 0
 	a.st.playerReady = true
 	a.st.ps = player.State{
-		Queue:    []player.Track{{ID: "t1", Title: "Slow Tide", Artist: "Mock Artist A", Album: "Wavetable", Duration: 300}},
+		Queue: []player.Track{
+			{ID: "t1", Title: "Slow Tide", Artist: "Mock Artist A", Album: "Wavetable", Duration: 300},
+		},
 		Index:    0,
 		Playing:  true,
 		Duration: 300,
@@ -138,10 +140,25 @@ func TestSidebarFixedWidth(t *testing.T) {
 func TestTableMetadataColumnsRender(t *testing.T) {
 	for name, trs := range map[string][]navidrome.Track{
 		"with-metadata": {
-			{ID: "t1", Title: "Slow Tide", Artist: "A", Album: "Wavetable", Duration: 300,
-				TrackNum: 3, PlayCount: 12, Rating: 4, Starred: "2024-05-01T10:00:00Z"},
-			{ID: "t2", Title: "Glass Harbour", Artist: "B", Album: "Wavetable", Duration: 310,
-				TrackNum: 4},
+			{
+				ID:        "t1",
+				Title:     "Slow Tide",
+				Artist:    "A",
+				Album:     "Wavetable",
+				Duration:  300,
+				TrackNum:  3,
+				PlayCount: 12,
+				Rating:    4,
+				Starred:   "2024-05-01T10:00:00Z",
+			},
+			{
+				ID:       "t2",
+				Title:    "Glass Harbour",
+				Artist:   "B",
+				Album:    "Wavetable",
+				Duration: 310,
+				TrackNum: 4,
+			},
 		},
 		"zero-metadata": {
 			{ID: "t1", Title: "Slow Tide", Artist: "A", Album: "Wavetable", Duration: 300},
@@ -539,7 +556,13 @@ func TestTransportEditControlsGeometry(t *testing.T) {
 	}
 	assert.Equal(t, image.Pt(sq, sq), hit(&a.w.loveBtn, iconHeart, editHeartDp), "love control must be square")
 	for k := range a.w.ratingBtns {
-		assert.Equal(t, image.Pt(sq, sq), hit(&a.w.ratingBtns[k], iconStar, editStarDp), "star control %d must be square", k)
+		assert.Equal(
+			t,
+			image.Pt(sq, sq),
+			hit(&a.w.ratingBtns[k], iconStar, editStarDp),
+			"star control %d must be square",
+			k,
+		)
 	}
 
 	// The assembled widget: heart + 5 stars, all full squares, plus gaps.
@@ -878,7 +901,8 @@ func TestTransportPlayPauseIconMatchesAction(t *testing.T) {
 					}
 				}
 
-				paused := len(cmds) == 1 && reflect.ValueOf(cmds[0].op).Pointer() == reflect.ValueOf(mediaPauseOp).Pointer()
+				paused := len(cmds) == 1 &&
+					reflect.ValueOf(cmds[0].op).Pointer() == reflect.ValueOf(mediaPauseOp).Pointer()
 				assert.Equal(t, tc.pauses, paused, "commands = %v", cmdNames(cmds))
 				assert.Equal(t, tc.pauses, toggleWouldPause(tc.ps), "icon")
 			},

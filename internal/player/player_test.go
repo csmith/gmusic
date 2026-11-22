@@ -161,7 +161,13 @@ func TestMpvArgsEnableReplayGainTrack(t *testing.T) {
 	for _, w := range []string{"--replaygain=track", "--replaygain-clip=no", "--replaygain-fallback=0"} {
 		assert.Contains(t, env.args, w)
 	}
-	assert.Equal(t, 1, countPrefix(env.args, "--replaygain="), "exactly one --replaygain= expected; args = %v", env.args)
+	assert.Equal(
+		t,
+		1,
+		countPrefix(env.args, "--replaygain="),
+		"exactly one --replaygain= expected; args = %v",
+		env.args,
+	)
 }
 
 func TestMpvReplayGainOverridableViaExtraArgs(t *testing.T) {
@@ -547,12 +553,7 @@ func TestMpvCrashSurfacesSanitizedError(t *testing.T) {
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
 
 	env.proc.exit()
-	st := waitFor(
-		t,
-		env.p,
-		"crash error",
-		func(s State) bool { return s.Error != "" && !s.Playing && !s.Loading },
-	)
+	st := waitFor(t, env.p, "crash error", func(s State) bool { return s.Error != "" && !s.Playing && !s.Loading })
 	assert.Equal(t, "audio engine exited unexpectedly", st.Error)
 }
 

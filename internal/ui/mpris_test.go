@@ -27,7 +27,14 @@ func setPS(a *App, ready bool, ps player.State) {
 func queue() []player.Track {
 	return []player.Track{
 		{ID: "tr-0", Title: "Zero", URL: "https://srv/rest/stream?t=a&s=b"},
-		{ID: "tr-1", Title: "One", Artist: "Artist", Album: "Album", Duration: 180, URL: "https://srv/rest/stream?t=a&s=b"},
+		{
+			ID:       "tr-1",
+			Title:    "One",
+			Artist:   "Artist",
+			Album:    "Album",
+			Duration: 180,
+			URL:      "https://srv/rest/stream?t=a&s=b",
+		},
 		{ID: "tr-2", Title: "Two", URL: "https://srv/rest/stream?t=a&s=b"},
 	}
 }
@@ -136,7 +143,11 @@ func TestMediaStopWhenIdleIsNoOp(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	setPS(a, true, player.State{})
 	require.NoError(t, (&mediaAdapter{app: a}).Stop(t.Context()), "Stop while stopped")
-	assert.False(t, stateOf(a, func(s *state) bool { return s.opErr != "" }), "stop while idle must not surface an error")
+	assert.False(
+		t,
+		stateOf(a, func(s *state) bool { return s.opErr != "" }),
+		"stop while idle must not surface an error",
+	)
 }
 
 func TestMediaPlayKeysDoNotRestartTheQueue(t *testing.T) {
@@ -150,7 +161,11 @@ func TestMediaPlayKeysDoNotRestartTheQueue(t *testing.T) {
 	// Playing: the play key must be a no-op, never a restart from the top.
 	setPS(a, true, player.State{Queue: queue(), Index: 0, Playing: true})
 	require.NoError(t, adapt.Play(t.Context()), "Play while playing")
-	assert.False(t, stateOf(a, func(s *state) bool { return s.resolving }), "play key while playing restarted the queue")
+	assert.False(
+		t,
+		stateOf(a, func(s *state) bool { return s.resolving }),
+		"play key while playing restarted the queue",
+	)
 
 	// Stopped without any player queue (nothing ever played): the play key
 	// behaves like the transport Play button, which bumps the play
@@ -298,11 +313,7 @@ func TestMediaPlayPauseResumesPausedQueuedOnlyRun(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
 	commands := sinkCommands(adapt)
-	setPS(
-		a,
-		true,
-		player.State{PlayNext: []player.Track{{ID: "x"}}, PlayNextActive: true, Playing: true, Paused: true},
-	)
+	setPS(a, true, player.State{PlayNext: []player.Track{{ID: "x"}}, PlayNextActive: true, Playing: true, Paused: true})
 
 	require.NoError(t, adapt.PlayPause(t.Context()), "PlayPause on a paused queued-only run")
 	cmds := commands()
@@ -324,10 +335,12 @@ func cmdNames(cmds []recordedCmd) []string {
 	return names
 }
 
-func cmdNames2(want []struct {
-	name string
-	op   func(*player.Player, context.Context) error
-}) []string {
+func cmdNames2(
+	want []struct {
+		name string
+		op   func(*player.Player, context.Context) error
+	},
+) []string {
 	names := make([]string, len(want))
 	for i, w := range want {
 		names[i] = w.name

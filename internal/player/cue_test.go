@@ -23,13 +23,7 @@ func waitForStateOn(t *testing.T, env *testEnv, desc string, st func(State) bool
 			return
 		}
 		if time.Now().After(deadline) {
-			require.FailNowf(
-				t,
-				"timed out waiting for %s; state=%+v seeks=%v",
-				desc,
-				env.p.Snapshot(),
-				env.mpv.Seeks(),
-			)
+			require.FailNowf(t, "timed out waiting for %s; state=%+v seeks=%v", desc, env.p.Snapshot(), env.mpv.Seeks())
 		}
 		time.Sleep(2 * time.Millisecond)
 	}
@@ -218,7 +212,11 @@ func TestCueNonFinitePositionCuesAtStart(t *testing.T) {
 			name,
 			func(t *testing.T) {
 				env := newTestPlayer(t, nil)
-				require.NoError(t, env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, pos), "Cue")
+				require.NoError(
+					t,
+					env.p.Cue(context.Background(), sampleQueue("http://media.invalid", 1), 0, pos),
+					"Cue",
+				)
 				waitFor(
 					t,
 					env.p,

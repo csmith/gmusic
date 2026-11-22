@@ -514,29 +514,41 @@ func introspection(name string) *introspect.Node {
 			{
 				Name: ifaceRating,
 				Methods: []introspect.Method{
-					{Name: "SetRating", Args: []introspect.Arg{
-						{Name: "trackid", Type: "o", Direction: "in"},
-						{Name: "rating", Type: "i", Direction: "in"},
-					}},
+					{
+						Name: "SetRating",
+						Args: []introspect.Arg{
+							{Name: "trackid", Type: "o", Direction: "in"},
+							{Name: "rating", Type: "i", Direction: "in"},
+						},
+					},
 				},
 			},
 			{ // supplied by the propsIface export
 				Name: ifaceProps,
 				Methods: []introspect.Method{
-					{Name: "Get", Args: []introspect.Arg{
-						{Name: "interface", Type: "s", Direction: "in"},
-						{Name: "property", Type: "s", Direction: "in"},
-						{Name: "value", Type: "v", Direction: "out"},
-					}},
-					{Name: "GetAll", Args: []introspect.Arg{
-						{Name: "interface", Type: "s", Direction: "in"},
-						{Name: "props", Type: "a{sv}", Direction: "out"},
-					}},
-					{Name: "Set", Args: []introspect.Arg{
-						{Name: "interface", Type: "s", Direction: "in"},
-						{Name: "property", Type: "s", Direction: "in"},
-						{Name: "value", Type: "v", Direction: "in"},
-					}},
+					{
+						Name: "Get",
+						Args: []introspect.Arg{
+							{Name: "interface", Type: "s", Direction: "in"},
+							{Name: "property", Type: "s", Direction: "in"},
+							{Name: "value", Type: "v", Direction: "out"},
+						},
+					},
+					{
+						Name: "GetAll",
+						Args: []introspect.Arg{
+							{Name: "interface", Type: "s", Direction: "in"},
+							{Name: "props", Type: "a{sv}", Direction: "out"},
+						},
+					},
+					{
+						Name: "Set",
+						Args: []introspect.Arg{
+							{Name: "interface", Type: "s", Direction: "in"},
+							{Name: "property", Type: "s", Direction: "in"},
+							{Name: "value", Type: "v", Direction: "in"},
+						},
+					},
 				},
 			},
 			// Introspectable and Peer are appended by godbus's
@@ -548,22 +560,13 @@ func introspection(name string) *introspect.Node {
 }
 
 func unknownProperty(name string) *dbus.Error {
-	return dbus.NewError(
-		"org.freedesktop.DBus.Error.UnknownProperty",
-		[]any{"no such property: " + name},
-	)
+	return dbus.NewError("org.freedesktop.DBus.Error.UnknownProperty", []any{"no such property: " + name})
 }
 
 func unknownInterface(name string) *dbus.Error {
-	return dbus.NewError(
-		"org.freedesktop.DBus.Error.UnknownInterface",
-		[]any{"no such interface: " + name},
-	)
+	return dbus.NewError("org.freedesktop.DBus.Error.UnknownInterface", []any{"no such interface: " + name})
 }
 
 func readOnlyProperty(name string) *dbus.Error {
-	return dbus.NewError(
-		"org.freedesktop.DBus.Error.PropertyReadOnly",
-		[]any{"property is read-only: " + name},
-	)
+	return dbus.NewError("org.freedesktop.DBus.Error.PropertyReadOnly", []any{"property is read-only: " + name})
 }

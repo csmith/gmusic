@@ -355,8 +355,12 @@ func (a *App) refillMix() {
 
 	a.mu.Lock()
 	p, client := a.st.player, a.st.client
-	if !a.st.playerReady || !a.st.playMix || a.st.playGen != a.st.gen ||
-		a.mixGen == nil || a.mixDry || a.ctx.Err() != nil {
+	if !a.st.playerReady ||
+		!a.st.playMix ||
+		a.st.playGen != a.st.gen ||
+		a.mixGen == nil ||
+		a.mixDry ||
+		a.ctx.Err() != nil {
 		a.mu.Unlock()
 		return
 	}
@@ -528,12 +532,7 @@ func sliderToWeight(pos float32) float64 {
 		return 0
 	}
 	rounded, _ := strconv.ParseFloat(
-		strconv.FormatFloat(
-			math.Pow(10, 2*(float64(pos)-mixSliderOffZone)/(1-mixSliderOffZone)-1),
-			'g',
-			2,
-			64,
-		),
+		strconv.FormatFloat(math.Pow(10, 2*(float64(pos)-mixSliderOffZone)/(1-mixSliderOffZone)-1), 'g', 2, 64),
 		64,
 	)
 	return rounded
@@ -544,12 +543,7 @@ func sliderToWeight(pos float32) float64 {
 // way it was pushed.
 func stepSlider(pos float32, steps int, grid float32) float32 {
 	last := int(math.Round(float64(1 / grid)))
-	return float32(
-		min(
-			max(int(math.Round(float64(pos/grid)))+steps, 0),
-			last,
-		),
-	) / float32(last)
+	return float32(min(max(int(math.Round(float64(pos/grid)))+steps, 0), last)) / float32(last)
 }
 
 func weightLabel(v float64) string {

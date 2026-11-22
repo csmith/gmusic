@@ -134,7 +134,10 @@ func (p *Player) startFailureProbe(rawURL string, seq int) {
 			return
 		}
 		select {
-		case p.events <- event{kind: evDiagnose, diag: diagResult{seq: seq, msg: "playback failed: " + p.sanitize(msg)}}:
+		case p.events <- event{
+			kind: evDiagnose,
+			diag: diagResult{seq: seq, msg: "playback failed: " + p.sanitize(msg)},
+		}:
 		case <-ctx.Done():
 		case <-p.closedCtx.Done():
 		}

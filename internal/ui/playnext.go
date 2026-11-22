@@ -79,8 +79,10 @@ func (a *App) applyPlayNext(req pnAppend) {
 	a.mu.Lock()
 	p, ready := a.st.player, a.st.playerReady
 	sourceEmpty := len(a.st.ps.Queue) == 0 && len(a.st.ps.PlayNext) == 0
-	stale := !ready || a.ctx.Err() != nil ||
-		req.gen != a.st.gen || req.playSeq != a.playSeq ||
+	stale := !ready ||
+		a.ctx.Err() != nil ||
+		req.gen != a.st.gen ||
+		req.playSeq != a.playSeq ||
 		(!sourceEmpty && a.st.playGen != a.st.gen)
 	if stale {
 		a.mu.Unlock()

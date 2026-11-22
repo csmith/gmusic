@@ -272,9 +272,14 @@ func (s *fakeServer) handleEdit(w http.ResponseWriter, r *http.Request, kind str
 		s.badEditReqs.Add(1)
 	}
 	form := r.PostForm
-	if r.Method != http.MethodPost || len(r.URL.Query()) != 0 ||
-		form.Get("u") == "" || form.Get("t") == "" || form.Get("s") == "" ||
-		form.Get("v") == "" || form.Get("c") == "" || form.Get("f") != "json" {
+	if r.Method != http.MethodPost ||
+		len(r.URL.Query()) != 0 ||
+		form.Get("u") == "" ||
+		form.Get("t") == "" ||
+		form.Get("s") == "" ||
+		form.Get("v") == "" ||
+		form.Get("c") == "" ||
+		form.Get("f") != "json" {
 		s.badEditReqs.Add(1)
 	}
 	rating, _ := strconv.Atoi(form.Get("rating"))
@@ -425,9 +430,14 @@ func (s *fakeServer) handleScrobble(w http.ResponseWriter, r *http.Request) {
 		s.badScrobbleReqs.Add(1)
 	}
 	body := r.PostForm
-	if r.Method != http.MethodPost || len(r.URL.Query()) != 0 ||
-		body.Get("u") == "" || body.Get("t") == "" || body.Get("s") == "" ||
-		body.Get("v") == "" || body.Get("c") == "" || body.Get("f") != "json" {
+	if r.Method != http.MethodPost ||
+		len(r.URL.Query()) != 0 ||
+		body.Get("u") == "" ||
+		body.Get("t") == "" ||
+		body.Get("s") == "" ||
+		body.Get("v") == "" ||
+		body.Get("c") == "" ||
+		body.Get("f") != "json" {
 		s.badScrobbleReqs.Add(1)
 	}
 	rec := scrobbleRec{id: body.Get("id"), submission: body.Get("submission") == "true"}
@@ -551,8 +561,7 @@ func (s *fakeServer) authOK(r *http.Request) bool {
 		return true
 	}
 	sum := md5.Sum([]byte(pw + r.URL.Query().Get("s")))
-	return r.URL.Query().Get("u") != "" &&
-		r.URL.Query().Get("t") == hex.EncodeToString(sum[:])
+	return r.URL.Query().Get("u") != "" && r.URL.Query().Get("t") == hex.EncodeToString(sum[:])
 }
 
 func (s *fakeServer) writeSubsonic(w http.ResponseWriter, payload map[string]any) {
@@ -615,11 +624,15 @@ func TestConnectPersistsCredentialsAndLoadsLibrary(t *testing.T) {
 			return stateOf(
 				a,
 				func(s *state) bool {
-					return s.conn == connOnline && s.gen == 1 &&
+					return s.conn == connOnline &&
+						s.gen == 1 &&
 						equalStrings(playlistIDs(s.playlists), []string{"a", "b"}) &&
-						s.selected == 0 && s.selectedID == "a" &&
+						s.selected == 0 &&
+						s.selectedID == "a" &&
 						equalStrings(trackIDs(s.tracks), []string{"t1", "t2"}) &&
-						s.tracksPlaylist == "Alpha" && !s.tracksLoading && !s.playlistsLoading
+						s.tracksPlaylist == "Alpha" &&
+						!s.tracksLoading &&
+						!s.playlistsLoading
 				},
 			)
 		},
@@ -647,7 +660,8 @@ func TestConnectBadCredentialsShowsFormError(t *testing.T) {
 			return stateOf(
 				a,
 				func(s *state) bool {
-					return s.conn == connForm && s.formErr != "" &&
+					return s.conn == connForm &&
+						s.formErr != "" &&
 						strings.Contains(s.formErr, "wrong username or password")
 				},
 			)
@@ -706,7 +720,8 @@ func TestReconnectResetsSessionAndStreamURLCache(t *testing.T) {
 				func(s *state) bool {
 					return s.gen == 2 &&
 						equalStrings(playlistIDs(s.playlists), []string{"c9"}) &&
-						s.selected == 0 && s.selectedID == "c9" &&
+						s.selected == 0 &&
+						s.selectedID == "c9" &&
 						equalStrings(trackIDs(s.tracks), []string{"t9"}) &&
 						s.tracksPlaylist == "Gamma" &&
 						len(a.urlCache) == 0
@@ -772,7 +787,8 @@ func TestRefreshKeepsSelectionByIDAndRefetchesTracks(t *testing.T) {
 			return stateOf(
 				a,
 				func(s *state) bool {
-					return s.selected == 1 && s.selectedID == "a" &&
+					return s.selected == 1 &&
+						s.selectedID == "a" &&
 						s.tracksPlaylist == "Alpha" &&
 						equalStrings(trackIDs(s.tracks), []string{"t2", "t1"})
 				},
@@ -833,7 +849,8 @@ func TestStalePlaylistFetchIsDropped(t *testing.T) {
 			a,
 			func(s *state) bool {
 				return equalStrings(playlistIDs(s.playlists), []string{"a", "b"}) &&
-					s.playlistsErr == "" && !s.playlistsLoading
+					s.playlistsErr == "" &&
+					!s.playlistsLoading
 			},
 		),
 		"stale fetch overwrote the newer one",
@@ -877,8 +894,11 @@ func TestSelectingPlaylistDropsStaleTracks(t *testing.T) {
 		stateOf(
 			a,
 			func(s *state) bool {
-				return s.selected == 1 && s.selectedID == "b" &&
-					len(s.tracks) == 0 && s.tracksPlaylist == "" && s.tracksLoading
+				return s.selected == 1 &&
+					s.selectedID == "b" &&
+					len(s.tracks) == 0 &&
+					s.tracksPlaylist == "" &&
+					s.tracksLoading
 			},
 		),
 		"selecting a playlist did not clear the previous tracks synchronously",
@@ -922,8 +942,11 @@ func TestSelectingPlaylistDropsStaleTracks(t *testing.T) {
 			return stateOf(
 				a,
 				func(s *state) bool {
-					return s.selected == 2 && s.tracksErr != "" &&
-						len(s.tracks) == 0 && s.tracksPlaylist == "" && !s.tracksLoading
+					return s.selected == 2 &&
+						s.tracksErr != "" &&
+						len(s.tracks) == 0 &&
+						s.tracksPlaylist == "" &&
+						!s.tracksLoading
 				},
 			)
 		},
@@ -949,8 +972,7 @@ func TestFailedReconnectKeepsSessionAndAllowsCancel(t *testing.T) {
 			return stateOf(
 				a,
 				func(s *state) bool {
-					return s.conn == connOnline && s.gen == 1 &&
-						equalStrings(playlistIDs(s.playlists), []string{"a"})
+					return s.conn == connOnline && s.gen == 1 && equalStrings(playlistIDs(s.playlists), []string{"a"})
 				},
 			)
 		},
@@ -970,10 +992,15 @@ func TestFailedReconnectKeepsSessionAndAllowsCancel(t *testing.T) {
 			return stateOf(
 				a,
 				func(s *state) bool {
-					return !s.connecting && s.formErr != "" &&
-						s.conn == connOnline && s.gen == 1 &&
-						s.client != nil && a.settingsOpen &&
-						s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" && s.creds.Password == "pw-alice" &&
+					return !s.connecting &&
+						s.formErr != "" &&
+						s.conn == connOnline &&
+						s.gen == 1 &&
+						s.client != nil &&
+						a.settingsOpen &&
+						s.creds.ServerURL == s1.URL() &&
+						s.creds.Username == "alice" &&
+						s.creds.Password == "pw-alice" &&
 						equalStrings(playlistIDs(s.playlists), []string{"a"}) &&
 						a.urlCache["t1"] == "keep-me"
 				},
@@ -991,8 +1018,7 @@ func TestFailedReconnectKeepsSessionAndAllowsCancel(t *testing.T) {
 			return stateOf(
 				a,
 				func(s *state) bool {
-					return s.formErr != "" && !s.connecting &&
-						s.conn == connOnline && s.gen == 1 && s.client != nil
+					return s.formErr != "" && !s.connecting && s.conn == connOnline && s.gen == 1 && s.client != nil
 				},
 			)
 		},
@@ -1008,9 +1034,13 @@ func TestFailedReconnectKeepsSessionAndAllowsCancel(t *testing.T) {
 		stateOf(
 			a,
 			func(s *state) bool {
-				return s.conn == connOnline && s.gen == 1 && !a.settingsOpen &&
-					s.client != nil && s.formErr == "" &&
-					s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" &&
+				return s.conn == connOnline &&
+					s.gen == 1 &&
+					!a.settingsOpen &&
+					s.client != nil &&
+					s.formErr == "" &&
+					s.creds.ServerURL == s1.URL() &&
+					s.creds.Username == "alice" &&
 					equalStrings(playlistIDs(s.playlists), []string{"a"})
 			},
 		),
@@ -1041,8 +1071,7 @@ func TestCancelReconnectDropsLateResponse(t *testing.T) {
 			return stateOf(
 				a,
 				func(s *state) bool {
-					return s.conn == connOnline && s.gen == 1 &&
-						equalStrings(playlistIDs(s.playlists), []string{"a"})
+					return s.conn == connOnline && s.gen == 1 && equalStrings(playlistIDs(s.playlists), []string{"a"})
 				},
 			)
 		},
@@ -1059,8 +1088,7 @@ func TestCancelReconnectDropsLateResponse(t *testing.T) {
 		t,
 		"reconnect ping parked",
 		func() bool {
-			return s2.pingReqs.Load() == 1 &&
-				stateOf(a, func(s *state) bool { return s.connecting })
+			return s2.pingReqs.Load() == 1 && stateOf(a, func(s *state) bool { return s.connecting })
 		},
 	)
 	a.closeSettings()
@@ -1069,8 +1097,12 @@ func TestCancelReconnectDropsLateResponse(t *testing.T) {
 		stateOf(
 			a,
 			func(s *state) bool {
-				return !s.connecting && !a.settingsOpen && s.conn == connOnline && s.gen == 1 &&
-					s.creds.Username == "alice" && equalStrings(playlistIDs(s.playlists), []string{"a"})
+				return !s.connecting &&
+					!a.settingsOpen &&
+					s.conn == connOnline &&
+					s.gen == 1 &&
+					s.creds.Username == "alice" &&
+					equalStrings(playlistIDs(s.playlists), []string{"a"})
 			},
 		),
 		"cancel did not restore the previous session immediately",
@@ -1084,9 +1116,15 @@ func TestCancelReconnectDropsLateResponse(t *testing.T) {
 		stateOf(
 			a,
 			func(s *state) bool {
-				return s.conn == connOnline && s.gen == 1 && !s.connecting &&
-					!a.settingsOpen && s.formErr == "" && s.client != nil &&
-					s.creds.ServerURL == s1.URL() && s.creds.Username == "alice" && s.creds.Password == "pw-alice" &&
+				return s.conn == connOnline &&
+					s.gen == 1 &&
+					!s.connecting &&
+					!a.settingsOpen &&
+					s.formErr == "" &&
+					s.client != nil &&
+					s.creds.ServerURL == s1.URL() &&
+					s.creds.Username == "alice" &&
+					s.creds.Password == "pw-alice" &&
 					equalStrings(playlistIDs(s.playlists), []string{"a"}) &&
 					a.urlCache["t1"] == "keep-me"
 			},
@@ -1114,10 +1152,14 @@ func TestCancelReconnectDropsLateResponse(t *testing.T) {
 			return stateOf(
 				a,
 				func(s *state) bool {
-					return s.conn == connOnline && s.gen == 2 && !s.connecting && !a.settingsOpen &&
+					return s.conn == connOnline &&
+						s.gen == 2 &&
+						!s.connecting &&
+						!a.settingsOpen &&
 						s.formErr == "" &&
 						equalStrings(playlistIDs(s.playlists), []string{"c9"}) &&
-						s.selectedID == "c9" && len(a.urlCache) == 0
+						s.selectedID == "c9" &&
+						len(a.urlCache) == 0
 				},
 			)
 		},

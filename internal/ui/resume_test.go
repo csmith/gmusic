@@ -81,7 +81,8 @@ func TestResumeCuesSavedTrackAtSavedPosition(t *testing.T) {
 			return stateOf(
 				a,
 				func(s *state) bool {
-					return s.selectedID == "a" && s.playPlaylist == "a" &&
+					return s.selectedID == "a" &&
+						s.playPlaylist == "a" &&
 						equalStrings(trackIDs(s.tracks), []string{"t1", "t2", "t3"})
 				},
 			) && len(sink.recorded()) == 1
@@ -100,7 +101,11 @@ func TestResumeCuesSavedTrackAtSavedPosition(t *testing.T) {
 	)
 	// Nothing may have been asked to start playing: the cue path never
 	// touches playQueue.
-	assert.False(t, stateOf(a, func(s *state) bool { return s.resolving }), "cued restore must not show the play spinner")
+	assert.False(
+		t,
+		stateOf(a, func(s *state) bool { return s.resolving }),
+		"cued restore must not show the play spinner",
+	)
 }
 
 func TestResumeMismatchedTrackResetsToPlaylistStart(t *testing.T) {
@@ -357,8 +362,11 @@ func TestResumeTickRecordsAndPersists(t *testing.T) {
 		"end-of-queue record saved",
 		func() bool {
 			cfg, err := store.Load()
-			return err == nil && cfg.Resume != nil &&
-				cfg.Resume.TrackIndex == 2 && cfg.Resume.TrackID == "t3" && cfg.Resume.PositionSecs == 0
+			return err == nil &&
+				cfg.Resume != nil &&
+				cfg.Resume.TrackIndex == 2 &&
+				cfg.Resume.TrackID == "t3" &&
+				cfg.Resume.PositionSecs == 0
 		},
 	)
 }
