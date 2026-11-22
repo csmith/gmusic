@@ -74,25 +74,38 @@ func editChangesField(tr navidrome.Track, kind editKind, value int) bool {
 	return false
 }
 
-// editTrack applies the edit optimistically under the lock and sends it to
-// the server asynchronously, reverting both on rejection — unless a newer
-// edit or a newer session has since taken over, in which case the stale
-// result is dropped wholesale. client and gen must have been read under the
-// lock together with tr.
+// editTrack applies an edit and sends it to the server in the background
+// (see beginEdit).
 func (a *App) editTrack(id string, tr navidrome.Track, kind editKind, value int, client *navidrome.Client, gen int) {
+	if send := a.beginEdit(id, tr, kind, value, client, gen); send != nil {
+		go func() { _ = send(a.ctx) }()
+	}
+}
+
+// beginEdit applies an edit optimistically and returns the function that
+// sends it, reverting on rejection unless a newer edit or session took over;
+// nil means nothing to send. client and gen must be read with tr.
+func (a *App) beginEdit(
+	id string,
+	tr navidrome.Track,
+	kind editKind,
+	value int,
+	client *navidrome.Client,
+	gen int,
+) func(context.Context) error {
 	a.mu.Lock()
 	// A reconnect that slipped in between the caller's read and here must
 	// not let a dead session's edit leak into the new session's index.
 	if gen != a.st.gen || a.ctx.Err() != nil {
 		a.mu.Unlock()
-		return
+		return nil
 	}
 	if fresh, ok := a.metaByID[id]; ok {
 		tr = fresh
 	}
 	if !editChangesField(tr, kind, value) {
 		a.mu.Unlock()
-		return
+		return nil
 	}
 	prev := tr
 	metaRevision := a.metaRevision
@@ -108,8 +121,8 @@ func (a *App) editTrack(id string, tr navidrome.Track, kind editKind, value int,
 	a.mu.Unlock()
 	a.invalidate()
 
-	go func() {
-		ctx, cancel := context.WithTimeout(a.ctx, requestTimeout)
+	return func(ctx context.Context) error {
+		ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 		defer cancel()
 		var err error
 		switch kind {
@@ -142,7 +155,8 @@ func (a *App) editTrack(id string, tr navidrome.Track, kind editKind, value int,
 		if current && err != nil {
 			a.setOpErr(kind.label() + ": " + sanitizeErr(err))
 		}
-	}()
+		return err
+	}
 }
 
 // withEditedField returns tr with the given edit applied. The starred case

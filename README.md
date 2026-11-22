@@ -69,7 +69,10 @@ browse your playlists and play them through local mpv playback in a single
   the server cannot serve it
 - Global media keys via MPRIS: play / pause / stop / next /
   previous work system-wide (desktop shells and `playerctl`), which also
-  see the current track's title, artist, album, rating and cover
+  see the current track's title, artist, album, rating and cover. Other
+  apps can also rate tracks over D-Bus: `com.chameth.gmusic.Rating`'s
+  `SetRating(trackid o, rating i)` on the MPRIS object takes a published
+  `mpris:trackid` and 0–5 stars (0 clears the rating)
 - Resume: the playback position is remembered per server account — the
   next start reconnects, opens that playlist and cues the same track and
   position, paused, waiting for you; nothing ever auto-plays. If the

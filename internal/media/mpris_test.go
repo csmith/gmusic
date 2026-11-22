@@ -2,6 +2,8 @@ package media
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"strings"
@@ -9,13 +11,21 @@ import (
 	"time"
 
 	"github.com/godbus/dbus/v5"
+	"github.com/godbus/dbus/v5/introspect"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
 // fakeController records transport commands and serves a stopped state.
 type fakeController struct {
-	calls chan string
+	calls     chan string
+	ratingErr error
+	rated     []rated
+}
+
+type rated struct {
+	id     string
+	rating int
 }
 
 func newFakeController() *fakeController {
@@ -33,6 +43,11 @@ func (f *fakeController) Stop(ctx context.Context) error      { return f.record(
 func (f *fakeController) Next(ctx context.Context) error      { return f.record("next") }
 func (f *fakeController) Previous(ctx context.Context) error  { return f.record("previous") }
 
+func (f *fakeController) SetRating(ctx context.Context, id string, rating int) error {
+	f.rated = append(f.rated, rated{id, rating})
+	return f.ratingErr
+}
+
 func (f *fakeController) record(name string) error {
 	f.calls <- name
 	return nil
@@ -42,17 +57,101 @@ func testLogger() *slog.Logger {
 	return slog.New(slog.NewTextHandler(os.Stderr, nil))
 }
 
-func TestTrackObjectPathSanitizesID(t *testing.T) {
+func TestTrackObjectPathEncodesID(t *testing.T) {
 	cases := map[string]string{
-		"tr-4830a":      mprisObjectPath + "/track/tr_4830a",
-		"ab_c":          mprisObjectPath + "/track/ab_c",
-		"a/b?c=d&e":     mprisObjectPath + "/track/a_b_c_d_e",
-		"":              mprisObjectPath + "/track/unknown",
-		"token?t=sole!": mprisObjectPath + "/track/token_t_sole_",
+		"Ab09":          mprisObjectPath + "/track/Ab09",
+		"tr-4830a":      mprisObjectPath + "/track/tr_2d4830a",
+		"ab_c":          mprisObjectPath + "/track/ab_5fc",
+		"token?t=sole!": mprisObjectPath + "/track/token_3ft_3dsole_21",
 	}
 	for in, want := range cases {
-		assert.Equal(t, want, string(trackObjectPath(in)), "trackObjectPath(%q)", in)
+		path := trackObjectPath(in)
+		assert.Equal(t, want, string(path), "trackObjectPath(%q)", in)
+		assert.True(t, path.IsValid(), "trackObjectPath(%q) is not a valid object path", in)
 	}
+}
+
+func TestTrackIDFromPathRoundTrips(t *testing.T) {
+	// IDs that the old lossy encoding collapsed onto one path.
+	ids := []string{"a-b", "a_b", "a.b", "a_2db", "ünï", "a/b?c=d&e"}
+	seen := map[dbus.ObjectPath]string{}
+	for _, id := range ids {
+		path := trackObjectPath(id)
+		require.NotContains(t, seen, path, "%q and %q share a path", id, seen[path])
+		seen[path] = id
+		got, ok := trackIDFromPath(path)
+		require.True(t, ok, "path %q for %q not accepted", path, id)
+		assert.Equal(t, id, got)
+	}
+}
+
+func TestTrackIDFromPathRejectsForeignPaths(t *testing.T) {
+	for _, p := range []string{
+		mprisObjectPath,
+		mprisObjectPath + "/track/",
+		"/org/mpris/MediaPlayer2/TrackList/NoTrack",
+		mprisObjectPath + "/track/a_2",   // truncated escape
+		mprisObjectPath + "/track/a_zz",  // not hex
+		mprisObjectPath + "/track/a_2D",  // not the canonical lowercase
+		mprisObjectPath + "/track/a_61b", // escapes a letter kept as-is
+	} {
+		_, ok := trackIDFromPath(dbus.ObjectPath(p))
+		assert.False(t, ok, "%q accepted", p)
+	}
+}
+
+func TestSetRatingCallsController(t *testing.T) {
+	ctrl := newFakeController()
+	r := &ratingIface{svc: New("gmusic", ctrl, testLogger())}
+	assert.Nil(t, r.SetRating(trackObjectPath("tr-1"), 4))
+	assert.Nil(t, r.SetRating(trackObjectPath("tr-1"), 0))
+	assert.Equal(t, []rated{{"tr-1", 4}, {"tr-1", 0}}, ctrl.rated)
+}
+
+func TestSetRatingErrors(t *testing.T) {
+	ctrl := newFakeController()
+	r := &ratingIface{svc: New("gmusic", ctrl, testLogger())}
+
+	for _, rating := range []int32{-1, 6} {
+		derr := r.SetRating(trackObjectPath("tr-1"), rating)
+		require.NotNil(t, derr)
+		assert.Equal(t, ifaceRating+".Error.InvalidRating", derr.Name)
+	}
+	derr := r.SetRating(dbus.ObjectPath(mprisObjectPath+"/track/a_zz"), 3)
+	require.NotNil(t, derr)
+	assert.Equal(t, ifaceRating+".Error.UnknownTrack", derr.Name)
+	assert.Empty(t, ctrl.rated, "invalid calls must not reach the controller")
+
+	ctrl.ratingErr = fmt.Errorf("lookup: %w", ErrUnknownTrack)
+	derr = r.SetRating(trackObjectPath("tr-1"), 3)
+	require.NotNil(t, derr)
+	assert.Equal(t, ifaceRating+".Error.UnknownTrack", derr.Name)
+
+	ctrl.ratingErr = errors.New("server refused")
+	derr = r.SetRating(trackObjectPath("tr-1"), 3)
+	require.NotNil(t, derr)
+	assert.Equal(t, ifaceRating+".Error.Failed", derr.Name)
+	assert.Equal(t, []any{"server refused"}, derr.Body)
+}
+
+func TestIntrospectionListsRatingInterface(t *testing.T) {
+	node := introspection(mprisObjectPath)
+	var methods []introspect.Method
+	for _, iface := range node.Interfaces {
+		if iface.Name == ifaceRating {
+			methods = iface.Methods
+		}
+	}
+	require.Len(t, methods, 1)
+	assert.Equal(t, "SetRating", methods[0].Name)
+	assert.Equal(
+		t,
+		[]introspect.Arg{
+			{Name: "trackid", Type: "o", Direction: "in"},
+			{Name: "rating", Type: "i", Direction: "in"},
+		},
+		methods[0].Args,
+	)
 }
 
 func TestMetadataHasNoURLsOrTokens(t *testing.T) {

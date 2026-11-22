@@ -2,6 +2,7 @@ package ui
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"chameth.com/gmusic/internal/media"
@@ -268,6 +269,30 @@ func (m *mediaAdapter) Next(ctx context.Context) error {
 // Previous skips back or restarts the current track.
 func (m *mediaAdapter) Previous(ctx context.Context) error {
 	m.command("previous", (*player.Player).Previous)
+	return nil
+}
+
+// SetRating rates any track the session knows, through the same optimistic,
+// sequenced edit as the UI's own rating controls.
+func (m *mediaAdapter) SetRating(ctx context.Context, id string, rating int) error {
+	a := m.app
+	a.mu.Lock()
+	client, gen := a.st.client, a.st.gen
+	tr, known := a.metaByID[id]
+	a.mu.Unlock()
+	switch {
+	case client == nil:
+		return errors.New("not connected")
+	case !known:
+		return media.ErrUnknownTrack
+	}
+	send := a.beginEdit(id, tr, editRating, rating, client, gen)
+	if send == nil {
+		return nil
+	}
+	if err := send(ctx); err != nil {
+		return errors.New(sanitizeErr(err))
+	}
 	return nil
 }
 

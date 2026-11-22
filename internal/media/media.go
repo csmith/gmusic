@@ -2,8 +2,13 @@ package media
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+// ErrUnknownTrack is returned by Controller.SetRating for a track the app
+// cannot resolve.
+var ErrUnknownTrack = errors.New("unknown track")
 
 // State is the MPRIS playback status.
 type State int
@@ -84,4 +89,10 @@ type Controller interface {
 	Next(ctx context.Context) error
 	// Previous skips back or restarts the current track.
 	Previous(ctx context.Context) error
+
+	// SetRating sets the rating (0–5 stars, 0 clears it) of the track with
+	// the given ID, which need not be playing, and returns once the server
+	// has accepted or refused it. A track the app does not know fails with
+	// ErrUnknownTrack.
+	SetRating(ctx context.Context, id string, rating int) error
 }

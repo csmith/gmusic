@@ -537,3 +537,42 @@ func TestMediaStatusStoppedMidRunKeepsTempTrack(t *testing.T) {
 	st := (&mediaAdapter{app: a}).Status()
 	assert.Equal(t, "x1", st.Track.ID, "stopped mid-run must publish the interrupted temp track")
 }
+
+func TestMediaSetRatingEditsAnyKnownTrack(t *testing.T) {
+	a, s, _ := newScrobbleApp(t)
+	playQueue(a, 1) // t2 plays; t1 is rated anyway
+	adapt := &mediaAdapter{app: a}
+
+	require.NoError(t, adapt.SetRating(t.Context(), "t1", 4))
+	assert.Equal(t, []editRec{{kind: "rating", id: "t1", rating: 4}}, s.editLogCopy(), "sent before returning")
+	meta, row := editRatingOf(a)
+	assert.Equal(t, 4, meta, "metadata rating")
+	assert.Equal(t, 4, row, "row rating")
+
+	require.NoError(t, adapt.SetRating(t.Context(), "t1", 4), "an unchanged rating succeeds")
+	assert.Len(t, s.editLogCopy(), 1, "an unchanged rating is not sent")
+}
+
+func TestMediaSetRatingPublishesPlayingTrack(t *testing.T) {
+	a, _, _ := newScrobbleApp(t)
+	playQueue(a, 0)
+	adapt := &mediaAdapter{app: a}
+
+	require.NoError(t, adapt.SetRating(t.Context(), "t1", 3))
+	assert.Equal(t, 3, adapt.Status().Track.Rating)
+}
+
+func TestMediaSetRatingErrors(t *testing.T) {
+	a, s, _ := newScrobbleApp(t)
+	adapt := &mediaAdapter{app: a}
+
+	require.ErrorIs(t, adapt.SetRating(t.Context(), "nope", 3), media.ErrUnknownTrack)
+
+	s.setFailRating(true)
+	err := adapt.SetRating(t.Context(), "t1", 3)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, media.ErrUnknownTrack)
+	meta, row := editRatingOf(a)
+	assert.Equal(t, 0, meta, "reverted metadata rating")
+	assert.Equal(t, 0, row, "reverted row rating")
+}

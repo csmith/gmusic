@@ -40,8 +40,12 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
   (never Position, per the spec). Transport calls reply at once and run on
   their own goroutine with a timeout, so a wedged mpv never blocks a media
   key. Read-only properties, no seeking. Metadata never carries stream or
-  cover URLs (they embed auth tokens): track ids are sanitized into object
-  paths, and art is only a `file://` URL to a local cache copy
+  cover URLs (they embed auth tokens): track ids are reversibly escaped into
+  object paths, and art is only a `file://` URL to a local cache copy. The
+  same object exports gmusic's own `com.chameth.gmusic.Rating.SetRating`
+  (MPRIS cannot set ratings): it decodes the trackid, waits for the UI's
+  regular rating edit to settle, and replies with a D-Bus error for an
+  unknown track, out-of-range rating or server refusal
 - `internal/mix/` — pure generator behind the live mix: weighted random picks
   from a library snapshot, chained from a seed track, with a 6-hour cooldown
   that relaxes rather than ending the mix on a small pool (weighting cooling

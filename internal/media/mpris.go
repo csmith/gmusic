@@ -2,10 +2,13 @@ package media
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/url"
 	"path/filepath"
 	"reflect"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +23,9 @@ const (
 	ifacePlayer       = "org.mpris.MediaPlayer2.Player"
 	ifaceProps        = "org.freedesktop.DBus.Properties"
 	ifaceIntrospectab = "org.freedesktop.DBus.Introspectable"
+	ifaceRating       = "com.chameth.gmusic.Rating"
+
+	trackPathPrefix = mprisObjectPath + "/track/"
 
 	// Spec: Position is exempt from PropertiesChanged; clients poll it
 	// (and seek support is absent, so no Seeked signal exists).
@@ -95,6 +101,7 @@ func (s *Server) Start() {
 				{rootIface{}, ifaceRoot},
 				{&playerIface{svc: s}, ifacePlayer},
 				{&propsIface{svc: s}, ifaceProps},
+				{&ratingIface{svc: s}, ifaceRating},
 				{introspect.NewIntrospectable(introspection(mprisObjectPath)), ifaceIntrospectab},
 			}
 			for _, e := range exports {
@@ -252,6 +259,38 @@ func (p *playerIface) Previous() *dbus.Error {
 	return nil
 }
 
+// ratingIface implements com.chameth.gmusic.Rating, which lets other apps
+// rate tracks: MPRIS can publish a rating but has no way to set one. Unlike
+// the transport commands it waits for the outcome, so callers learn whether
+// the server accepted the rating.
+type ratingIface struct {
+	svc *Server
+}
+
+func (r *ratingIface) SetRating(trackid dbus.ObjectPath, rating int32) *dbus.Error {
+	if rating < 0 || rating > 5 {
+		return dbus.NewError(ifaceRating+".Error.InvalidRating", []any{"rating must be 0 to 5"})
+	}
+	id, ok := trackIDFromPath(trackid)
+	if !ok {
+		return unknownTrack(trackid)
+	}
+	ctx, cancel := context.WithTimeout(r.svc.baseCtx, commandTimeout)
+	defer cancel()
+	err := r.svc.ctrl.SetRating(ctx, id, int(rating))
+	switch {
+	case errors.Is(err, ErrUnknownTrack):
+		return unknownTrack(trackid)
+	case err != nil:
+		return dbus.NewError(ifaceRating+".Error.Failed", []any{err.Error()})
+	}
+	return nil
+}
+
+func unknownTrack(trackid dbus.ObjectPath) *dbus.Error {
+	return dbus.NewError(ifaceRating+".Error.UnknownTrack", []any{"unknown track: " + string(trackid)})
+}
+
 // propsIface implements org.freedesktop.DBus.Properties for both MPRIS
 // interfaces. All properties are read-only.
 type propsIface struct {
@@ -371,25 +410,49 @@ func metadataFor(t Track) map[string]dbus.Variant {
 }
 
 // trackObjectPath maps an arbitrary track ID onto a valid D-Bus object path
-// component: everything outside [A-Za-z0-9_] (including anything URL-shaped)
-// collapses to '_'.
+// component, reversibly (see trackIDFromPath): ASCII letters and digits are
+// kept, every other byte (including anything URL-shaped) becomes '_'
+// followed by its two lowercase hex digits.
 func trackObjectPath(id string) dbus.ObjectPath {
-	const prefix = mprisObjectPath + "/track/"
-	var b []byte
-	b = append(b, prefix...)
+	const hexDigits = "0123456789abcdef"
+	b := []byte(trackPathPrefix)
 	for i := range len(id) {
 		c := id[i]
 		switch {
-		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9', c == '_':
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
 			b = append(b, c)
 		default:
-			b = append(b, '_')
+			b = append(b, '_', hexDigits[c>>4], hexDigits[c&0xf])
 		}
 	}
-	if len(b) == len(prefix) {
-		b = append(b, "unknown"...)
-	}
 	return dbus.ObjectPath(b)
+}
+
+// trackIDFromPath reverses trackObjectPath. Only paths trackObjectPath
+// produces are accepted, so every track ID has exactly one path.
+func trackIDFromPath(p dbus.ObjectPath) (string, bool) {
+	enc, ok := strings.CutPrefix(string(p), trackPathPrefix)
+	if !ok || enc == "" {
+		return "", false
+	}
+	var b []byte
+	for i := 0; i < len(enc); i++ {
+		if enc[i] != '_' {
+			b = append(b, enc[i])
+			continue
+		}
+		if i+2 >= len(enc) {
+			return "", false
+		}
+		v, err := strconv.ParseUint(enc[i+1:i+3], 16, 8)
+		if err != nil {
+			return "", false
+		}
+		b = append(b, byte(v))
+		i += 2
+	}
+	id := string(b)
+	return id, trackObjectPath(id) == p
 }
 
 // introspection builds the XML for the exported object. godbus's fallback
@@ -448,6 +511,15 @@ func introspection(name string) *introspect.Node {
 					property("CanControl", "b", "const"),
 				},
 			},
+			{
+				Name: ifaceRating,
+				Methods: []introspect.Method{
+					{Name: "SetRating", Args: []introspect.Arg{
+						{Name: "trackid", Type: "o", Direction: "in"},
+						{Name: "rating", Type: "i", Direction: "in"},
+					}},
+				},
+			},
 			{ // supplied by the propsIface export
 				Name: ifaceProps,
 				Methods: []introspect.Method{
@@ -467,8 +539,10 @@ func introspection(name string) *introspect.Node {
 					}},
 				},
 			},
-			introspect.IntrospectData,
-			introspect.PeerData,
+			// Introspectable and Peer are appended by godbus's
+			// NewIntrospectable. Listing them here would duplicate Peer, as it
+			// stops looking once it finds Introspectable, and strict clients
+			// reject the duplicate.
 		},
 	}
 }
