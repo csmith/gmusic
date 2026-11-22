@@ -2,7 +2,6 @@ package ui
 
 import (
 	"os"
-	"path/filepath"
 	"syscall"
 	"testing"
 	"time"
@@ -15,17 +14,17 @@ import (
 
 // newSignalApp builds an app with no window and no player, as it is before
 // the window opens or while the connection form is showing.
-func newSignalApp(t *testing.T) (*App, string) {
+func newSignalApp(t *testing.T) (*App, *config.Store) {
 	t.Helper()
-	path := filepath.Join(t.TempDir(), "config.json")
-	a := newTestAppAt(t, config.Config{Volume: 70}, path)
+	store := testStore(t)
+	a := newTestAppAt(t, config.Config{Volume: 70}, store)
 	a.mu.Lock()
 	a.st.player = nil
 	a.st.playerReady = false
 	a.st.creds.Volume = 33
 	a.mu.Unlock()
 	require.Nil(t, a.window)
-	return a, path
+	return a, store
 }
 
 func watchSignals(a *App) (chan<- os.Signal, <-chan int) {
@@ -36,7 +35,7 @@ func watchSignals(a *App) (chan<- os.Signal, <-chan int) {
 }
 
 func TestSignalFlushesConfigThenExits(t *testing.T) {
-	a, path := newSignalApp(t)
+	a, store := newSignalApp(t)
 	sigs, exits := watchSignals(a)
 
 	sigs <- syscall.SIGTERM
@@ -47,7 +46,7 @@ func TestSignalFlushesConfigThenExits(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		require.Fail(t, "signal did not exit")
 	}
-	saved, err := config.Load(path)
+	saved, err := store.Load()
 	require.NoError(t, err)
 	assert.InDelta(t, 33, saved.Volume, 0, "final flush must land before exit")
 	assert.Error(t, a.ctx.Err(), "shutdown must have run")
@@ -102,7 +101,7 @@ func TestSecondSignalExitsWhileShutdownIsStuck(t *testing.T) {
 }
 
 func TestShutdownFlushesBeforeWaitingForPlayerStartup(t *testing.T) {
-	a, path := newSignalApp(t)
+	a, store := newSignalApp(t)
 	a.ensureWG.Add(1)
 	stopped := make(chan struct{})
 	go func() {
@@ -113,7 +112,7 @@ func TestShutdownFlushesBeforeWaitingForPlayerStartup(t *testing.T) {
 	require.Eventually(
 		t,
 		func() bool {
-			saved, err := config.Load(path)
+			saved, err := store.Load()
 			return err == nil && saved.Volume == 33
 		},
 		5*time.Second,

@@ -2,7 +2,6 @@ package ui
 
 import (
 	"math"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -597,17 +596,17 @@ func TestMixDefaultsFitTheSliders(t *testing.T) {
 }
 
 func TestMixWeightsPersist(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "config.json")
-	a := newTestAppAt(t, config.Config{}, path)
+	store := testStore(t)
+	a := newTestAppAt(t, config.Config{}, store)
 	a.applyMixWeight(0, 2.5)
 	a.mixWeightsSettled()
 
-	cfg, err := config.Load(path)
+	cfg, err := store.Load()
 	require.NoError(t, err)
 	require.NotNil(t, cfg.Mix)
 	assert.InDelta(t, 2.5, cfg.Mix.Starred, 1e-9)
 
-	b := newTestAppAt(t, cfg, path)
+	b := newTestAppAt(t, cfg, store)
 	assert.InDelta(t, 2.5, b.st.mixWeights.Starred, 1e-9)
 	assert.InDelta(t, weightToSlider(2.5), b.w.mixSliders[0].Value, 1e-6)
 }

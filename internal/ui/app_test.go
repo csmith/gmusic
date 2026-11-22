@@ -24,12 +24,21 @@ func testLogger() *slog.Logger {
 	return slog.New(slog.DiscardHandler)
 }
 
-// newTestAppAt builds an App whose config lives at path and whose player is
+// testStore returns a config store in a fresh config directory.
+func testStore(t *testing.T) *config.Store {
+	t.Helper()
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	store, err := config.Open()
+	require.NoError(t, err)
+	return store
+}
+
+// newTestAppAt builds an App whose config lives in store and whose player is
 // pre-marked ready, so no test ever spawns a real mpv process (the tests
 // never invoke player methods, only assert on UI state and resolved URLs).
-func newTestAppAt(t *testing.T, cfg config.Config, path string) *App {
+func newTestAppAt(t *testing.T, cfg config.Config, store *config.Store) *App {
 	t.Helper()
-	a := New(cfg, path, testLogger())
+	a := New(cfg, store, testLogger())
 	// New starts background pumps (the play-next handover queue); cancel
 	// the context so they exit when the test ends.
 	t.Cleanup(a.cancel)
@@ -41,10 +50,10 @@ func newTestAppAt(t *testing.T, cfg config.Config, path string) *App {
 	return a
 }
 
-// newTestApp is newTestAppAt with a throwaway config path.
+// newTestApp is newTestAppAt with a throwaway config store.
 func newTestApp(t *testing.T, cfg config.Config) *App {
 	t.Helper()
-	return newTestAppAt(t, cfg, filepath.Join(t.TempDir(), "config.json"))
+	return newTestAppAt(t, cfg, testStore(t))
 }
 
 func TestNewPrefillsFormAndPalette(t *testing.T) {
@@ -54,7 +63,7 @@ func TestNewPrefillsFormAndPalette(t *testing.T) {
 		Password:  "secret",
 		Volume:    42,
 	}
-	a := New(cfg, filepath.Join(t.TempDir(), "config.json"), testLogger())
+	a := New(cfg, testStore(t), testLogger())
 
 	assert.Equal(t, cfg.ServerURL, a.w.urlEd.Text(), "server editor")
 	assert.Equal(t, cfg.Username, a.w.userEd.Text(), "username editor")
@@ -97,7 +106,7 @@ func TestSaveSequencingPersistsLatestSnapshot(t *testing.T) {
 	a.saveMu.Unlock()
 	<-done
 
-	cfg, err := config.Load(a.cfgPath)
+	cfg, err := a.cfgStore.Load()
 	require.NoError(t, err)
 	assert.InDelta(t, 60, cfg.Volume, 1e-9, "persisted volume must be the latest value")
 }
@@ -130,16 +139,19 @@ func TestConcurrentSavesPersistFinalState(t *testing.T) {
 	a.mu.Unlock()
 	a.saveNow()
 
-	cfg, err := config.Load(a.cfgPath)
+	cfg, err := a.cfgStore.Load()
 	require.NoError(t, err)
 	assert.InDelta(t, 77, cfg.Volume, 1e-9, "persisted volume")
 }
 
 func TestSaveFailureSurfacesInUI(t *testing.T) {
-	// Put the config below a regular file: config.Save cannot create its
+	// Put the config below a regular file: saving cannot create its
 	// directory and must fail.
 	blocker := filepath.Join(t.TempDir(), "blocker")
 	require.NoError(t, os.WriteFile(blocker, []byte("x"), 0o600))
+	t.Setenv("XDG_CONFIG_HOME", blocker)
+	store, err := config.Open()
+	require.NoError(t, err)
 
 	s := startFakeServer(t)
 	s.setLibrary(
@@ -147,7 +159,7 @@ func TestSaveFailureSurfacesInUI(t *testing.T) {
 		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}}},
 	)
 
-	a := newTestAppAt(t, config.Config{Volume: 10}, filepath.Join(blocker, "config.json"))
+	a := newTestAppAt(t, config.Config{Volume: 10}, store)
 	a.connect(s.URL(), "alice", "")
 	waitFor(
 		t,

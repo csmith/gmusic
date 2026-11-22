@@ -226,7 +226,7 @@ type widgets struct {
 // background work mutates the mutex-guarded state and invalidates the window.
 type App struct {
 	log      *slog.Logger
-	cfgPath  string
+	cfgStore *config.Store
 	cacheDir string
 
 	window *app.Window
@@ -384,13 +384,13 @@ type App struct {
 	artFiles map[string]string
 }
 
-// New creates the app. cfg holds the persisted settings; cfgPath is where
-// they were loaded from and where they will be saved again.
-func New(cfg config.Config, cfgPath string, log *slog.Logger) *App {
+// New creates the app. cfg holds the persisted settings, loaded from store,
+// which saves them again.
+func New(cfg config.Config, store *config.Store, log *slog.Logger) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{
 		log:            log,
-		cfgPath:        cfgPath,
+		cfgStore:       store,
 		cacheDir:       userCacheDir(log),
 		ctx:            ctx,
 		cancel:         cancel,
@@ -1516,7 +1516,7 @@ func (a *App) saveNow() {
 	a.mu.Lock()
 	cfg := a.st.creds
 	a.mu.Unlock()
-	if err := config.Save(a.cfgPath, cfg); err != nil {
+	if err := a.cfgStore.Save(cfg); err != nil {
 		a.log.Error("saving config", "err", err)
 		a.setOpErr("could not save settings: " + sanitizeErr(err))
 	}

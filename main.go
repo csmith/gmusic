@@ -45,19 +45,19 @@ func main() {
 	}
 	defer inst.Close()
 
-	path, err := config.DefaultPath()
+	store, err := config.Open()
 	if err != nil {
 		slog.Error("resolving config path", "err", err)
 		os.Exit(1)
 	}
 
-	cfg, err := config.Load(path)
+	cfg, err := store.Load()
 	if err != nil {
 		slog.Error("loading config", "err", err)
 		os.Exit(1)
 	}
 
-	app := ui.New(cfg, path, logger)
+	app := ui.New(cfg, store, logger)
 	// Activation requests are consumed as they come; the window may not
 	// exist yet, in which case ui.App queues the request until it does.
 	if activations := inst.Activations(); activations != nil {

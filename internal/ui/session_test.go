@@ -625,7 +625,7 @@ func TestConnectPersistsCredentialsAndLoadsLibrary(t *testing.T) {
 		},
 	)
 
-	cfg, err := config.Load(a.cfgPath)
+	cfg, err := a.cfgStore.Load()
 	require.NoError(t, err)
 	assert.Equal(t, s.URL(), cfg.ServerURL, "persisted server URL")
 	assert.Equal(t, "alice", cfg.Username, "persisted username")
@@ -727,7 +727,7 @@ func TestReconnectResetsSessionAndStreamURLCache(t *testing.T) {
 	assert.Contains(t, url, "u=bob", "stream URL wants username bob")
 	assert.NotContains(t, url, "old.example.com", "stream URL wants stale cache entry gone")
 
-	cfg, err := config.Load(a.cfgPath)
+	cfg, err := a.cfgStore.Load()
 	require.NoError(t, err)
 	assert.Equal(t, "bob", cfg.Username, "persisted username")
 	assert.Equal(t, s2.URL(), cfg.ServerURL, "persisted server URL")
@@ -1095,7 +1095,7 @@ func TestCancelReconnectDropsLateResponse(t *testing.T) {
 	)
 
 	// The config file still holds the untouched first-session credentials.
-	cfg, err := config.Load(a.cfgPath)
+	cfg, err := a.cfgStore.Load()
 	require.NoError(t, err)
 	assert.Equal(t, s1.URL(), cfg.ServerURL, "persisted server URL must be the untouched first session")
 	assert.Equal(t, "alice", cfg.Username, "persisted username must be the untouched first session")
@@ -1122,7 +1122,7 @@ func TestCancelReconnectDropsLateResponse(t *testing.T) {
 			)
 		},
 	)
-	cfg, err = config.Load(a.cfgPath)
+	cfg, err = a.cfgStore.Load()
 	require.NoError(t, err)
 	assert.Equal(t, "bob", cfg.Username, "persisted username after the committed reconnect")
 	assert.Equal(t, "pw-bob", cfg.Password, "persisted password after the committed reconnect")

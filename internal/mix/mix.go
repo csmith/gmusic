@@ -62,6 +62,17 @@ func (w *Weights) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// UnmarshalYAML is UnmarshalJSON for the YAML config file.
+func (w *Weights) UnmarshalYAML(unmarshal func(any) error) error {
+	type plain Weights
+	p := plain(DefaultWeights())
+	if err := unmarshal(&p); err != nil {
+		return err
+	}
+	*w = Weights(p)
+	return nil
+}
+
 // Generator picks tracks from one library snapshot. It is not safe for
 // concurrent use.
 type Generator struct {

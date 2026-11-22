@@ -3,7 +3,6 @@ package ui
 import (
 	"fmt"
 	"image"
-	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -27,18 +26,18 @@ import (
 // a real input router.
 type overlayHarness struct {
 	*eventTest
-	t       *testing.T
-	cfgPath string
-	tick    time.Duration
+	t        *testing.T
+	cfgStore *config.Store
+	tick     time.Duration
 }
 
 func newOverlayHarness(t *testing.T) *overlayHarness {
 	t.Helper()
-	cfgPath := filepath.Join(t.TempDir(), "config.json")
-	a := newTestAppAt(t, config.Config{}, cfgPath)
+	cfgStore := testStore(t)
+	a := newTestAppAt(t, config.Config{}, cfgStore)
 	goOnline(a)
 	liveMixApp(a, abcdeQueue(1))
-	h := &overlayHarness{eventTest: newEventTest(t, a), t: t, cfgPath: cfgPath}
+	h := &overlayHarness{eventTest: newEventTest(t, a), t: t, cfgStore: cfgStore}
 	h.frame()
 	return h
 }
@@ -377,7 +376,7 @@ func TestMixWeightEditSurvivesClosingMidDebounce(t *testing.T) {
 		t,
 		"the weight to settle and persist",
 		func() bool {
-			cfg, err := config.Load(h.cfgPath)
+			cfg, err := h.cfgStore.Load()
 			return err == nil && cfg.Mix != nil && cfg.Mix.Starred == want
 		},
 	)
@@ -576,7 +575,7 @@ func TestArrowKeysAdjustTheFocusedSlider(t *testing.T) {
 		t,
 		"the weight to settle and persist",
 		func() bool {
-			cfg, err := config.Load(h.cfgPath)
+			cfg, err := h.cfgStore.Load()
 			return err == nil && cfg.Mix != nil && cfg.Mix.Starred == down
 		},
 	)

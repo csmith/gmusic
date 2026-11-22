@@ -25,12 +25,14 @@ CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 ## Architecture
 
 - `main.go` — entrypoint; config load, logger, UI wiring
-- `internal/config/` — private JSON config (`~/.config/gmusic/config.json`):
+- `internal/config/` — private YAML config (`~/.config/gmusic/config.yml`,
+  via `github.com/csmith/config`; an older `config.json` is migrated and
+  removed on first load):
   server URL, credentials, volume (0–100), mix weights and the last playback
   position (`resume`). The resume record is scoped to server+account, so it never
   restores into another session. Missing file = defaults (volume 70).
-  Saved atomically, dir 0700 / file 0600, **password in plaintext by
-  design**
+  Saved atomically, dir 0700 (tightened even if it already exists) / file
+  0600, **password in plaintext by design**
 - `internal/media/` — MPRIS server on the session bus (media keys,
   `playerctl`, desktop shells), UI-agnostic: it drives a `Controller` the UI
   implements (`internal/ui/mpris.go`) and publishes its `Status`. Best

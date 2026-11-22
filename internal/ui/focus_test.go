@@ -2,7 +2,6 @@ package ui
 
 import (
 	"image"
-	"path/filepath"
 	"slices"
 	"sync/atomic"
 	"testing"
@@ -22,12 +21,12 @@ import (
 // second of which is playing.
 func newBrowserHarness(t *testing.T, cfg config.Config, n int) *overlayHarness {
 	t.Helper()
-	cfgPath := filepath.Join(t.TempDir(), "config.json")
-	a := newTestAppAt(t, cfg, cfgPath)
+	cfgStore := testStore(t)
+	a := newTestAppAt(t, cfg, cfgStore)
 	goOnline(a)
 	seedTracks(a, n)
 	a.update(func(s *state) { s.ps.Queue[0].ID = "t1" })
-	h := &overlayHarness{eventTest: newEventTest(t, a), t: t, cfgPath: cfgPath}
+	h := &overlayHarness{eventTest: newEventTest(t, a), t: t, cfgStore: cfgStore}
 	h.frame()
 	h.frame()
 	return h
@@ -228,9 +227,9 @@ func TestSpaceActivatesTheFocusedOverlayButton(t *testing.T) {
 }
 
 func TestTheFormFocusesItsFirstEmptyField(t *testing.T) {
-	cfgPath := filepath.Join(t.TempDir(), "config.json")
-	a := newTestAppAt(t, config.Config{}, cfgPath)
-	h := &overlayHarness{eventTest: newEventTest(t, a), t: t, cfgPath: cfgPath}
+	cfgStore := testStore(t)
+	a := newTestAppAt(t, config.Config{}, cfgStore)
+	h := &overlayHarness{eventTest: newEventTest(t, a), t: t, cfgStore: cfgStore}
 	h.frame()
 	h.frame()
 	assert.True(t, h.focusedOn(&a.w.urlEd), "first run starts on the server URL")

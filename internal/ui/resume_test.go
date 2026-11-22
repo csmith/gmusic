@@ -284,8 +284,8 @@ func TestExplicitPlayConsumesPendingResume(t *testing.T) {
 }
 
 func TestResumeTickRecordsAndPersists(t *testing.T) {
-	dir := t.TempDir()
-	a := newTestAppAt(t, config.Config{Volume: 50}, dir+"/config.json")
+	store := testStore(t)
+	a := newTestAppAt(t, config.Config{Volume: 50}, store)
 	a.resumeSaveInterval = 10 * time.Millisecond
 
 	// A live session owning a queue from playlist "a".
@@ -323,7 +323,7 @@ func TestResumeTickRecordsAndPersists(t *testing.T) {
 		r,
 		"resume record",
 	)
-	cfg, err := config.Load(dir + "/config.json")
+	cfg, err := store.Load()
 	require.NoError(t, err)
 	if assert.NotNil(t, cfg.Resume, "persisted resume") {
 		assert.Equal(t, "t2", cfg.Resume.TrackID, "persisted resume track")
@@ -337,7 +337,7 @@ func TestResumeTickRecordsAndPersists(t *testing.T) {
 		t,
 		"throttled position save",
 		func() bool {
-			cfg, err := config.Load(dir + "/config.json")
+			cfg, err := store.Load()
 			return err == nil && cfg.Resume != nil && cfg.Resume.PositionSecs == 45
 		},
 	)
@@ -356,7 +356,7 @@ func TestResumeTickRecordsAndPersists(t *testing.T) {
 		t,
 		"end-of-queue record saved",
 		func() bool {
-			cfg, err := config.Load(dir + "/config.json")
+			cfg, err := store.Load()
 			return err == nil && cfg.Resume != nil &&
 				cfg.Resume.TrackIndex == 2 && cfg.Resume.TrackID == "t3" && cfg.Resume.PositionSecs == 0
 		},
@@ -498,7 +498,7 @@ func resumeOwnedState(a *App) {
 func TestResumeTickSkipsWhilePlayNextActive(t *testing.T) {
 	// While a temporary track plays, Queue[Index] is not loaded and the source
 	// cursor has not played.
-	a := newTestAppAt(t, config.Config{Volume: 50}, t.TempDir()+"/config.json")
+	a := newTestAppAt(t, config.Config{Volume: 50}, testStore(t))
 	resumeOwnedState(a)
 
 	ps := player.State{
@@ -531,7 +531,7 @@ func TestResumeTickSkipsStoppedMidRun(t *testing.T) {
 	// Current()'s temp flag is gone after the stop, but the run is still armed
 	// and the source cursor has still not played. PlayNextActive survives the
 	// stop.
-	a := newTestAppAt(t, config.Config{Volume: 50}, t.TempDir()+"/config.json")
+	a := newTestAppAt(t, config.Config{Volume: 50}, testStore(t))
 	resumeOwnedState(a)
 
 	ps := player.State{

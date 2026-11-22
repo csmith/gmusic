@@ -8,7 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"chameth.com/x/file"
+	"github.com/csmith/config"
 
 	"chameth.com/gmusic/internal/mix"
 )
@@ -52,46 +52,45 @@ func Default() Config {
 	return Config{Volume: DefaultVolume}
 }
 
-// DefaultPath returns the location of the config file:
-// $XDG_CONFIG_HOME/gmusic/config.json, or ~/.config/gmusic/config.json.
-func DefaultPath() (string, error) {
-	base, err := os.UserConfigDir()
-	if err != nil {
-		return "", fmt.Errorf("config: resolve user config dir: %w", err)
-	}
-	return filepath.Join(base, "gmusic", "config.json"), nil
+// Store loads and saves the config file, $XDG_CONFIG_HOME/gmusic/config.yml
+// (or ~/.config/gmusic/config.yml).
+type Store struct {
+	c *config.Config
 }
 
-// Load reads the config stored at path. A missing file is not an error: the
-// defaults (including Volume 70) are returned instead. Any other read or
-// parse failure is reported.
-func Load(path string) (Config, error) {
-	cfg := Default()
-
-	data, err := os.ReadFile(path)
+// Open resolves the config file's location without touching the disk.
+func Open() (*Store, error) {
+	c, err := config.New(config.DirectoryName("gmusic"), config.FileName(fileName))
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return cfg, nil
-		}
-		return Config{}, fmt.Errorf("config: read %s: %w", path, err)
+		return nil, fmt.Errorf("config: resolve user config dir: %w", err)
 	}
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return Config{}, fmt.Errorf("config: parse %s: %w", path, err)
+	return &Store{c: c}, nil
+}
+
+const (
+	fileName       = "config.yml"
+	legacyFileName = "config.json"
+)
+
+// Load reads the config. A missing file is not an error: the defaults
+// (including Volume 70) are returned instead. A config.json left by an older
+// version is converted to the new file and removed on the first load.
+func (s *Store) Load() (Config, error) {
+	if err := s.migrate(); err != nil {
+		return Config{}, err
+	}
+	cfg := Default()
+	if err := s.c.Load(&cfg); err != nil {
+		return Config{}, fmt.Errorf("config: load: %w", err)
 	}
 	return cfg, nil
 }
 
-// Save writes cfg to path atomically and restrictively. The parent directory
-// is created (or tightened, if it already exists) to mode 0700, and the file
-// is always written with mode 0600 regardless of umask.
-func Save(path string, cfg Config) error {
-	data, err := json.MarshalIndent(cfg, "", "  ")
-	if err != nil {
-		return fmt.Errorf("config: encode: %w", err)
-	}
-	data = append(data, '\n')
-
-	dir := filepath.Dir(path)
+// Save writes cfg atomically and restrictively: the directory is created or
+// tightened to mode 0700, even if it already exists, and the file is always
+// written with mode 0600 regardless of umask.
+func (s *Store) Save(cfg Config) error {
+	dir := s.c.Directory()
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return fmt.Errorf("config: create %s: %w", dir, err)
 	}
@@ -100,9 +99,35 @@ func Save(path string, cfg Config) error {
 	if err := os.Chmod(dir, 0o700); err != nil {
 		return fmt.Errorf("config: secure %s: %w", dir, err)
 	}
+	if err := s.c.Save(cfg); err != nil {
+		return fmt.Errorf("config: save: %w", err)
+	}
+	return nil
+}
 
-	if err := file.Write(path, data, 0o600); err != nil {
-		return fmt.Errorf("config: write %s: %w", path, err)
+// migrate converts config.json into config.yml when only the former exists.
+func (s *Store) migrate() error {
+	dir := s.c.Directory()
+	if _, err := os.Stat(filepath.Join(dir, fileName)); !errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	legacy := filepath.Join(dir, legacyFileName)
+	data, err := os.ReadFile(legacy)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("config: read %s: %w", legacy, err)
+	}
+	cfg := Default()
+	if err := json.Unmarshal(data, &cfg); err != nil {
+		return fmt.Errorf("config: parse %s: %w", legacy, err)
+	}
+	if err := s.Save(cfg); err != nil {
+		return err
+	}
+	if err := os.Remove(legacy); err != nil {
+		return fmt.Errorf("config: remove %s: %w", legacy, err)
 	}
 	return nil
 }

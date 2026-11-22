@@ -232,7 +232,7 @@ func TestTransportShowsCurrentTrackMeta(t *testing.T) {
 func TestFillRowListElementSize(t *testing.T) {
 	// material.List gives each element an unbounded main axis; a fill reporting
 	// Constraints.Max would make every row enormous.
-	a := New(config.Config{}, "unused.json", testLogger())
+	a := New(config.Config{}, testStore(t), testLogger())
 
 	var ops op.Ops
 	gtx := headlessContext(&ops, windowWidthDp, windowHeightDp)

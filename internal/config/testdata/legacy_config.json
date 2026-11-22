@@ -1,0 +1,14 @@
+{
+  "server_url": "https://x.example",
+  "username": "a",
+  "password": "p",
+  "resume": {
+    "server_url": "https://x.example",
+    "username": "a",
+    "playlist_id": "pl",
+    "track_index": 2,
+    "track_id": "t",
+    "position_secs": 12.5
+  },
+  "mix": {"starred": 0}
+}

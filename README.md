@@ -126,20 +126,21 @@ the existing window stays where it is (still playing).
 
 ## Configuration
 
-Credentials are stored in a private JSON file:
+Credentials are stored in a private YAML file:
 
 ```
-~/.config/gmusic/config.json     ($XDG_CONFIG_HOME is honoured)
+~/.config/gmusic/config.yml      ($XDG_CONFIG_HOME is honoured)
 ```
 
-```json
-{
-  "server_url": "https://music.example.com",
-  "username": "chris",
-  "password": "…",
-  "volume": 70
-}
+```yaml
+server_url: https://music.example.com
+username: chris
+password: "…"
+volume: 70
 ```
+
+A `config.json` from an older version is converted to `config.yml` on the
+first launch and then removed.
 
 The file is written atomically with `0600` permissions inside a `0700`
 directory, but the password **is plaintext** — anyone who can read your home
