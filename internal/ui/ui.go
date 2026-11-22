@@ -761,9 +761,7 @@ func (a *App) handleFormEditors(gtx layout.Context) {
 // debounced query, Enter dispatches immediately, and each result row's
 // buttons play or queue that track.
 func (a *App) handleSearchEvents(gtx layout.Context) {
-	if xgio.HandleWordEditing(gtx, &a.w.searchEd) {
-		a.scheduleSearch()
-	}
+	xgio.HandleWordEditing(gtx, &a.w.searchEd)
 	for {
 		ev, ok := a.w.searchEd.Update(gtx)
 		if !ok {

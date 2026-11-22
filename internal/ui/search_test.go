@@ -127,6 +127,9 @@ func TestSearchWordDeletionResearches(t *testing.T) {
 
 	a.w.searchEd.SetText("neon lights")
 	a.w.searchEd.SetCaret(len("neon lights"), len("neon lights"))
+	a.mu.Lock()
+	seqBefore := a.searchSeq
+	a.mu.Unlock()
 	et.r.Queue(
 		key.Event{Name: key.NameDeleteBackward, Modifiers: key.ModCtrl, State: key.Press},
 		key.Event{Name: key.NameDeleteBackward, Modifiers: key.ModCtrl, State: key.Release},
@@ -134,6 +137,9 @@ func TestSearchWordDeletionResearches(t *testing.T) {
 	et.frame()
 
 	assert.Equal(t, "neon ", a.w.searchEd.Text())
+	a.mu.Lock()
+	assert.Equal(t, seqBefore+1, a.searchSeq, "one word deletion must schedule one search")
+	a.mu.Unlock()
 	waitFor(
 		t,
 		"search after word deletion",
