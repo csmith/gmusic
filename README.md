@@ -139,9 +139,6 @@ password: "…"
 volume: 70
 ```
 
-A `config.json` from an older version is converted to `config.yml` on the
-first launch and then removed.
-
 The file is written atomically with `0600` permissions inside a `0700`
 directory, but the password **is plaintext** — anyone who can read your home
 directory can read it. Use a dedicated Navidrome account, and keep `$XDG_CONFIG_HOME/gmusic`

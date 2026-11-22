@@ -1,12 +1,7 @@
 package config
 
 import (
-	"encoding/json"
-	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
 
 	"github.com/csmith/config"
 
@@ -60,25 +55,16 @@ type Store struct {
 
 // Open resolves the config file's location without touching the disk.
 func Open() (*Store, error) {
-	c, err := config.New(config.DirectoryName("gmusic"), config.FileName(fileName))
+	c, err := config.New(config.DirectoryName("gmusic"))
 	if err != nil {
 		return nil, fmt.Errorf("config: resolve user config dir: %w", err)
 	}
 	return &Store{c: c}, nil
 }
 
-const (
-	fileName       = "config.yml"
-	legacyFileName = "config.json"
-)
-
 // Load reads the config. A missing file is not an error: the defaults
-// (including Volume 70) are returned instead. A config.json left by an older
-// version is converted to the new file and removed on the first load.
+// (including Volume 70) are returned instead.
 func (s *Store) Load() (Config, error) {
-	if err := s.migrate(); err != nil {
-		return Config{}, err
-	}
 	cfg := Default()
 	if err := s.c.Load(&cfg); err != nil {
 		return Config{}, fmt.Errorf("config: load: %w", err)
@@ -86,48 +72,11 @@ func (s *Store) Load() (Config, error) {
 	return cfg, nil
 }
 
-// Save writes cfg atomically and restrictively: the directory is created or
-// tightened to mode 0700, even if it already exists, and the file is always
-// written with mode 0600 regardless of umask.
+// Save writes cfg atomically, with mode 0600 inside a directory created
+// with mode 0700.
 func (s *Store) Save(cfg Config) error {
-	dir := s.c.Directory()
-	if err := os.MkdirAll(dir, 0o700); err != nil {
-		return fmt.Errorf("config: create %s: %w", dir, err)
-	}
-	// MkdirAll filters the mode through the umask and leaves existing
-	// directories untouched; chmod guarantees privacy in both cases.
-	if err := os.Chmod(dir, 0o700); err != nil {
-		return fmt.Errorf("config: secure %s: %w", dir, err)
-	}
 	if err := s.c.Save(cfg); err != nil {
 		return fmt.Errorf("config: save: %w", err)
-	}
-	return nil
-}
-
-// migrate converts config.json into config.yml when only the former exists.
-func (s *Store) migrate() error {
-	dir := s.c.Directory()
-	if _, err := os.Stat(filepath.Join(dir, fileName)); !errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	legacy := filepath.Join(dir, legacyFileName)
-	data, err := os.ReadFile(legacy)
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("config: read %s: %w", legacy, err)
-	}
-	cfg := Default()
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return fmt.Errorf("config: parse %s: %w", legacy, err)
-	}
-	if err := s.Save(cfg); err != nil {
-		return err
-	}
-	if err := os.Remove(legacy); err != nil {
-		return fmt.Errorf("config: remove %s: %w", legacy, err)
 	}
 	return nil
 }

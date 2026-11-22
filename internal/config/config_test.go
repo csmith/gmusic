@@ -83,70 +83,9 @@ func TestLoadInvalidFile(t *testing.T) {
 	require.Error(t, err)
 }
 
-func TestLoadMigratesLegacyJSON(t *testing.T) {
-	s, dir := testStore(t)
-	legacy, err := os.ReadFile(filepath.Join("testdata", "legacy_config.json"))
-	require.NoError(t, err)
-	writeFile(t, dir, "config.json", string(legacy))
-
-	cfg, err := s.Load()
-	require.NoError(t, err)
-	weights := mix.DefaultWeights()
-	weights.Starred = 0
-	want := Config{
-		ServerURL: "https://x.example",
-		Username:  "a",
-		Password:  "p",
-		Volume:    DefaultVolume,
-		Resume: &Resume{
-			ServerURL: "https://x.example", Username: "a",
-			PlaylistID: "pl", TrackIndex: 2, TrackID: "t", PositionSecs: 12.5,
-		},
-		Mix: &weights,
-	}
-	assert.Equal(t, want, cfg)
-	assert.NoFileExists(t, filepath.Join(dir, "config.json"), "the old file still holds the password")
-	assertPrivate(t, dir)
-
-	// The new file now carries the settings on its own.
-	cfg, err = s.Load()
-	require.NoError(t, err)
-	assert.Equal(t, want, cfg)
-}
-
-func TestLoadIgnoresLegacyJSONOnceMigrated(t *testing.T) {
-	s, dir := testStore(t)
-	writeFile(t, dir, "config.yml", "username: new\n")
-	writeFile(t, dir, "config.json", `{"username": "old"}`)
-	cfg, err := s.Load()
-	require.NoError(t, err)
-	assert.Equal(t, "new", cfg.Username)
-}
-
-func TestLoadInvalidLegacyJSONKeepsIt(t *testing.T) {
-	s, dir := testStore(t)
-	writeFile(t, dir, "config.json", "{not json")
-	_, err := s.Load()
-	require.Error(t, err)
-	assert.FileExists(t, filepath.Join(dir, "config.json"))
-	assert.NoFileExists(t, filepath.Join(dir, "config.yml"))
-}
-
 func TestSaveCreatesPrivateDirectoryAndFile(t *testing.T) {
 	s, dir := testStore(t)
 	require.NoError(t, s.Save(Config{Username: "a"}))
-	assertPrivate(t, dir)
-}
-
-func TestSaveTightensLooseExistingPermissions(t *testing.T) {
-	s, dir := testStore(t)
-	require.NoError(t, os.MkdirAll(dir, 0o755))
-	require.NoError(t, os.Chmod(dir, 0o755))
-	path := filepath.Join(dir, "config.yml")
-	require.NoError(t, os.WriteFile(path, []byte("username: a\n"), 0o644))
-	require.NoError(t, os.Chmod(path, 0o644))
-
-	require.NoError(t, s.Save(Config{Username: "b"}))
 	assertPrivate(t, dir)
 }
 

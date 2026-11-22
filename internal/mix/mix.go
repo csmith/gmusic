@@ -1,7 +1,6 @@
 package mix
 
 import (
-	"encoding/json"
 	"hash/fnv"
 	"math"
 	"time"
@@ -50,19 +49,9 @@ func DefaultWeights() Weights {
 	}
 }
 
-// UnmarshalJSON decodes over the defaults, so a weight missing from saved
-// JSON (one added after it was written) keeps its default instead of Off.
-func (w *Weights) UnmarshalJSON(data []byte) error {
-	type plain Weights
-	p := plain(DefaultWeights())
-	if err := json.Unmarshal(data, &p); err != nil {
-		return err
-	}
-	*w = Weights(p)
-	return nil
-}
-
-// UnmarshalYAML is UnmarshalJSON for the YAML config file.
+// UnmarshalYAML decodes over the defaults, so a weight missing from the
+// saved config (one added after it was written) keeps its default instead of
+// Off.
 func (w *Weights) UnmarshalYAML(unmarshal func(any) error) error {
 	type plain Weights
 	p := plain(DefaultWeights())
