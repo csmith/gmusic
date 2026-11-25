@@ -6,7 +6,7 @@ Gio UI client for Navidrome music servers: playlist browsing in a sidebar,
 a track table, and a transport bar that plays through local mpv. One
 1100×720 window; online only (no offline library).
 
-Module: `chameth.com/gmusic` | Go 1.27 | License: MIT
+Module: `chameth.com/gmusic` | Go 1.27 | License: CC0 1.0 Universal
 
 ## Makefile targets
 
