@@ -1,2 +1,5 @@
 .idea
 /gmusic
+/src/
+/pkg/
+*.pkg.tar.*

@@ -23,7 +23,9 @@ Always run `make verify` after making changes. mpv must be on `$PATH` for
 playback (not for building or testing; the ui tests never spawn it).
 
 CI is on Forgejo with reusable workflows (`meta/workflows`) that run
-`go build` and `go test` on every PR.
+`go build` and `go test` on every PR. Pushes to master and `v*` tags build
+the root `PKGBUILD` and publish it to the Arch registry; its `package()`
+mirrors `make install` under `/usr`, so keep the two in step.
 
 ## Architecture
 
