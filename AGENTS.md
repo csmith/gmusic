@@ -35,7 +35,10 @@ binary, icon and desktop entry (`assets/`) are staged only by `package()`.
   position (`resume`). The resume record is scoped to server+account, so it never
   restores into another session. Missing file = defaults (volume 70).
   Saved atomically, dir 0700 (when created) / file
-  0600, **password in plaintext by design**
+  0600, **password in plaintext by design**. `password_file` is instead the path of a
+  file holding just the password, read once at startup (an unreadable one
+  shows on the connection form instead of auto-connecting); with it set,
+  saves never write `password`
 - `internal/media/` — MPRIS server on the session bus (media keys,
   `playerctl`, desktop shells), UI-agnostic: it drives a `Controller` the UI
   implements (`internal/ui/mpris.go`) and publishes its `Status`. Best

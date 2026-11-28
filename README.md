@@ -61,6 +61,18 @@ The cog in the sidebar reopens that form.
 The password is stored in plaintext. The file is readable only by your
 user, but consider using a dedicated Navidrome account.
 
+To keep the password out of `config.yml`, put it in a file of its own and
+point `password_file` at it:
+
+```yaml
+server_url: https://music.example.com
+username: alice
+password_file: /home/alice/.secrets/navidrome
+```
+
+gmusic reads the password from that file at startup (a trailing newline is
+ignored) and never writes a `password` back into `config.yml`.
+
 ## Development
 
 Building needs Go 1.27 or newer, with CGO, and the libraries

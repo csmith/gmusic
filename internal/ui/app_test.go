@@ -82,6 +82,24 @@ func TestNewPrefillsFormAndPalette(t *testing.T) {
 	require.NotNil(t, a.theme, "theme not set")
 }
 
+func TestNewReadsPasswordFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "pw")
+	require.NoError(t, os.WriteFile(path, []byte("secret\n"), 0o600))
+	a := newTestApp(t, config.Config{Password: "stale", PasswordFile: path})
+	assert.Equal(t, "secret", a.w.passEd.Text())
+	assert.Equal(t, "secret", a.st.creds.Password)
+	assert.Empty(t, a.st.formErr)
+}
+
+func TestUnreadablePasswordFileShowsFormWithoutConnecting(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing")
+	a := newTestApp(t, config.Config{ServerURL: "https://music.example.com", Username: "chris", PasswordFile: path})
+	a.start()
+	assert.Contains(t, a.st.formErr, path)
+	assert.False(t, a.st.connecting)
+	assert.Equal(t, connForm, a.st.conn)
+}
+
 func TestSaveSequencingPersistsLatestSnapshot(t *testing.T) {
 	a := newTestApp(t, config.Config{Volume: 50})
 	a.mu.Lock()

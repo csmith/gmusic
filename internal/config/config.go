@@ -2,6 +2,8 @@ package config
 
 import (
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/csmith/config"
 
@@ -13,10 +15,13 @@ const DefaultVolume = 70
 
 // Config holds the gmusic application settings.
 type Config struct {
-	ServerURL string  `json:"server_url"`
-	Username  string  `json:"username"`
-	Password  string  `json:"password"`
-	Volume    float64 `json:"volume"`
+	ServerURL string `json:"server_url"`
+	Username  string `json:"username"`
+	Password  string `json:"password,omitempty"`
+	// PasswordFile, when set, is the path of a file holding just the password. It
+	// takes the place of Password, which is then never saved.
+	PasswordFile string  `json:"password_file,omitempty"`
+	Volume       float64 `json:"volume"`
 	// Resume is the playback position to restore at the next startup, or
 	// nil when nothing was ever played. It carries its own server URL and
 	// username: a record is only restored for the account it was made
@@ -72,9 +77,22 @@ func (s *Store) Load() (Config, error) {
 	return cfg, nil
 }
 
+// FilePassword reads the password from PasswordFile, ignoring a trailing
+// newline.
+func (c Config) FilePassword() (string, error) {
+	b, err := os.ReadFile(c.PasswordFile)
+	if err != nil {
+		return "", fmt.Errorf("reading password file: %w", err)
+	}
+	return strings.TrimSuffix(strings.TrimSuffix(string(b), "\n"), "\r"), nil
+}
+
 // Save writes cfg atomically, with mode 0600 inside a directory created
-// with mode 0700.
+// with mode 0700. With a PasswordFile set, no password is written.
 func (s *Store) Save(cfg Config) error {
+	if cfg.PasswordFile != "" {
+		cfg.Password = ""
+	}
 	if err := s.c.Save(cfg); err != nil {
 		return fmt.Errorf("config: save: %w", err)
 	}

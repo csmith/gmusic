@@ -99,3 +99,31 @@ func assertPrivate(t *testing.T, dir string) {
 	require.NoError(t, err)
 	assert.Equal(t, os.FileMode(0o700), di.Mode().Perm(), "dir mode")
 }
+
+func TestFilePasswordIgnoresTrailingNewline(t *testing.T) {
+	dir := t.TempDir()
+	writeFile(t, dir, "pw", "hunter2\n")
+	pw, err := Config{PasswordFile: filepath.Join(dir, "pw")}.FilePassword()
+	require.NoError(t, err)
+	assert.Equal(t, "hunter2", pw)
+}
+
+func TestFilePasswordMissingNamesFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "missing")
+	_, err := Config{PasswordFile: path}.FilePassword()
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), path)
+}
+
+func TestSaveWithPasswordFileOmitsPassword(t *testing.T) {
+	s, dir := testStore(t)
+	require.NoError(t, s.Save(Config{Username: "a", Password: "hunter2", PasswordFile: "/run/secrets/pw"}))
+	raw, err := os.ReadFile(filepath.Join(dir, "config.yml"))
+	require.NoError(t, err)
+	assert.NotContains(t, string(raw), "hunter2")
+	assert.NotContains(t, string(raw), "password:")
+	got, err := s.Load()
+	require.NoError(t, err)
+	assert.Equal(t, "/run/secrets/pw", got.PasswordFile)
+	assert.Empty(t, got.Password)
+}

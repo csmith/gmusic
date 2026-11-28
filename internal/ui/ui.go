@@ -413,6 +413,13 @@ func New(cfg config.Config, store *config.Store, log *slog.Logger) *App {
 		libraryRetry:    libraryRetryInterval,
 		mixSnapshot:     (*player.Player).Snapshot,
 	}
+	if cfg.PasswordFile != "" {
+		pw, err := cfg.FilePassword()
+		if err != nil {
+			a.st.formErr = sanitizeErr(err)
+		}
+		cfg.Password = pw
+	}
 	a.st.creds = cfg
 	a.st.mixWeights = mix.DefaultWeights()
 	if cfg.Mix != nil {
@@ -619,11 +626,12 @@ func (a *App) syncWindow() {
 
 // start kicks off the automatic first connection when the config already
 // holds credentials; on failure the (prefilled) form appears with the error.
+// An unreadable password file is such a failure, without trying the server.
 func (a *App) start() {
 	a.mu.Lock()
-	creds, conn := a.st.creds, a.st.conn
+	creds, conn, formErr := a.st.creds, a.st.conn, a.st.formErr
 	a.mu.Unlock()
-	if conn == connForm && creds.ServerURL != "" && creds.Username != "" {
+	if conn == connForm && formErr == "" && creds.ServerURL != "" && creds.Username != "" {
 		a.connect(creds.ServerURL, creds.Username, creds.Password)
 	}
 }
