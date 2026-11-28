@@ -12,8 +12,6 @@ Module: `chameth.com/gmusic` | Go 1.27 | License: CC0 1.0 Universal
 
 - `make build` — compile and produce `gmusic` binary with the Gio app ID
   `com.chameth.gmusic` (requires CGO + Wayland/X11 dev headers)
-- `make install` — build, then install the binary, icon and desktop entry
-  (`assets/`) under `PREFIX` (default `~/.local`)
 - `make verify` — build, vet, staticcheck, gofmt check, test (non-mutating; `make fmt` formats in place)
 - `make test` — `go test ./...`
 
@@ -24,8 +22,9 @@ playback (not for building or testing; the ui tests never spawn it).
 
 CI is on Forgejo with reusable workflows (`meta/workflows`) that run
 `go build` and `go test` on every PR. Pushes to master and `v*` tags build
-the root `PKGBUILD` and publish it to the Arch registry; its `package()`
-mirrors `make install` under `/usr`, so keep the two in step.
+the root `PKGBUILD` and publish it to the Arch registry. The package is how
+gmusic gets installed: nothing in the repo installs it onto the machine, so
+binary, icon and desktop entry (`assets/`) are staged only by `package()`.
 
 ## Architecture
 

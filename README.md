@@ -32,12 +32,39 @@ servers. It browses your playlists and plays them through
   and position, paused
 - Keyboard navigation (e.g. Space to play or pause, Ctrl+K to search)
 
-## Requirements
+## Installing
 
-- Linux, with X11 or Wayland
-- Go 1.27 or newer, with CGO
-- The libraries [Gio needs to build](https://gioui.org/doc/install/linux)
-- mpv on `$PATH`. Without it you can still browse, but not play
+On Arch, install the `gmusic` package from the
+`packages.main.git.yak-wall.ts.net` pacman repository:
+
+```ini
+[packages.main.git.yak-wall.ts.net]
+SigLevel = Required
+Server = https://git.yak-wall.ts.net/api/packages/packages/arch/main/$arch
+```
+
+The repository's signing key is at
+`https://git.yak-wall.ts.net/api/packages/packages/arch/repository.key`.
+
+gmusic runs on Linux, with X11 or Wayland, and plays through mpv. Without
+mpv you can still browse, but not play.
+
+Only one instance runs per user. Launching gmusic again raises the existing
+window on X11. On Wayland it just exits.
+
+## Configuration
+
+On first run gmusic asks for your server URL, username and password, and
+saves them to `~/.config/gmusic/config.yml` (or under `$XDG_CONFIG_HOME`).
+The cog in the sidebar reopens that form.
+
+The password is stored in plaintext. The file is readable only by your
+user, but consider using a dedicated Navidrome account.
+
+## Development
+
+Building needs Go 1.27 or newer, with CGO, and the libraries
+[Gio needs to build](https://gioui.org/doc/install/linux):
 
 ```sh
 # Debian / Ubuntu
@@ -55,31 +82,8 @@ sudo pacman -S gcc pkgconf wayland libx11 libxkbcommon-x11 libxcursor \
     libglvnd vulkan-headers mpv
 ```
 
-## Installing
-
 ```sh
-make install
-```
-
-This builds gmusic and installs the binary, a desktop entry and an icon
-under `~/.local` (set `PREFIX` to change that). `make build` only builds the
-binary.
-
-Only one instance runs per user. Launching gmusic again raises the existing
-window on X11. On Wayland it just exits.
-
-## Configuration
-
-On first run gmusic asks for your server URL, username and password, and
-saves them to `~/.config/gmusic/config.yml` (or under `$XDG_CONFIG_HOME`).
-The cog in the sidebar reopens that form.
-
-The password is stored in plaintext. The file is readable only by your
-user, but consider using a dedicated Navidrome account.
-
-## Development
-
-```sh
+make build    # build the binary in the checkout
 make verify   # build, vet, staticcheck, gofmt check, test
 make test     # go test ./...
 ```
