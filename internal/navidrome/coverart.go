@@ -31,7 +31,9 @@ func (c *Client) CoverArt(ctx context.Context, id string, size int) (image.Image
 	if id == "" {
 		return nil, errors.New("navidrome: cover art id is empty")
 	}
-	extra := url.Values{"id": []string{id}}
+	extra := url.Values{
+		"id": []string{id},
+	}
 	if size > 0 {
 		extra.Set("size", strconv.Itoa(size))
 	}

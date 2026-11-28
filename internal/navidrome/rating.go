@@ -37,5 +37,7 @@ func (c *Client) SetStarred(ctx context.Context, id string, starred bool) error 
 	if starred {
 		endpoint = "star"
 	}
-	return c.post(ctx, endpoint, url.Values{"id": []string{id}})
+	return c.post(ctx, endpoint, url.Values{
+		"id": []string{id},
+	})
 }

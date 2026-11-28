@@ -47,7 +47,14 @@ func TestEditRatingAppliesAndPersists(t *testing.T) {
 	assert.Equal(t, 4, a.snap.curMeta.Rating, "snapshot rating")
 
 	waitFor(t, "setRating request", func() bool { return s.ratingRequests.Load() == 1 })
-	assert.Equal(t, []editRec{{kind: "rating", id: "t1", rating: 4}}, s.editLogCopy(), "edit log")
+	assert.Equal(
+		t,
+		[]editRec{
+			{kind: "rating", id: "t1", rating: 4},
+		},
+		s.editLogCopy(),
+		"edit log",
+	)
 	time.Sleep(20 * time.Millisecond)
 	assert.False(t, stateOf(a, func(st *state) bool { return st.opErr != "" }), "op error set for a successful edit")
 }
@@ -287,7 +294,10 @@ func TestEditRejectDoesNotClobberSameValueRefetch(t *testing.T) {
 	waitFor(t, "edit parked", func() bool { return s.ratingRequests.Load() == 1 })
 	// Refetch returns the same optimistic rating but authoritative newer fields.
 	a.mu.Lock()
-	fresh := []navidrome.Track{{ID: "t1", Title: "One", Rating: 4, PlayCount: 99}, {ID: "t2", Title: "Two"}}
+	fresh := []navidrome.Track{
+		{ID: "t1", Title: "One", Rating: 4, PlayCount: 99},
+		{ID: "t2", Title: "Two"},
+	}
 	a.st.tracks = fresh
 	a.indexTracksLocked(fresh)
 	a.mu.Unlock()
@@ -320,7 +330,9 @@ func TestEditGatedWithoutSessionOrValue(t *testing.T) {
 	// Unknown playing track: no request either.
 	a.mu.Lock()
 	a.st.playGen = a.st.gen
-	a.st.ps.Queue = []player.Track{{ID: "unknown", Title: "X"}}
+	a.st.ps.Queue = []player.Track{
+		{ID: "unknown", Title: "X"},
+	}
 	a.mu.Unlock()
 	a.editCurrentTrack(editRating, 3)
 	time.Sleep(20 * time.Millisecond)
@@ -328,9 +340,13 @@ func TestEditGatedWithoutSessionOrValue(t *testing.T) {
 
 	// Same-value edits are no-ops even with everything in place.
 	a.mu.Lock()
-	a.st.ps.Queue = []player.Track{{ID: "t1", Title: "One"}}
+	a.st.ps.Queue = []player.Track{
+		{ID: "t1", Title: "One"},
+	}
 	a.metaByID = nil
-	a.indexTracksLocked([]navidrome.Track{{ID: "t1", Title: "One", Rating: 3}})
+	a.indexTracksLocked([]navidrome.Track{
+		{ID: "t1", Title: "One", Rating: 3},
+	})
 	a.mu.Unlock()
 	a.editCurrentTrack(editRating, 3)
 	time.Sleep(20 * time.Millisecond)

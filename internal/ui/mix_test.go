@@ -200,7 +200,11 @@ func TestMixRefillRunningDryAppendsFullLookahead(t *testing.T) {
 func TestMixRefillExcludesPlayingTrack(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	ps := player.State{
-		Queue:       []player.Track{{ID: "playing"}, {ID: "next"}, {ID: "last"}},
+		Queue: []player.Track{
+			{ID: "playing"},
+			{ID: "next"},
+			{ID: "last"},
+		},
 		Playing:     true,
 		PlayNextPos: -1,
 	}
@@ -216,9 +220,15 @@ func TestMixFollowsPlayNextTrackOnce(t *testing.T) {
 	// The tail was generated to follow the previous track. Once a play-next
 	// track starts, what comes next should follow that instead.
 	songs := []navidrome.Track{
-		{ID: "a", ArtistID: "x"}, {ID: "b", ArtistID: "x"}, {ID: "c", ArtistID: "x"}, {ID: "d", ArtistID: "x"},
-		{ID: "e", ArtistID: "x"}, {ID: "f", ArtistID: "x"}, {ID: "g", ArtistID: "x"},
-		{ID: "temp", ArtistID: "y"}, {ID: "match", ArtistID: "y"},
+		{ID: "a", ArtistID: "x"},
+		{ID: "b", ArtistID: "x"},
+		{ID: "c", ArtistID: "x"},
+		{ID: "d", ArtistID: "x"},
+		{ID: "e", ArtistID: "x"},
+		{ID: "f", ArtistID: "x"},
+		{ID: "g", ArtistID: "x"},
+		{ID: "temp", ArtistID: "y"},
+		{ID: "match", ArtistID: "y"},
 	}
 	h := newMixHarness(t, songs...)
 	h.start(t)
@@ -226,7 +236,9 @@ func TestMixFollowsPlayNextTrackOnce(t *testing.T) {
 	h.setState(
 		func(ps *player.State) {
 			ps.Index = 1 // the resume cursor, not yet played
-			ps.PlayNext = []player.Track{{ID: "temp"}}
+			ps.PlayNext = []player.Track{
+				{ID: "temp"},
+			}
 			ps.PlayNextPos = 0
 			ps.PlayNextActive = true
 		},
@@ -264,27 +276,42 @@ func TestMixFollowsPlayNextTrackOnce(t *testing.T) {
 func playTwoRuns(h *mixHarness) {
 	h.setState(
 		func(ps *player.State) {
-			ps.Index, ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = 1, []player.Track{{ID: "old"}}, 0, true
+			ps.Index, ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = 1, []player.Track{
+				{ID: "old"},
+			}, 0, true
 		},
 	)
 	h.a.refillMix()
 	h.setState(
 		func(ps *player.State) {
 			ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = nil, -1, false
-			ps.PlayNextPlayed = map[int][]player.Track{1: {{ID: "old"}}}
+			ps.PlayNextPlayed = map[int][]player.Track{
+				1: {
+					{ID: "old"},
+				},
+			}
 		},
 	)
 	h.a.refillMix()
 	h.setState(
 		func(ps *player.State) {
-			ps.Index, ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = 2, []player.Track{{ID: "new"}}, 0, true
+			ps.Index, ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = 2, []player.Track{
+				{ID: "new"},
+			}, 0, true
 		},
 	)
 	h.a.refillMix()
 	h.setState(
 		func(ps *player.State) {
 			ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = nil, -1, false
-			ps.PlayNextPlayed = map[int][]player.Track{1: {{ID: "old"}}, 2: {{ID: "new"}}}
+			ps.PlayNextPlayed = map[int][]player.Track{
+				1: {
+					{ID: "old"},
+				},
+				2: {
+					{ID: "new"},
+				},
+			}
 		},
 	)
 	h.a.refillMix()
@@ -295,8 +322,14 @@ func playTwoRuns(h *mixHarness) {
 func walkBackToOldRun(h *mixHarness) {
 	h.setState(
 		func(ps *player.State) {
-			ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = []player.Track{{ID: "new"}}, 0, true
-			ps.PlayNextPlayed = map[int][]player.Track{1: {{ID: "old"}}}
+			ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = []player.Track{
+				{ID: "new"},
+			}, 0, true
+			ps.PlayNextPlayed = map[int][]player.Track{
+				1: {
+					{ID: "old"},
+				},
+			}
 		},
 	)
 	h.a.refillMix()
@@ -304,7 +337,10 @@ func walkBackToOldRun(h *mixHarness) {
 	h.a.refillMix()
 	h.setState(
 		func(ps *player.State) {
-			ps.PlayNext = []player.Track{{ID: "old"}, {ID: "new"}}
+			ps.PlayNext = []player.Track{
+				{ID: "old"},
+				{ID: "new"},
+			}
 			ps.PlayNextActive = true
 			ps.PlayNextPlayed = nil
 		},
@@ -334,7 +370,12 @@ func TestMixPreviousIntoOlderRunKeepsTail(t *testing.T) {
 	h.setState(
 		func(ps *player.State) {
 			ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = nil, -1, false
-			ps.PlayNextPlayed = map[int][]player.Track{1: {{ID: "old"}, {ID: "new"}}}
+			ps.PlayNextPlayed = map[int][]player.Track{
+				1: {
+					{ID: "old"},
+					{ID: "new"},
+				},
+			}
 		},
 	)
 	h.a.refillMix()
@@ -352,7 +393,11 @@ func TestMixFollowsTrackQueuedAfterWalkingBack(t *testing.T) {
 	// A track queued now joins the run behind the ones already heard.
 	h.setState(
 		func(ps *player.State) {
-			ps.PlayNext = []player.Track{{ID: "old"}, {ID: "new"}, {ID: "newest"}}
+			ps.PlayNext = []player.Track{
+				{ID: "old"},
+				{ID: "new"},
+				{ID: "newest"},
+			}
 			ps.PlayNextPos = 2
 		},
 	)
@@ -375,7 +420,9 @@ func TestMixRestartForgetsHeardRuns(t *testing.T) {
 	extends := len(h.extendCalls())
 	h.setState(
 		func(ps *player.State) {
-			ps.Index, ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = 1, []player.Track{{ID: "temp"}}, 0, true
+			ps.Index, ps.PlayNext, ps.PlayNextPos, ps.PlayNextActive = 1, []player.Track{
+				{ID: "temp"},
+			}, 0, true
 		},
 	)
 	h.a.refillMix()
@@ -388,7 +435,9 @@ func TestMixKeepsTailAcrossRestartOfPlayNextTrack(t *testing.T) {
 	h.setState(
 		func(ps *player.State) {
 			ps.Index = 1
-			ps.PlayNext = []player.Track{{ID: "temp"}}
+			ps.PlayNext = []player.Track{
+				{ID: "temp"},
+			}
 			ps.PlayNextPos = 0
 			ps.PlayNextActive = true
 		},
@@ -475,7 +524,15 @@ func TestMixRefillStopsOncePlaylistPlays(t *testing.T) {
 	h := newMixHarness(t, numberedSongs(10)...)
 	h.start(t)
 
-	h.a.playTracks([]navidrome.Track{{ID: "p1"}}, "pl1", 0, 0, 1)
+	h.a.playTracks(
+		[]navidrome.Track{
+			{ID: "p1"},
+		},
+		"pl1",
+		0,
+		0,
+		1,
+	)
 	waitFor(
 		t,
 		"playlist handover",
@@ -516,7 +573,13 @@ func TestMixDryParksUntilWeightsChange(t *testing.T) {
 
 func TestMixTickStartsCooldownForAnyProgramme(t *testing.T) {
 	h := newMixHarness(t, navidrome.Track{ID: "a"}, navidrome.Track{ID: "b"})
-	h.a.mixTick(player.State{Queue: []player.Track{{ID: "a"}}, Playing: true, PlayNextPos: -1})
+	h.a.mixTick(player.State{
+		Queue: []player.Track{
+			{ID: "a"},
+		},
+		Playing:     true,
+		PlayNextPos: -1,
+	})
 
 	h.a.mu.Lock()
 	defer h.a.mu.Unlock()
@@ -634,8 +697,14 @@ func mixTestServer(t *testing.T) *fakeServer {
 	t.Helper()
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "pl1", Name: "Alpha"}},
-		map[string][]navidrome.Track{"pl1": {{ID: "t1", Title: "One"}}},
+		[]navidrome.Playlist{
+			{ID: "pl1", Name: "Alpha"},
+		},
+		map[string][]navidrome.Track{
+			"pl1": {
+				{ID: "t1", Title: "One"},
+			},
+		},
 	)
 	s.mu.Lock()
 	s.librarySongs = numberedSongs(5)
@@ -735,7 +804,12 @@ func newScanHarness(t *testing.T) *scanHarness {
 		{ID: "t2", Title: "Two", Rating: 3, Starred: "2020-01-01T00:00:00Z", PlayCount: 1},
 	}
 	s := startFakeServer(t)
-	s.setLibrary([]navidrome.Playlist{{ID: "pl1", Name: "Alpha"}}, map[string][]navidrome.Track{"pl1": tracks})
+	s.setLibrary(
+		[]navidrome.Playlist{
+			{ID: "pl1", Name: "Alpha"},
+		},
+		map[string][]navidrome.Track{"pl1": tracks},
+	)
 	s.mu.Lock()
 	s.librarySongs = tracks
 	s.mu.Unlock()
@@ -924,7 +998,10 @@ func TestLibraryScanDoesNotRevertEditMadeDuringIt(t *testing.T) {
 		},
 	)
 
-	release <- []navidrome.Track{{ID: "t1", Rating: 2}, {ID: "t2", Rating: 3}}
+	release <- []navidrome.Track{
+		{ID: "t1", Rating: 2},
+		{ID: "t2", Rating: 3},
+	}
 	<-done
 	assert.Equal(t, 4, h.meta().Rating)
 	assert.True(t, h.generatorHasFourStars(), "nor in the generator's snapshot")
@@ -953,7 +1030,10 @@ func TestLibraryScanDoesNotRevertEditFinishingDuringIt(t *testing.T) {
 		},
 	)
 
-	release <- []navidrome.Track{{ID: "t1", Rating: 2}, {ID: "t2", Rating: 3}}
+	release <- []navidrome.Track{
+		{ID: "t1", Rating: 2},
+		{ID: "t2", Rating: 3},
+	}
 	<-done
 	assert.Equal(t, 4, h.meta().Rating)
 }
@@ -972,7 +1052,9 @@ func TestLibraryScanDroppedAcrossReconnect(t *testing.T) {
 		},
 	)
 
-	release <- []navidrome.Track{{ID: "t1", Rating: 5}}
+	release <- []navidrome.Track{
+		{ID: "t1", Rating: 5},
+	}
 	<-done
 	assert.Equal(t, 2, h.meta().Rating)
 	assert.Equal(t, 2, librarySize(h.a))
@@ -1084,8 +1166,19 @@ func TestMixViewRenders(t *testing.T) {
 }
 
 func TestNewMixQueue(t *testing.T) {
-	queue := []player.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}, {ID: "e"}, {ID: "f"}}
-	run := []player.Track{{ID: "x"}, {ID: "y"}, {ID: "z"}}
+	queue := []player.Track{
+		{ID: "a"},
+		{ID: "b"},
+		{ID: "c"},
+		{ID: "d"},
+		{ID: "e"},
+		{ID: "f"},
+	}
+	run := []player.Track{
+		{ID: "x"},
+		{ID: "y"},
+		{ID: "z"},
+	}
 
 	cases := []struct {
 		name     string
@@ -1130,7 +1223,10 @@ func TestNewMixQueue(t *testing.T) {
 		{
 			name: "a drained run stays where it played",
 			ps: player.State{
-				Queue: queue, Index: 3, Playing: true, PlayNextPos: -1,
+				Queue:          queue,
+				Index:          3,
+				Playing:        true,
+				PlayNextPos:    -1,
 				PlayNextPlayed: map[int][]player.Track{2: run[:2]},
 			},
 			previous: []string{"x", "y", "c"},
@@ -1183,11 +1279,23 @@ func TestNewMixQueue(t *testing.T) {
 }
 
 func TestNewMixQueueLeavesPlayerStateIntact(t *testing.T) {
-	queue := []player.Track{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}}
+	queue := []player.Track{
+		{ID: "a"},
+		{ID: "b"},
+		{ID: "c"},
+		{ID: "d"},
+	}
 	newMixQueue(
 		player.State{
-			Queue: queue, Index: 1, Playing: true,
-			PlayNext: []player.Track{{ID: "x"}, {ID: "y"}}, PlayNextPos: 1, PlayNextActive: true,
+			Queue:   queue,
+			Index:   1,
+			Playing: true,
+			PlayNext: []player.Track{
+				{ID: "x"},
+				{ID: "y"},
+			},
+			PlayNextPos:    1,
+			PlayNextActive: true,
 		},
 	)
 	assert.Equal(t, []string{"a", "b", "c", "d"}, playerTrackIDs(queue))
@@ -1272,7 +1380,23 @@ func abcdeQueue(index int) player.State {
 			{
 				ID:    "a",
 				Title: "A",
-			}, {ID: "b", Title: "B"}, {ID: "c", Title: "C"}, {ID: "d", Title: "D"}, {ID: "e", Title: "E"},
+			},
+			{
+				ID:    "b",
+				Title: "B",
+			},
+			{
+				ID:    "c",
+				Title: "C",
+			},
+			{
+				ID:    "d",
+				Title: "D",
+			},
+			{
+				ID:    "e",
+				Title: "E",
+			},
 		},
 		Index:       index,
 		Playing:     true,
@@ -1368,7 +1492,10 @@ func TestMixRowClickPlaysTrackAndKeepsHistory(t *testing.T) {
 			name: "play-next tracks that played stay in the history",
 			ps: func() player.State {
 				ps := abcdeQueue(1)
-				ps.PlayNext = []player.Track{{ID: "x"}, {ID: "y"}}
+				ps.PlayNext = []player.Track{
+					{ID: "x"},
+					{ID: "y"},
+				}
 				ps.PlayNextPos = 1
 				ps.PlayNextActive = true
 				return ps
@@ -1402,7 +1529,11 @@ func TestMixRowClickPlaysTrackAndKeepsHistory(t *testing.T) {
 func TestMixRowClickKeepsDrainedRunInTheHistory(t *testing.T) {
 	h := newMixHarness(t, numberedSongs(10)...)
 	ps := abcdeQueue(2)
-	ps.PlayNextPlayed = map[int][]player.Track{1: {{ID: "x"}}}
+	ps.PlayNextPlayed = map[int][]player.Track{
+		1: {
+			{ID: "x"},
+		},
+	}
 	liveMixApp(h.a, ps)
 
 	h.a.playMixRow(&h.a.snap, len(h.a.snap.tracks)-1)
@@ -1494,7 +1625,10 @@ func TestMixRowEditsStayConsistent(t *testing.T) {
 	liveMixApp(
 		a,
 		player.State{
-			Queue:       []player.Track{{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}},
+			Queue: []player.Track{
+				{ID: "t1", Title: "One"},
+				{ID: "t2", Title: "Two"},
+			},
 			Index:       1,
 			Playing:     true,
 			PlayNextPos: -1,

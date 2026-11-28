@@ -26,7 +26,11 @@ func setPS(a *App, ready bool, ps player.State) {
 
 func queue() []player.Track {
 	return []player.Track{
-		{ID: "tr-0", Title: "Zero", URL: "https://srv/rest/stream?t=a&s=b"},
+		{
+			ID:    "tr-0",
+			Title: "Zero",
+			URL:   "https://srv/rest/stream?t=a&s=b",
+		},
 		{
 			ID:       "tr-1",
 			Title:    "One",
@@ -35,7 +39,11 @@ func queue() []player.Track {
 			Duration: 180,
 			URL:      "https://srv/rest/stream?t=a&s=b",
 		},
-		{ID: "tr-2", Title: "Two", URL: "https://srv/rest/stream?t=a&s=b"},
+		{
+			ID:    "tr-2",
+			Title: "Two",
+			URL:   "https://srv/rest/stream?t=a&s=b",
+		},
 	}
 }
 
@@ -154,7 +162,10 @@ func TestMediaPlayKeysDoNotRestartTheQueue(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
 	a.mu.Lock()
-	a.st.tracks = []navidrome.Track{{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}}
+	a.st.tracks = []navidrome.Track{
+		{ID: "t1", Title: "One"},
+		{ID: "t2", Title: "Two"},
+	}
 	before := a.playSeq
 	a.mu.Unlock()
 
@@ -187,25 +198,72 @@ func TestMediaPlayActionMatrix(t *testing.T) {
 		ps   player.State
 		want mediaPlayAction
 	}{
-		{"idle without queue", player.State{}, mediaPlaySelected},
-		{"paused mid-queue", dup(queue, func(s *player.State) { s.Playing, s.Paused = true, true }), mediaPlayResume},
-		{"playing", dup(queue, func(s *player.State) { s.Playing = true }), mediaPlayNoop},
-		{"buffering", dup(queue, func(s *player.State) { s.Loading = true }), mediaPlayNoop},
-		{"stopped with retained queue", queue, mediaPlayRestart},
 		{
-			"stopped mid queued-only run",
-			player.State{PlayNext: []player.Track{{ID: "x"}}, PlayNextActive: true},
+			"idle without queue",
+			player.State{},
+			mediaPlaySelected,
+		},
+		{
+			"paused mid-queue",
+			dup(queue, func(s *player.State) { s.Playing, s.Paused = true, true }),
+			mediaPlayResume,
+		},
+		{
+			"playing",
+			dup(queue, func(s *player.State) { s.Playing = true }),
+			mediaPlayNoop,
+		},
+		{
+			"buffering",
+			dup(queue, func(s *player.State) { s.Loading = true }),
+			mediaPlayNoop,
+		},
+		{
+			"stopped with retained queue",
+			queue,
 			mediaPlayRestart,
 		},
-		{"armed queued-only run", player.State{PlayNext: []player.Track{{ID: "x"}}}, mediaPlayRestart},
+		{
+			"stopped mid queued-only run",
+			player.State{
+				PlayNext: []player.Track{
+					{ID: "x"},
+				},
+				PlayNextActive: true,
+			},
+			mediaPlayRestart,
+		},
+		{
+			"armed queued-only run",
+			player.State{
+				PlayNext: []player.Track{
+					{ID: "x"},
+				},
+			},
+			mediaPlayRestart,
+		},
 		{
 			"drained queued-only run",
-			player.State{PlayNextPos: -1, PlayNextPlayed: map[int][]player.Track{0: {{ID: "x"}}}},
+			player.State{
+				PlayNextPos: -1,
+				PlayNextPlayed: map[int][]player.Track{
+					0: {
+						{ID: "x"},
+					},
+				},
+			},
 			mediaPlaySelected,
 		},
 		{
 			"paused queued-only run",
-			player.State{PlayNext: []player.Track{{ID: "x"}}, PlayNextActive: true, Playing: true, Paused: true},
+			player.State{
+				PlayNext: []player.Track{
+					{ID: "x"},
+				},
+				PlayNextActive: true,
+				Playing:        true,
+				Paused:         true,
+			},
 			mediaPlayResume,
 		},
 	}
@@ -313,7 +371,14 @@ func TestMediaPlayPauseResumesPausedQueuedOnlyRun(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	adapt := &mediaAdapter{app: a}
 	commands := sinkCommands(adapt)
-	setPS(a, true, player.State{PlayNext: []player.Track{{ID: "x"}}, PlayNextActive: true, Playing: true, Paused: true})
+	setPS(a, true, player.State{
+		PlayNext: []player.Track{
+			{ID: "x"},
+		},
+		PlayNextActive: true,
+		Playing:        true,
+		Paused:         true,
+	})
 
 	require.NoError(t, adapt.PlayPause(t.Context()), "PlayPause on a paused queued-only run")
 	cmds := commands()
@@ -414,7 +479,12 @@ func TestMediaRestartDropsSupersededHandover(t *testing.T) {
 func TestMediaPlayRestartsStoppedQueuedOnlyRun(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	restarted := recordRestarts(t, a)
-	setPS(a, true, player.State{PlayNext: []player.Track{{ID: "x"}}, PlayNextActive: true})
+	setPS(a, true, player.State{
+		PlayNext: []player.Track{
+			{ID: "x"},
+		},
+		PlayNextActive: true,
+	})
 
 	require.NoError(t, (&mediaAdapter{app: a}).Play(t.Context()), "Play while stopped")
 	select {
@@ -497,7 +567,10 @@ func TestMediaStatusMapsPlayNextRun(t *testing.T) {
 		a,
 		true,
 		player.State{
-			Queue:          []player.Track{{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}},
+			Queue: []player.Track{
+				{ID: "t1", Title: "One"},
+				{ID: "t2", Title: "Two"},
+			},
 			Index:          1,
 			PlayNext:       run,
 			PlayNextPos:    0,
@@ -520,7 +593,9 @@ func TestMediaStatusMapsPlayNextRun(t *testing.T) {
 		a,
 		true,
 		player.State{
-			Queue:          []player.Track{{ID: "t1"}},
+			Queue: []player.Track{
+				{ID: "t1"},
+			},
 			Index:          1,
 			PlayNext:       run,
 			PlayNextPos:    1,
@@ -539,9 +614,13 @@ func TestMediaStatusStoppedMidRunKeepsTempTrack(t *testing.T) {
 		a,
 		true,
 		player.State{
-			Queue:          []player.Track{{ID: "t1", Title: "One"}},
-			Index:          0,
-			PlayNext:       []player.Track{{ID: "x1", Title: "Temp One", Duration: 100}},
+			Queue: []player.Track{
+				{ID: "t1", Title: "One"},
+			},
+			Index: 0,
+			PlayNext: []player.Track{
+				{ID: "x1", Title: "Temp One", Duration: 100},
+			},
 			PlayNextPos:    0,
 			PlayNextActive: true,
 			// stopped
@@ -557,7 +636,14 @@ func TestMediaSetRatingEditsAnyKnownTrack(t *testing.T) {
 	adapt := &mediaAdapter{app: a}
 
 	require.NoError(t, adapt.SetRating(t.Context(), "t1", 4))
-	assert.Equal(t, []editRec{{kind: "rating", id: "t1", rating: 4}}, s.editLogCopy(), "sent before returning")
+	assert.Equal(
+		t,
+		[]editRec{
+			{kind: "rating", id: "t1", rating: 4},
+		},
+		s.editLogCopy(),
+		"sent before returning",
+	)
 	meta, row := editRatingOf(a)
 	assert.Equal(t, 4, meta, "metadata rating")
 	assert.Equal(t, 4, row, "row rating")

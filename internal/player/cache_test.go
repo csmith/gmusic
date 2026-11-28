@@ -83,7 +83,13 @@ func TestCacheKeyIgnoresAuthParamsButRetainsIdentity(t *testing.T) {
 }
 
 func TestSanitizeURLQueryStripsCredentialsOnly(t *testing.T) {
-	out := sanitizeURLQuery(url.Values{"u": {"alice"}, "t": {"tok"}, "s": {"salt"}, "id": {"42"}, "format": {"mp3"}})
+	out := sanitizeURLQuery(url.Values{
+		"u":      {"alice"},
+		"t":      {"tok"},
+		"s":      {"salt"},
+		"id":     {"42"},
+		"format": {"mp3"},
+	})
 	assert.NotContains(t, out, "t", "t (token) should be stripped")
 	assert.NotContains(t, out, "s", "s (salt) should be stripped")
 	assert.Equal(t, "alice", out.Get("u"), "non-auth params lost: %v", out)

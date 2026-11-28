@@ -274,7 +274,17 @@ func TestStreamFailureSurfacesInnerServerError(t *testing.T) {
 		},
 	)
 
-	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/x"}}, 0), "Play")
+	require.NoError(
+		t,
+		env.p.Play(
+			context.Background(),
+			[]Track{
+				{ID: "x", URL: ts.URL + "/x"},
+			},
+			0,
+		),
+		"Play",
+	)
 	waitFor(t, env.p, "playback started", func(s State) bool { return s.Playing })
 
 	env.mpv.EndFile("error")
@@ -405,7 +415,17 @@ func TestFailureProbeCannotOverwriteNewerQueueReplacement(t *testing.T) {
 		},
 	)
 
-	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/bad"}}, 0), "Play")
+	require.NoError(
+		t,
+		env.p.Play(
+			context.Background(),
+			[]Track{
+				{ID: "x", URL: ts.URL + "/bad"},
+			},
+			0,
+		),
+		"Play",
+	)
 	waitFor(t, env.p, "playback started", func(s State) bool { return s.Playing })
 	env.mpv.EndFile("error")
 	select {
@@ -418,7 +438,13 @@ func TestFailureProbeCannotOverwriteNewerQueueReplacement(t *testing.T) {
 	// cancelled and its result must never be applied.
 	require.NoError(
 		t,
-		env.p.Play(context.Background(), []Track{{ID: "f", URL: ts.URL + "/fresh.mp3"}}, 0),
+		env.p.Play(
+			context.Background(),
+			[]Track{
+				{ID: "f", URL: ts.URL + "/fresh.mp3"},
+			},
+			0,
+		),
 		"Play (replacement)",
 	)
 	waitFor(t, env.p, "replacement playing", func(s State) bool { return s.Playing && s.Index == 0 })
@@ -457,7 +483,17 @@ func TestFailureProbeCancelledByStopEvent(t *testing.T) {
 		},
 	)
 
-	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/bad"}}, 0), "Play")
+	require.NoError(
+		t,
+		env.p.Play(
+			context.Background(),
+			[]Track{
+				{ID: "x", URL: ts.URL + "/bad"},
+			},
+			0,
+		),
+		"Play",
+	)
 	waitFor(t, env.p, "playback started", func(s State) bool { return s.Playing })
 	env.mpv.EndFile("error")
 	select {
@@ -504,7 +540,17 @@ func TestFailureProbeCancelledByPlayerStop(t *testing.T) {
 		},
 	)
 
-	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: ts.URL + "/bad"}}, 0), "Play")
+	require.NoError(
+		t,
+		env.p.Play(
+			context.Background(),
+			[]Track{
+				{ID: "x", URL: ts.URL + "/bad"},
+			},
+			0,
+		),
+		"Play",
+	)
 	waitFor(t, env.p, "playback started", func(s State) bool { return s.Playing })
 	env.mpv.EndFile("error")
 	select {
@@ -533,7 +579,17 @@ func TestCachedFileFailurePurgesAndRetriesStream(t *testing.T) {
 	path := cacheTrack(t, cacheDir, url, "<html>login</html>")
 
 	env := newTestPlayer(t, func(cfg *testConfig) { cfg.Opts.CacheDir = cacheDir })
-	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: url}}, 0), "Play")
+	require.NoError(
+		t,
+		env.p.Play(
+			context.Background(),
+			[]Track{
+				{ID: "x", URL: url},
+			},
+			0,
+		),
+		"Play",
+	)
 	waitFor(t, env.p, "cached file playing", func(s State) bool { return s.Playing })
 	require.Equal(t, []string{path}, env.mpv.LoadFiles(), "loadfile target must be the cached path")
 
@@ -559,7 +615,17 @@ func TestStreamRetryFailureIsDiagnosedAndNotRetriedAgain(t *testing.T) {
 			cfg.Seams.client = ts.Client()
 		},
 	)
-	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: url}}, 0), "Play")
+	require.NoError(
+		t,
+		env.p.Play(
+			context.Background(),
+			[]Track{
+				{ID: "x", URL: url},
+			},
+			0,
+		),
+		"Play",
+	)
 	waitFor(t, env.p, "cached file playing", func(s State) bool { return s.Playing })
 	env.mpv.EndFile("error")
 	waitFor(t, env.p, "stream retry loaded", func(s State) bool { return env.mpv.LoadedCount() == 2 })
@@ -582,7 +648,18 @@ func TestStreamRetryKeepsCuedSeek(t *testing.T) {
 
 	env := newTestPlayer(t, func(cfg *testConfig) { cfg.Opts.CacheDir = cacheDir })
 	env.mpv.SetAutoLoad(false)
-	require.NoError(t, env.p.Cue(context.Background(), []Track{{ID: "x", URL: url}}, 0, 30), "Cue")
+	require.NoError(
+		t,
+		env.p.Cue(
+			context.Background(),
+			[]Track{
+				{ID: "x", URL: url},
+			},
+			0,
+			30,
+		),
+		"Cue",
+	)
 	waitFor(t, env.p, "cued load accepted", func(s State) bool { return s.Loading })
 
 	env.mpv.EndFile("error")
@@ -652,7 +729,17 @@ func TestCachedJSONEntryIsPurgedAndStreamsRemotely(t *testing.T) {
 			cfg.Seams.client = ts.Client()
 		},
 	)
-	require.NoError(t, env.p.Play(context.Background(), []Track{{ID: "x", URL: url}}, 0), "Play")
+	require.NoError(
+		t,
+		env.p.Play(
+			context.Background(),
+			[]Track{
+				{ID: "x", URL: url},
+			},
+			0,
+		),
+		"Play",
+	)
 	waitFor(t, env.p, "remote stream playing", func(s State) bool { return s.Playing })
 	assert.Equal(
 		t,

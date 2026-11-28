@@ -345,7 +345,10 @@ func TestTransportBoundedWithAndWithoutQueue(t *testing.T) {
 	for _, d := range []struct {
 		name string
 		h    int
-	}{{"empty", empty.Size.Y}, {"with queue", withQueue.Size.Y}} {
+	}{
+		{"empty", empty.Size.Y},
+		{"with queue", withQueue.Size.Y},
+	} {
 		assert.Positive(t, d.h, "%s transport height must be a bounded bar", d.name)
 		assert.LessOrEqual(t, d.h, windowHeightDp/4, "%s transport height must be a bounded bar", d.name)
 	}
@@ -615,7 +618,10 @@ func TestSidebarHeaderActionsRender(t *testing.T) {
 func TestRootFrameNarrowLayouts(t *testing.T) {
 	// At 360x640 the flexed text columns collapse to nothing. That is tolerated,
 	// but the layout must stay stable and aligned.
-	for _, sz := range []image.Point{{X: 700, Y: 500}, {X: 360, Y: 640}} {
+	for _, sz := range []image.Point{
+		{X: 700, Y: 500},
+		{X: 360, Y: 640},
+	} {
 		name := fmt.Sprintf("%dx%d", sz.X, sz.Y)
 		t.Run(
 			name,
@@ -713,7 +719,9 @@ func TestPlayNextSectionSitsAboveArt(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	goOnline(a)
 	a.mu.Lock()
-	a.st.ps.PlayNext = []player.Track{{ID: "x1", Title: "Temp One", Artist: "Guest"}}
+	a.st.ps.PlayNext = []player.Track{
+		{ID: "x1", Title: "Temp One", Artist: "Guest"},
+	}
 	a.st.ps.PlayNextPos = 0
 	a.mu.Unlock()
 	a.snapshotState()
@@ -753,7 +761,12 @@ func TestSearchOverlayLayoutRenders(t *testing.T) {
 
 func TestTransportProgrammeGates(t *testing.T) {
 	assert.False(t, hasProgramme(player.State{}), "empty state gated on")
-	run := player.State{PlayNext: []player.Track{{ID: "x1"}}, PlayNextPos: 0}
+	run := player.State{
+		PlayNext: []player.Track{
+			{ID: "x1"},
+		},
+		PlayNextPos: 0,
+	}
 	assert.True(t, hasProgramme(run), "armed run must arm the transport")
 }
 
@@ -765,34 +778,63 @@ func TestTransportGatesAfterQueuedOnlyRunDrains(t *testing.T) {
 		ps                player.State
 		prev, pause, next bool
 	}{
-		{name: "idle", ready: true, ps: player.State{PlayNextPos: -1}},
+		{
+			name:  "idle",
+			ready: true,
+			ps:    player.State{PlayNextPos: -1},
+		},
 		{
 			name:  "drained queued-only run",
 			ready: true,
-			ps:    player.State{PlayNextPos: -1, PlayNextPlayed: map[int][]player.Track{0: {x}}},
-			prev:  true,
+			ps: player.State{
+				PlayNextPos: -1,
+				PlayNextPlayed: map[int][]player.Track{
+					0: {x},
+				},
+			},
+			prev: true,
 		},
 		{
 			name:  "armed queued-only run",
 			ready: true,
-			ps:    player.State{PlayNext: []player.Track{x}, PlayNextPos: 0},
-			pause: true, next: true,
+			ps: player.State{
+				PlayNext:    []player.Track{x},
+				PlayNextPos: 0,
+			},
+			pause: true,
+			next:  true,
 		},
 		{
 			name:  "stopped mid queued-only run",
 			ready: true,
-			ps:    player.State{PlayNext: []player.Track{x}, PlayNextPos: 0, PlayNextActive: true},
-			prev:  true, pause: true, next: true,
+			ps: player.State{
+				PlayNext:       []player.Track{x},
+				PlayNextPos:    0,
+				PlayNextActive: true,
+			},
+			prev:  true,
+			pause: true,
+			next:  true,
 		},
 		{
 			name: "player not ready",
-			ps:   player.State{PlayNextPos: -1, PlayNextPlayed: map[int][]player.Track{0: {x}}},
+			ps: player.State{
+				PlayNextPos: -1,
+				PlayNextPlayed: map[int][]player.Track{
+					0: {x},
+				},
+			},
 		},
 		{
 			name:  "source queue",
 			ready: true,
-			ps:    player.State{Queue: []player.Track{x}, PlayNextPos: -1},
-			prev:  true, pause: true, next: true,
+			ps: player.State{
+				Queue:       []player.Track{x},
+				PlayNextPos: -1,
+			},
+			prev:  true,
+			pause: true,
+			next:  true,
 		},
 	}
 	for _, tc := range cases {
@@ -819,8 +861,19 @@ func TestTransportPlayRestartsStoppedProgramme(t *testing.T) {
 		name string
 		ps   player.State
 	}{
-		{name: "drained source queue", ps: player.State{Queue: queue(), Index: 2, PlayNextPos: -1}},
-		{name: "armed queued-only run", ps: player.State{PlayNext: []player.Track{{ID: "x1"}}, PlayNextPos: 0}},
+		{
+			name: "drained source queue",
+			ps:   player.State{Queue: queue(), Index: 2, PlayNextPos: -1},
+		},
+		{
+			name: "armed queued-only run",
+			ps: player.State{
+				PlayNext: []player.Track{
+					{ID: "x1"},
+				},
+				PlayNextPos: 0,
+			},
+		},
 	}
 	for _, tc := range cases {
 		t.Run(
@@ -875,11 +928,31 @@ func TestTransportPlayPauseIconMatchesAction(t *testing.T) {
 		ps     player.State
 		pauses bool
 	}{
-		{"playing", player.State{Queue: queue(), Playing: true}, true},
-		{"loading", player.State{Queue: queue(), Loading: true}, true},
-		{"paused", player.State{Queue: queue(), Playing: true, Paused: true}, false},
-		{"paused while loading", player.State{Queue: queue(), Loading: true, Paused: true}, false},
-		{"stopped", player.State{Queue: queue()}, false},
+		{
+			"playing",
+			player.State{Queue: queue(), Playing: true},
+			true,
+		},
+		{
+			"loading",
+			player.State{Queue: queue(), Loading: true},
+			true,
+		},
+		{
+			"paused",
+			player.State{Queue: queue(), Playing: true, Paused: true},
+			false,
+		},
+		{
+			"paused while loading",
+			player.State{Queue: queue(), Loading: true, Paused: true},
+			false,
+		},
+		{
+			"stopped",
+			player.State{Queue: queue()},
+			false,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(

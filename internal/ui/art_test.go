@@ -44,7 +44,10 @@ func playQueue(a *App, index int) {
 			{ID: "t1", Title: "One", Duration: 300},
 			{ID: "t2", Title: "Two", Duration: 300},
 		},
-		Index: index, Playing: true, PlaySeq: 1, Volume: 70,
+		Index:   index,
+		Playing: true,
+		PlaySeq: 1,
+		Volume:  70,
 	}
 	a.mu.Unlock()
 	a.snapshotState()
@@ -92,8 +95,12 @@ func TestArtPlaceholderWithoutMetadata(t *testing.T) {
 
 	a.mu.Lock()
 	a.st.ps = player.State{
-		Queue: []player.Track{{ID: "unknown-track", Title: "Mystery", Duration: 300}},
-		Index: 0, Playing: true, PlaySeq: 1,
+		Queue: []player.Track{
+			{ID: "unknown-track", Title: "Mystery", Duration: 300},
+		},
+		Index:   0,
+		Playing: true,
+		PlaySeq: 1,
 	}
 	a.mu.Unlock()
 	a.snapshotState()
@@ -198,7 +205,9 @@ func TestNowPlayingArtPanelRenders(t *testing.T) {
 	)
 
 	a.mu.Lock()
-	a.metaByID = map[string]navidrome.Track{"t1": {ID: "t1", CoverArt: "cv-1"}}
+	a.metaByID = map[string]navidrome.Track{
+		"t1": {ID: "t1", CoverArt: "cv-1"},
+	}
 	a.artCache["cv-1"] = paint.NewImageOp(image.NewNRGBA(image.Rect(0, 0, 5, 5)))
 	a.mu.Unlock()
 	a.snapshotState()

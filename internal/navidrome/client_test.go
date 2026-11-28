@@ -138,7 +138,9 @@ func TestPlaylistsSingleton(t *testing.T) {
 	require.NoError(t, err, "New")
 	got, err := c.Playlists(context.Background())
 	require.NoError(t, err, "Playlists")
-	want := []Playlist{{ID: "pl-1", Name: "Favourites", SongCount: 12, Duration: 3600}}
+	want := []Playlist{
+		{ID: "pl-1", Name: "Favourites", SongCount: 12, Duration: 3600},
+	}
 	assert.Equal(t, want, got)
 }
 
@@ -166,8 +168,12 @@ func TestPlaylistTracksSingletonAndEmpty(t *testing.T) {
 	}
 	for name, payload := range map[string]map[string]any{
 		"singleton": {
-			"status":   "ok",
-			"playlist": map[string]any{"id": "pl-1", "name": "Favourites", "entry": []map[string]any{track}},
+			"status": "ok",
+			"playlist": map[string]any{
+				"id":    "pl-1",
+				"name":  "Favourites",
+				"entry": []map[string]any{track},
+			},
 		},
 		"empty": {
 			"status":   "ok",

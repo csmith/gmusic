@@ -36,7 +36,11 @@ func tempRunState(playing bool) player.State {
 func TestWindowTitle(t *testing.T) {
 	// Idle and stopped show the plain app name, whatever the queue holds.
 	assert.Equal(t, "gmusic", windowTitle(player.State{}), "idle")
-	parked := player.State{Queue: []player.Track{{ID: "t1", Title: "One"}}}
+	parked := player.State{
+		Queue: []player.Track{
+			{ID: "t1", Title: "One"},
+		},
+	}
 	assert.Equal(t, "gmusic", windowTitle(parked), "stopped, parked queue")
 
 	// Playing shows the marker and the "Title — Artist" line.
@@ -45,7 +49,8 @@ func TestWindowTitle(t *testing.T) {
 			{ID: "t1", Title: "One", Artist: "Duo"},
 			{ID: "t2", Title: "Two"},
 		},
-		Index: 1, Playing: true,
+		Index:   1,
+		Playing: true,
 	}
 	assert.Equal(t, "▶ Two", windowTitle(playing), "playing, no artist")
 	playing.Index = 0
@@ -68,7 +73,13 @@ func TestWindowTitle(t *testing.T) {
 	assert.Equal(t, "gmusic", windowTitle(tempRunState(false)), "stopped mid-run")
 
 	// A current track without a title falls back to the plain name.
-	blank := player.State{Queue: []player.Track{{ID: "t1"}}, Index: 0, Playing: true}
+	blank := player.State{
+		Queue: []player.Track{
+			{ID: "t1"},
+		},
+		Index:   0,
+		Playing: true,
+	}
 	assert.Equal(t, "gmusic", windowTitle(blank), "blank title")
 }
 
@@ -127,7 +138,12 @@ func TestLatestTitleWinsBetweenEvents(t *testing.T) {
 	titles, _ := windowCalls(a)
 
 	a.recordTitle(tempRunState(true))
-	a.recordTitle(player.State{Queue: []player.Track{{ID: "t1", Title: "One"}}, Playing: true})
+	a.recordTitle(player.State{
+		Queue: []player.Track{
+			{ID: "t1", Title: "One"},
+		},
+		Playing: true,
+	})
 	wake(t, a)
 	assert.Equal(t, []string{"▶ One"}, *titles)
 }

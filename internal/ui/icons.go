@@ -199,7 +199,11 @@ func paintIcon(gtx layout.Context, col color.NRGBA, size unit.Dp, kind iconKind)
 		stroke(p.End(), 2.8*px)
 	case iconSliders:
 		// Three horizontal tracks, each with a knob at a different position.
-		for _, s := range []struct{ y, knob float32 }{{6, 15.5}, {12, 8}, {18, 14}} {
+		for _, s := range []struct{ y, knob float32 }{
+			{6, 15.5},
+			{12, 8},
+			{18, 14},
+		} {
 			var p clip.Path
 			p.Begin(gtx.Ops)
 			p.MoveTo(f32.Pt(3.5*px, s.y*px))

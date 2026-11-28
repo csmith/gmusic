@@ -104,7 +104,9 @@ func newPlaylogApp(t *testing.T) (*App, *logCapture) {
 
 // playlogQueue is the fake source queue: one 300 s track.
 func playlogQueue() []player.Track {
-	return []player.Track{{ID: "t1", Title: "One", Artist: "Alpha", Duration: 300}}
+	return []player.Track{
+		{ID: "t1", Title: "One", Artist: "Alpha", Duration: 300},
+	}
 }
 
 // playingAt is a genuinely playing snapshot of the source queue's track.
@@ -339,9 +341,11 @@ func TestPlaylogPlaylistAttrAndTempTrack(t *testing.T) {
 	// run, with no playlist identity.
 	a.playlogTick(
 		player.State{
-			Queue:          playlogQueue(),
-			Index:          1,
-			PlayNext:       []player.Track{{ID: "t9", Title: "Nine", Duration: 200}},
+			Queue: playlogQueue(),
+			Index: 1,
+			PlayNext: []player.Track{
+				{ID: "t9", Title: "Nine", Duration: 200},
+			},
 			PlayNextPos:    0,
 			PlayNextActive: true,
 			Playing:        true,
@@ -362,9 +366,13 @@ func TestConnectAndBrowsingLogged(t *testing.T) {
 	// The server is logged as its host only, never with credentials.
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
 		map[string][]navidrome.Track{
-			"a": {{ID: "t1", Title: "One", Duration: 300}},
+			"a": {
+				{ID: "t1", Title: "One", Duration: 300},
+			},
 		},
 	)
 	lc := &logCapture{}
@@ -405,9 +413,14 @@ func TestConnectAndBrowsingLogged(t *testing.T) {
 func TestRestorePositionLogged(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
 		map[string][]navidrome.Track{
-			"a": {{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}},
+			"a": {
+				{ID: "t1", Title: "One"},
+				{ID: "t2", Title: "Two"},
+			},
 		},
 	)
 	lc := &logCapture{}
@@ -427,9 +440,14 @@ func TestRestorePositionLogged(t *testing.T) {
 	a.st.client, _ = navidrome.New(s.URL(), "alice", "")
 	a.st.gen = 1
 	a.st.conn = connOnline
-	a.st.playlists = []navidrome.Playlist{{ID: "a", Name: "Alpha"}}
+	a.st.playlists = []navidrome.Playlist{
+		{ID: "a", Name: "Alpha"},
+	}
 	a.st.selectedID = "a"
-	a.st.tracks = []navidrome.Track{{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}}
+	a.st.tracks = []navidrome.Track{
+		{ID: "t1", Title: "One"},
+		{ID: "t2", Title: "Two"},
+	}
 	a.mu.Unlock()
 
 	a.cueResumeTry()
@@ -463,7 +481,12 @@ func TestQueueNextLogged(t *testing.T) {
 
 	a.playNextHandover = func(_ *player.Player, _ []player.Track) error { return nil }
 
-	a.queueTracksNext([]navidrome.Track{{ID: "t1", Title: "One"}}, 1)
+	a.queueTracksNext(
+		[]navidrome.Track{
+			{ID: "t1", Title: "One"},
+		},
+		1,
+	)
 	waitFor(
 		t,
 		"queue event logged",

@@ -63,9 +63,16 @@ func resumeConfig(serverURL, username, playlistID string, index int, trackID str
 func TestResumeCuesSavedTrackAtSavedPosition(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "b", Name: "Beta"}, {ID: "a", Name: "Alpha"}},
+		[]navidrome.Playlist{
+			{ID: "b", Name: "Beta"},
+			{ID: "a", Name: "Alpha"},
+		},
 		map[string][]navidrome.Track{
-			"a": {{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}, {ID: "t3", Title: "Three"}},
+			"a": {
+				{ID: "t1", Title: "One"},
+				{ID: "t2", Title: "Two"},
+				{ID: "t3", Title: "Three"},
+			},
 		},
 	)
 
@@ -88,7 +95,16 @@ func TestResumeCuesSavedTrackAtSavedPosition(t *testing.T) {
 			) && len(sink.recorded()) == 1
 		},
 	)
-	assert.Equal(t, cueRec{ids: []string{"t1", "t2", "t3"}, index: 1, pos: 42}, sink.recorded()[0], "cue")
+	assert.Equal(
+		t,
+		cueRec{
+			ids:   []string{"t1", "t2", "t3"},
+			index: 1,
+			pos:   42,
+		},
+		sink.recorded()[0],
+		"cue",
+	)
 	assert.True(
 		t,
 		stateOf(
@@ -113,10 +129,16 @@ func TestResumeMismatchedTrackResetsToPlaylistStart(t *testing.T) {
 	// the stale position would be wrong.
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
 		map[string][]navidrome.Track{
 			// t2 has moved; index 1 now holds t4.
-			"a": {{ID: "t1", Title: "One"}, {ID: "t4", Title: "Four"}, {ID: "t2", Title: "Two"}},
+			"a": {
+				{ID: "t1", Title: "One"},
+				{ID: "t4", Title: "Four"},
+				{ID: "t2", Title: "Two"},
+			},
 		},
 	)
 
@@ -145,8 +167,14 @@ func TestResumeMismatchedTrackResetsToPlaylistStart(t *testing.T) {
 func TestResumeVanishedPlaylistRestoresNothing(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
-		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
+		map[string][]navidrome.Track{
+			"a": {
+				{ID: "t1", Title: "One"},
+			},
+		},
 	)
 
 	var sink cueSink
@@ -169,8 +197,15 @@ func TestResumeScopedToAccount(t *testing.T) {
 	// alice's session keeps bob's record for a later bob reconnect.
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
-		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
+		map[string][]navidrome.Track{
+			"a": {
+				{ID: "t1", Title: "One"},
+				{ID: "t2", Title: "Two"},
+			},
+		},
 	)
 
 	var sink cueSink
@@ -214,8 +249,15 @@ func TestResumeScopedToAccount(t *testing.T) {
 func TestResumeSkippedWhenPlayerAlreadyHasQueue(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
-		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
+		map[string][]navidrome.Track{
+			"a": {
+				{ID: "t1", Title: "One"},
+				{ID: "t2", Title: "Two"},
+			},
+		},
 	)
 
 	var sink cueSink
@@ -224,7 +266,10 @@ func TestResumeSkippedWhenPlayerAlreadyHasQueue(t *testing.T) {
 
 	// The player already holds a queue from earlier this run.
 	a.mu.Lock()
-	a.st.ps.Queue = []player.Track{{ID: "t1"}, {ID: "t2"}}
+	a.st.ps.Queue = []player.Track{
+		{ID: "t1"},
+		{ID: "t2"},
+	}
 	a.st.ps.Index = 0
 	a.mu.Unlock()
 
@@ -245,8 +290,15 @@ func TestExplicitPlayConsumesPendingResume(t *testing.T) {
 	// no-op, so no real player is constructed.
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
-		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
+		map[string][]navidrome.Track{
+			"a": {
+				{ID: "t1", Title: "One"},
+				{ID: "t2", Title: "Two"},
+			},
+		},
 	)
 
 	var sink cueSink
@@ -304,7 +356,11 @@ func TestResumeTickRecordsAndPersists(t *testing.T) {
 	a.mu.Unlock()
 
 	ps := player.State{
-		Queue:    []player.Track{{ID: "t1"}, {ID: "t2"}, {ID: "t3"}},
+		Queue: []player.Track{
+			{ID: "t1"},
+			{ID: "t2"},
+			{ID: "t3"},
+		},
 		Index:    1,
 		Playing:  true,
 		Position: 30,
@@ -379,7 +435,13 @@ func TestResumeTickRequiresOwnedQueueWithPlaylist(t *testing.T) {
 	a.st.creds.Username = "alice"
 	a.mu.Unlock()
 
-	ps := player.State{Queue: []player.Track{{ID: "t1"}}, Index: 0, Position: 10}
+	ps := player.State{
+		Queue: []player.Track{
+			{ID: "t1"},
+		},
+		Index:    0,
+		Position: 10,
+	}
 
 	// No playlist identity.
 	a.resumeTick(ps)
@@ -425,10 +487,18 @@ func TestFoldFinalResumeGuarded(t *testing.T) {
 func TestPlayFromCommitsPlaylistIdentity(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}, {ID: "b", Name: "Beta"}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+			{ID: "b", Name: "Beta"},
+		},
 		map[string][]navidrome.Track{
-			"a": {{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}},
-			"b": {{ID: "t9", Title: "Nine"}},
+			"a": {
+				{ID: "t1", Title: "One"},
+				{ID: "t2", Title: "Two"},
+			},
+			"b": {
+				{ID: "t9", Title: "Nine"},
+			},
 		},
 	)
 
@@ -477,7 +547,10 @@ func TestPlayFromCommitsPlaylistIdentity(t *testing.T) {
 	a.mu.Unlock()
 	a.resumeTick(
 		player.State{
-			Queue:    []player.Track{{ID: "t1"}, {ID: "t2"}},
+			Queue: []player.Track{
+				{ID: "t1"},
+				{ID: "t2"},
+			},
 			Index:    1,
 			Playing:  true,
 			Position: 5,
@@ -510,10 +583,15 @@ func TestResumeTickSkipsWhilePlayNextActive(t *testing.T) {
 	resumeOwnedState(a)
 
 	ps := player.State{
-		Queue:       []player.Track{{ID: "t1"}, {ID: "t2"}},
-		Index:       1, // the source cursor: never played during the run
-		Position:    87,
-		PlayNext:    []player.Track{{ID: "x1", Title: "Temp"}},
+		Queue: []player.Track{
+			{ID: "t1"},
+			{ID: "t2"},
+		},
+		Index:    1, // the source cursor: never played during the run
+		Position: 87,
+		PlayNext: []player.Track{
+			{ID: "x1", Title: "Temp"},
+		},
 		PlayNextPos: 0,
 		Playing:     true,
 	}
@@ -543,10 +621,15 @@ func TestResumeTickSkipsStoppedMidRun(t *testing.T) {
 	resumeOwnedState(a)
 
 	ps := player.State{
-		Queue:    []player.Track{{ID: "t1"}, {ID: "t2"}},
+		Queue: []player.Track{
+			{ID: "t1"},
+			{ID: "t2"},
+		},
 		Index:    1,
 		Position: 5,
-		PlayNext: []player.Track{{ID: "x1"}},
+		PlayNext: []player.Track{
+			{ID: "x1"},
+		},
 		// stopped: no Playing/Paused/Loading
 	}
 	ps.PlayNextActive = true
@@ -557,9 +640,14 @@ func TestResumeTickSkipsStoppedMidRun(t *testing.T) {
 func TestResumeRestoreSkipsPlayNextRun(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
 		map[string][]navidrome.Track{
-			"a": {{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}},
+			"a": {
+				{ID: "t1", Title: "One"},
+				{ID: "t2", Title: "Two"},
+			},
 		},
 	)
 
@@ -571,7 +659,9 @@ func TestResumeRestoreSkipsPlayNextRun(t *testing.T) {
 	a.st.creds.ServerURL = s.URL()
 	a.st.creds.Username = "alice"
 	a.st.ps = player.State{
-		PlayNext:       []player.Track{{ID: "x1"}},
+		PlayNext: []player.Track{
+			{ID: "x1"},
+		},
 		PlayNextPos:    0,
 		PlayNextActive: true, // a run the user armed (stopped mid-play)
 	}
@@ -606,7 +696,10 @@ func resumeReadyApp(t *testing.T) (*App, *cueSink) {
 	a.st.creds.ServerURL = "https://music.example.com"
 	a.st.creds.Username = "alice"
 	a.st.selectedID = "a"
-	a.st.tracks = []navidrome.Track{{ID: "t1"}, {ID: "t2"}}
+	a.st.tracks = []navidrome.Track{
+		{ID: "t1"},
+		{ID: "t2"},
+	}
 	a.resumePending = &config.Resume{
 		ServerURL: "https://music.example.com", Username: "alice", PlaylistID: "a",
 		TrackIndex: 0, TrackID: "t1",
@@ -621,10 +714,18 @@ func TestResumeRestoreSkipsArmedPlayNextRun(t *testing.T) {
 
 	// Queued into the idle player: the run is armed, not yet active, and the
 	// watcher has not reported it yet.
-	a.applyPlayNext(pnAppend{tracks: []player.Track{{ID: "x1"}}, gen: 1, playSeq: a.playSeq})
+	a.applyPlayNext(pnAppend{
+		tracks: []player.Track{
+			{ID: "x1"},
+		},
+		gen:     1,
+		playSeq: a.playSeq,
+	})
 
 	a.mu.Lock()
-	_, ok := a.resumeSelectionLocked([]navidrome.Playlist{{ID: "a"}})
+	_, ok := a.resumeSelectionLocked([]navidrome.Playlist{
+		{ID: "a"},
+	})
 	a.mu.Unlock()
 	assert.False(t, ok, "resume selection offered a restore over an armed play-next run")
 

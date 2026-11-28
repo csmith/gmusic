@@ -860,7 +860,9 @@ func TestPlayNextAppendsToExistingRun(t *testing.T) {
 	require.NoError(t, env.p.Play(ctx, source, 0))
 	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
 	require.NoError(t, env.p.PlayNext(ctx, temp[:1]))
-	extra := []Track{{ID: "x-late", Title: "Late", URL: "http://media.invalid/late.mp3", Duration: 180}}
+	extra := []Track{
+		{ID: "x-late", Title: "Late", URL: "http://media.invalid/late.mp3", Duration: 180},
+	}
 	require.NoError(t, env.p.PlayNext(ctx, extra), "second PlayNext")
 	env.mpv.EndFile("eof")
 	waitFor(t, env.p, "x0", func(s State) bool { return s.PlayNextActive && !s.Loading && env.mpv.LoadedCount() == 2 })
@@ -941,8 +943,14 @@ func TestPlayNextConcurrentEnqueueRace(t *testing.T) {
 }
 
 func TestStateHelperPredicates(t *testing.T) {
-	src := []Track{{ID: "t0", URL: "http://m/0"}, {ID: "t1", URL: "http://m/1"}}
-	run := []Track{{ID: "x0", URL: "http://m/x0"}, {ID: "x1", URL: "http://m/x1"}}
+	src := []Track{
+		{ID: "t0", URL: "http://m/0"},
+		{ID: "t1", URL: "http://m/1"},
+	}
+	run := []Track{
+		{ID: "x0", URL: "http://m/x0"},
+		{ID: "x1", URL: "http://m/x1"},
+	}
 
 	t.Run(
 		"fresh player has nothing current",
@@ -1172,7 +1180,9 @@ func TestPreviousFromLaterRunReachesDrainedRunAtSameCursor(t *testing.T) {
 	env.mpv.EndFile("eof")
 	waitFor(t, env.p, "ran out", func(s State) bool { return !s.Playing && !s.PlayNextActive })
 
-	require.NoError(t, env.p.PlayNext(ctx, []Track{{ID: "y0", URL: "http://media.invalid/y0.mp3"}}))
+	require.NoError(t, env.p.PlayNext(ctx, []Track{
+		{ID: "y0", URL: "http://media.invalid/y0.mp3"},
+	}))
 	require.NoError(t, env.p.Next(ctx))
 	st := waitFor(t, env.p, "y0", func(s State) bool { return s.PlaySeq == 3 && s.Playing && !s.Loading })
 	assertCurrent(t, st, "y0", true)

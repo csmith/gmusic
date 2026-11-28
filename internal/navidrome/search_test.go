@@ -91,12 +91,22 @@ func TestSearchTracksParsesSongs(t *testing.T) {
 func TestSearchTracksEmptyResults(t *testing.T) {
 	for name, payload := range map[string]map[string]any{
 		"missing key": okPayload(),
-		"empty songs": {"status": "ok", "version": apiVersion, "searchResult3": map[string]any{}},
-		"null songs":  {"status": "ok", "version": apiVersion, "searchResult3": map[string]any{"song": nil}},
-		"empty results": {
+		"empty songs": {
 			"status":        "ok",
 			"version":       apiVersion,
-			"searchResult3": map[string]any{"song": []map[string]any{}},
+			"searchResult3": map[string]any{},
+		},
+		"null songs": {
+			"status":        "ok",
+			"version":       apiVersion,
+			"searchResult3": map[string]any{"song": nil},
+		},
+		"empty results": {
+			"status":  "ok",
+			"version": apiVersion,
+			"searchResult3": map[string]any{
+				"song": []map[string]any{},
+			},
 		},
 	} {
 		t.Run(

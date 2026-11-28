@@ -98,11 +98,26 @@ func (s *Server) Start() {
 				v    any
 				name string
 			}{
-				{rootIface{}, ifaceRoot},
-				{&playerIface{svc: s}, ifacePlayer},
-				{&propsIface{svc: s}, ifaceProps},
-				{&ratingIface{svc: s}, ifaceRating},
-				{introspect.NewIntrospectable(introspection(mprisObjectPath)), ifaceIntrospectab},
+				{
+					rootIface{},
+					ifaceRoot,
+				},
+				{
+					&playerIface{svc: s},
+					ifacePlayer,
+				},
+				{
+					&propsIface{svc: s},
+					ifaceProps,
+				},
+				{
+					&ratingIface{svc: s},
+					ifaceRating,
+				},
+				{
+					introspect.NewIntrospectable(introspection(mprisObjectPath)),
+					ifaceIntrospectab,
+				},
 			}
 			for _, e := range exports {
 				if err := conn.Export(e.v, path, e.name); err != nil {

@@ -22,7 +22,9 @@ type hitServer struct {
 
 func newHitServer(t *testing.T, bodies map[string]string) *hitServer {
 	t.Helper()
-	hs := &hitServer{hits: map[string]*atomic.Int64{}}
+	hs := &hitServer{
+		hits: map[string]*atomic.Int64{},
+	}
 	mux := http.NewServeMux()
 	for path, body := range bodies {
 		n := &atomic.Int64{}

@@ -146,7 +146,9 @@ func (c *Client) Playlist(ctx context.Context, id string) ([]Track, error) {
 	if id == "" {
 		return nil, errors.New("navidrome: playlist id is empty")
 	}
-	r, err := c.get(ctx, "getPlaylist", url.Values{"id": []string{id}})
+	r, err := c.get(ctx, "getPlaylist", url.Values{
+		"id": []string{id},
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -255,7 +257,9 @@ func (c *Client) StreamURL(id string) (string, error) {
 	if id == "" {
 		return "", errors.New("navidrome: track id is empty")
 	}
-	u, err := c.endpointURL("stream", url.Values{"id": []string{id}})
+	u, err := c.endpointURL("stream", url.Values{
+		"id": []string{id},
+	})
 	if err != nil {
 		return "", err
 	}

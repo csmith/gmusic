@@ -14,10 +14,18 @@ import (
 // neutral makes every factor 1 so a test can vary only the weight it exercises.
 func neutral() Weights {
 	return Weights{
-		Starred: 1, Rated: [5]float64{1, 1, 1, 1, 1},
-		NeverPlayed: 1, RarelyPlayed: 1, FrequentlyPlayed: 1,
-		SameAlbum: 1, SameArtist: 1, SameGenre: 1,
-		EarlyTrack: 1, MiddleTrack: 1, LateTrack: 1, ExtendedTrack: 1,
+		Starred:          1,
+		Rated:            [5]float64{1, 1, 1, 1, 1},
+		NeverPlayed:      1,
+		RarelyPlayed:     1,
+		FrequentlyPlayed: 1,
+		SameAlbum:        1,
+		SameArtist:       1,
+		SameGenre:        1,
+		EarlyTrack:       1,
+		MiddleTrack:      1,
+		LateTrack:        1,
+		ExtendedTrack:    1,
 	}
 }
 
@@ -49,10 +57,18 @@ func ids(tracks []navidrome.Track) []string {
 
 func TestTrackWeightFactors(t *testing.T) {
 	w := Weights{
-		Starred: 2, Rated: [5]float64{3, 5, 7, 11, 13},
-		NeverPlayed: 17, RarelyPlayed: 19, FrequentlyPlayed: 23,
-		SameAlbum: 29, SameArtist: 31, SameGenre: 37,
-		EarlyTrack: 41, MiddleTrack: 43, LateTrack: 47, ExtendedTrack: 53,
+		Starred:          2,
+		Rated:            [5]float64{3, 5, 7, 11, 13},
+		NeverPlayed:      17,
+		RarelyPlayed:     19,
+		FrequentlyPlayed: 23,
+		SameAlbum:        29,
+		SameArtist:       31,
+		SameGenre:        37,
+		EarlyTrack:       41,
+		MiddleTrack:      43,
+		LateTrack:        47,
+		ExtendedTrack:    53,
 	}
 	seed := &navidrome.Track{AlbumID: "al", ArtistID: "ar", Genre: "g"}
 
@@ -61,25 +77,101 @@ func TestTrackWeightFactors(t *testing.T) {
 		got  float64
 		want float64
 	}{
-		{"star beats rating", ratingWeight(w, &navidrome.Track{Starred: "x", Rating: 1}), 2},
-		{"one star", ratingWeight(w, &navidrome.Track{Rating: 1}), 3},
-		{"five stars", ratingWeight(w, &navidrome.Track{Rating: 5}), 13},
-		{"unrated is neutral", ratingWeight(w, &navidrome.Track{}), 1},
-		{"never played", frequencyWeight(w, 10, &navidrome.Track{}), 17},
-		{"half the average", frequencyWeight(w, 10, &navidrome.Track{PlayCount: 5}), 19},
-		{"double the average", frequencyWeight(w, 10, &navidrome.Track{PlayCount: 20}), 23},
-		{"about average", frequencyWeight(w, 10, &navidrome.Track{PlayCount: 10}), 1},
-		{"no seed", followerWeight(w, nil, &navidrome.Track{AlbumID: "al"}), 1},
-		{"album beats artist", followerWeight(w, seed, &navidrome.Track{AlbumID: "al", ArtistID: "ar"}), 29},
-		{"artist beats genre", followerWeight(w, seed, &navidrome.Track{ArtistID: "ar", Genre: "g"}), 31},
-		{"same genre", followerWeight(w, seed, &navidrome.Track{Genre: "g"}), 37},
-		{"unrelated", followerWeight(w, seed, &navidrome.Track{}), 1},
-		{"blank fields never match", followerWeight(w, &navidrome.Track{}, &navidrome.Track{}), 1},
-		{"unknown position", positionWeight(w, &navidrome.Track{}), 1},
-		{"position 3", positionWeight(w, &navidrome.Track{TrackNum: 3}), 41},
-		{"position 6", positionWeight(w, &navidrome.Track{TrackNum: 6}), 43},
-		{"position 10", positionWeight(w, &navidrome.Track{TrackNum: 10}), 47},
-		{"position 11", positionWeight(w, &navidrome.Track{TrackNum: 11}), 53},
+		{
+			"star beats rating",
+			ratingWeight(w, &navidrome.Track{Starred: "x", Rating: 1}),
+			2,
+		},
+		{
+			"one star",
+			ratingWeight(w, &navidrome.Track{Rating: 1}),
+			3,
+		},
+		{
+			"five stars",
+			ratingWeight(w, &navidrome.Track{Rating: 5}),
+			13,
+		},
+		{
+			"unrated is neutral",
+			ratingWeight(w, &navidrome.Track{}),
+			1,
+		},
+		{
+			"never played",
+			frequencyWeight(w, 10, &navidrome.Track{}),
+			17,
+		},
+		{
+			"half the average",
+			frequencyWeight(w, 10, &navidrome.Track{PlayCount: 5}),
+			19,
+		},
+		{
+			"double the average",
+			frequencyWeight(w, 10, &navidrome.Track{PlayCount: 20}),
+			23,
+		},
+		{
+			"about average",
+			frequencyWeight(w, 10, &navidrome.Track{PlayCount: 10}),
+			1,
+		},
+		{
+			"no seed",
+			followerWeight(w, nil, &navidrome.Track{AlbumID: "al"}),
+			1,
+		},
+		{
+			"album beats artist",
+			followerWeight(w, seed, &navidrome.Track{AlbumID: "al", ArtistID: "ar"}),
+			29,
+		},
+		{
+			"artist beats genre",
+			followerWeight(w, seed, &navidrome.Track{ArtistID: "ar", Genre: "g"}),
+			31,
+		},
+		{
+			"same genre",
+			followerWeight(w, seed, &navidrome.Track{Genre: "g"}),
+			37,
+		},
+		{
+			"unrelated",
+			followerWeight(w, seed, &navidrome.Track{}),
+			1,
+		},
+		{
+			"blank fields never match",
+			followerWeight(w, &navidrome.Track{}, &navidrome.Track{}),
+			1,
+		},
+		{
+			"unknown position",
+			positionWeight(w, &navidrome.Track{}),
+			1,
+		},
+		{
+			"position 3",
+			positionWeight(w, &navidrome.Track{TrackNum: 3}),
+			41,
+		},
+		{
+			"position 6",
+			positionWeight(w, &navidrome.Track{TrackNum: 6}),
+			43,
+		},
+		{
+			"position 10",
+			positionWeight(w, &navidrome.Track{TrackNum: 10}),
+			47,
+		},
+		{
+			"position 11",
+			positionWeight(w, &navidrome.Track{TrackNum: 11}),
+			53,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) { assert.InDelta(t, tt.want, tt.got, 1e-9) })
@@ -164,17 +256,26 @@ func TestUpdateTrackAffectsLaterPicks(t *testing.T) {
 func TestSetLibraryKeepsCooldownHistory(t *testing.T) {
 	g, _ := newGen(navidrome.Track{ID: "a"}, navidrome.Track{ID: "b"})
 	g.MarkPlayed("a")
-	g.SetLibrary([]navidrome.Track{{ID: "a"}, {ID: "b"}})
+	g.SetLibrary([]navidrome.Track{
+		{ID: "a"},
+		{ID: "b"},
+	})
 	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 0, 1)))
 }
 
 func playedAt(id string, at time.Time) navidrome.Track {
-	return navidrome.Track{ID: id, Played: navidrome.Timestamp{Time: at}}
+	return navidrome.Track{
+		ID:     id,
+		Played: navidrome.Timestamp{Time: at},
+	}
 }
 
 func TestServerPlayCoolsTrackUntilCooldownEnds(t *testing.T) {
 	g, c := newGen()
-	g.SetLibrary([]navidrome.Track{playedAt("a", c.t.Add(-time.Hour)), {ID: "b"}})
+	g.SetLibrary([]navidrome.Track{
+		playedAt("a", c.t.Add(-time.Hour)),
+		{ID: "b"},
+	})
 	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "a is cooling")
 
 	c.t = c.t.Add(cooldown - time.Hour)
@@ -183,13 +284,19 @@ func TestServerPlayCoolsTrackUntilCooldownEnds(t *testing.T) {
 
 func TestOldServerPlayDoesNotCool(t *testing.T) {
 	g, c := newGen()
-	g.SetLibrary([]navidrome.Track{playedAt("a", c.t.Add(-cooldown)), {ID: "b"}})
+	g.SetLibrary([]navidrome.Track{
+		playedAt("a", c.t.Add(-cooldown)),
+		{ID: "b"},
+	})
 	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 0, 1)))
 }
 
 func TestMissingServerPlayFallsBackToLocalMarks(t *testing.T) {
 	g, _ := newGen()
-	g.SetLibrary([]navidrome.Track{{ID: "a"}, {ID: "b"}})
+	g.SetLibrary([]navidrome.Track{
+		{ID: "a"},
+		{ID: "b"},
+	})
 	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "nothing is cooling")
 
 	g.MarkPlayed("a")
@@ -198,12 +305,18 @@ func TestMissingServerPlayFallsBackToLocalMarks(t *testing.T) {
 
 func TestOlderServerPlayKeepsLocalMark(t *testing.T) {
 	g, c := newGen()
-	g.SetLibrary([]navidrome.Track{{ID: "a"}, {ID: "b"}})
+	g.SetLibrary([]navidrome.Track{
+		{ID: "a"},
+		{ID: "b"},
+	})
 	g.MarkPlayed("a")
 	markedAt := c.t
 
 	c.t = c.t.Add(5 * time.Hour)
-	g.SetLibrary([]navidrome.Track{playedAt("a", markedAt.Add(-30*time.Minute)), {ID: "b"}})
+	g.SetLibrary([]navidrome.Track{
+		playedAt("a", markedAt.Add(-30*time.Minute)),
+		{ID: "b"},
+	})
 
 	c.t = markedAt.Add(cooldown - 15*time.Minute)
 	assert.Equal(
@@ -219,11 +332,17 @@ func TestOlderServerPlayKeepsLocalMark(t *testing.T) {
 
 func TestNewerServerPlayExtendsLocalMark(t *testing.T) {
 	g, c := newGen()
-	g.SetLibrary([]navidrome.Track{{ID: "a"}, {ID: "b"}})
+	g.SetLibrary([]navidrome.Track{
+		{ID: "a"},
+		{ID: "b"},
+	})
 	g.MarkPlayed("a")
 
 	c.t = c.t.Add(5 * time.Hour)
-	g.SetLibrary([]navidrome.Track{playedAt("a", c.t), {ID: "b"}})
+	g.SetLibrary([]navidrome.Track{
+		playedAt("a", c.t),
+		{ID: "b"},
+	})
 
 	c.t = c.t.Add(cooldown - time.Hour)
 	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "cools from the other client's play")
@@ -232,13 +351,19 @@ func TestNewerServerPlayExtendsLocalMark(t *testing.T) {
 func TestFutureServerPlayIsIgnored(t *testing.T) {
 	g, c := newGen()
 	future := playedAt("a", c.t.AddDate(10, 0, 0))
-	g.SetLibrary([]navidrome.Track{future, {ID: "b"}})
+	g.SetLibrary([]navidrome.Track{
+		future,
+		{ID: "b"},
+	})
 	assert.Equal(t, []string{"a"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "does not cool")
 
 	g.MarkPlayed("a")
 	markedAt := c.t
 	c.t = c.t.Add(time.Hour)
-	g.SetLibrary([]navidrome.Track{future, {ID: "b"}})
+	g.SetLibrary([]navidrome.Track{
+		future,
+		{ID: "b"},
+	})
 	assert.Equal(t, []string{"b"}, ids(g.Generate(neutral(), "", nil, 0, 1)), "local mark survives")
 
 	c.t = markedAt.Add(cooldown)

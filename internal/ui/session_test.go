@@ -102,7 +102,10 @@ type fakeServer struct {
 
 func startFakeServer(t *testing.T) *fakeServer {
 	t.Helper()
-	s := &fakeServer{tracks: map[string][]navidrome.Track{}, failTracks: map[string]bool{}}
+	s := &fakeServer{
+		tracks:     map[string][]navidrome.Track{},
+		failTracks: map[string]bool{},
+	}
 	s.srv = httptest.NewServer(http.HandlerFunc(s.handle))
 	t.Cleanup(s.srv.Close)
 	return s
@@ -361,7 +364,10 @@ func (s *fakeServer) handleLibrary(w http.ResponseWriter) {
 	if gate != nil {
 		songs = <-gate
 	}
-	s.writeSubsonic(w, map[string]any{"status": "ok", "searchResult3": map[string]any{"song": songs}})
+	s.writeSubsonic(w, map[string]any{
+		"status":        "ok",
+		"searchResult3": map[string]any{"song": songs},
+	})
 }
 
 func (s *fakeServer) handlePing(w http.ResponseWriter, r *http.Request) {
@@ -516,8 +522,10 @@ func (s *fakeServer) handleSearch(w http.ResponseWriter, r *http.Request) {
 	s.writeSubsonic(
 		w,
 		map[string]any{
-			"status":        "ok",
-			"searchResult3": map[string]any{"song": []navidrome.Track{}},
+			"status": "ok",
+			"searchResult3": map[string]any{
+				"song": []navidrome.Track{},
+			},
 		},
 	)
 }
@@ -610,8 +618,16 @@ func TestConnectPersistsCredentialsAndLoadsLibrary(t *testing.T) {
 	s := startFakeServer(t)
 	s.setPassword("pw-alice")
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha", SongCount: 2}, {ID: "b", Name: "Beta"}},
-		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha", SongCount: 2},
+			{ID: "b", Name: "Beta"},
+		},
+		map[string][]navidrome.Track{
+			"a": {
+				{ID: "t1", Title: "One"},
+				{ID: "t2", Title: "Two"},
+			},
+		},
 	)
 
 	a := newTestApp(t, config.Config{Volume: 55})
@@ -678,14 +694,26 @@ func TestReconnectResetsSessionAndStreamURLCache(t *testing.T) {
 	s1 := startFakeServer(t)
 	s1.setPassword("pw-alice")
 	s1.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
-		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
+		map[string][]navidrome.Track{
+			"a": {
+				{ID: "t1", Title: "One"},
+			},
+		},
 	)
 	s2 := startFakeServer(t)
 	s2.setPassword("pw-bob")
 	s2.setLibrary(
-		[]navidrome.Playlist{{ID: "c9", Name: "Gamma"}},
-		map[string][]navidrome.Track{"c9": {{ID: "t9", Title: "Nine"}}},
+		[]navidrome.Playlist{
+			{ID: "c9", Name: "Gamma"},
+		},
+		map[string][]navidrome.Track{
+			"c9": {
+				{ID: "t9", Title: "Nine"},
+			},
+		},
 	)
 
 	a := newTestApp(t, config.Config{})
@@ -752,8 +780,16 @@ func TestReconnectResetsSessionAndStreamURLCache(t *testing.T) {
 func TestRefreshKeepsSelectionByIDAndRefetchesTracks(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}, {ID: "b", Name: "Beta"}},
-		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}, {ID: "t2", Title: "Two"}}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+			{ID: "b", Name: "Beta"},
+		},
+		map[string][]navidrome.Track{
+			"a": {
+				{ID: "t1", Title: "One"},
+				{ID: "t2", Title: "Two"},
+			},
+		},
 	)
 
 	a := newTestApp(t, config.Config{})
@@ -775,8 +811,16 @@ func TestRefreshKeepsSelectionByIDAndRefetchesTracks(t *testing.T) {
 	// Alpha] and Alpha's tracks are reversed. A refresh that tracked the
 	// selection by index or skipped refetching fails this.
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "b", Name: "Beta"}, {ID: "a", Name: "Alpha"}},
-		map[string][]navidrome.Track{"a": {{ID: "t2", Title: "Two"}, {ID: "t1", Title: "One"}}},
+		[]navidrome.Playlist{
+			{ID: "b", Name: "Beta"},
+			{ID: "a", Name: "Alpha"},
+		},
+		map[string][]navidrome.Track{
+			"a": {
+				{ID: "t2", Title: "Two"},
+				{ID: "t1", Title: "One"},
+			},
+		},
 	)
 	a.fetchPlaylists()
 
@@ -799,7 +843,9 @@ func TestRefreshKeepsSelectionByIDAndRefetchesTracks(t *testing.T) {
 
 func TestStalePlaylistFetchIsDropped(t *testing.T) {
 	s := startFakeServer(t)
-	old := []navidrome.Playlist{{ID: "a", Name: "Old"}}
+	old := []navidrome.Playlist{
+		{ID: "a", Name: "Old"},
+	}
 	s.setLibrary(old, nil)
 
 	a := newTestApp(t, config.Config{})
@@ -822,7 +868,10 @@ func TestStalePlaylistFetchIsDropped(t *testing.T) {
 	// let the OLDER one finish last: the stored library must remain the
 	// newest response.
 	d := s.queuePlaylistResponses(2)
-	fresh := []navidrome.Playlist{{ID: "a", Name: "Old"}, {ID: "b", Name: "New"}}
+	fresh := []navidrome.Playlist{
+		{ID: "a", Name: "Old"},
+		{ID: "b", Name: "New"},
+	}
 	a.fetchPlaylists()
 	waitFor(t, "first refresh parked", func() bool { return s.plRequests.Load() == 2 })
 	a.fetchPlaylists()
@@ -860,10 +909,18 @@ func TestStalePlaylistFetchIsDropped(t *testing.T) {
 func TestSelectingPlaylistDropsStaleTracks(t *testing.T) {
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}, {ID: "b", Name: "Beta"}, {ID: "c", Name: "Gamma"}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+			{ID: "b", Name: "Beta"},
+			{ID: "c", Name: "Gamma"},
+		},
 		map[string][]navidrome.Track{
-			"a": {{ID: "t1", Title: "One"}},
-			"c": {{ID: "t3", Title: "Three"}},
+			"a": {
+				{ID: "t1", Title: "One"},
+			},
+			"c": {
+				{ID: "t3", Title: "Three"},
+			},
 		},
 	)
 
@@ -919,7 +976,11 @@ func TestSelectingPlaylistDropsStaleTracks(t *testing.T) {
 			)
 		},
 	)
-	held <- tracksResp{tracks: []navidrome.Track{{ID: "t2", Title: "Two"}}}
+	held <- tracksResp{
+		tracks: []navidrome.Track{
+			{ID: "t2", Title: "Two"},
+		},
+	}
 	time.Sleep(30 * time.Millisecond)
 	assert.True(
 		t,
@@ -957,8 +1018,14 @@ func TestFailedReconnectKeepsSessionAndAllowsCancel(t *testing.T) {
 	s1 := startFakeServer(t)
 	s1.setPassword("pw-alice")
 	s1.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
-		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
+		map[string][]navidrome.Track{
+			"a": {
+				{ID: "t1", Title: "One"},
+			},
+		},
 	)
 	s2 := startFakeServer(t)
 	s2.setPassword("pw-bob") // alice's credentials are wrong here
@@ -1052,14 +1119,26 @@ func TestCancelReconnectDropsLateResponse(t *testing.T) {
 	s1 := startFakeServer(t)
 	s1.setPassword("pw-alice")
 	s1.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
-		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
+		map[string][]navidrome.Track{
+			"a": {
+				{ID: "t1", Title: "One"},
+			},
+		},
 	)
 	s2 := startFakeServer(t)
 	s2.setPassword("pw-bob")
 	s2.setLibrary(
-		[]navidrome.Playlist{{ID: "c9", Name: "Gamma"}},
-		map[string][]navidrome.Track{"c9": {{ID: "t9", Title: "Nine"}}},
+		[]navidrome.Playlist{
+			{ID: "c9", Name: "Gamma"},
+		},
+		map[string][]navidrome.Track{
+			"c9": {
+				{ID: "t9", Title: "Nine"},
+			},
+		},
 	)
 
 	a := newTestApp(t, config.Config{})

@@ -172,7 +172,9 @@ func TestSearchStaleResultsDropped(t *testing.T) {
 	)
 
 	// Releasing the stale answer now must not overwrite the newer state.
-	gate <- []navidrome.Track{{ID: "old", Title: "Stale"}}
+	gate <- []navidrome.Track{
+		{ID: "old", Title: "Stale"},
+	}
 	time.Sleep(40 * time.Millisecond)
 	res := searchResultsStored(a)
 	for _, tr := range res {
@@ -204,7 +206,9 @@ func TestSearchReconnectDropsResults(t *testing.T) {
 	a.st.gen++
 	a.resetSessionLocked()
 	a.mu.Unlock()
-	gate <- []navidrome.Track{{ID: "s9", Title: "Old session"}}
+	gate <- []navidrome.Track{
+		{ID: "s9", Title: "Old session"},
+	}
 
 	waitFor(
 		t,
@@ -221,7 +225,9 @@ func TestSearchReconnectDropsResults(t *testing.T) {
 func TestSearchEmptyQueryClearsResultsWithoutRequest(t *testing.T) {
 	a, s := newSearchApp(t)
 	a.mu.Lock()
-	a.st.searchResults = []navidrome.Track{{ID: "s1"}}
+	a.st.searchResults = []navidrome.Track{
+		{ID: "s1"},
+	}
 	a.mu.Unlock()
 
 	a.runSearch("   ")
@@ -233,7 +239,9 @@ func TestSearchEmptyQueryClearsResultsWithoutRequest(t *testing.T) {
 func TestSearchEditInvalidatesOldResultsImmediately(t *testing.T) {
 	a, s := newSearchApp(t)
 	a.mu.Lock()
-	a.st.searchResults = []navidrome.Track{{ID: "old"}}
+	a.st.searchResults = []navidrome.Track{
+		{ID: "old"},
+	}
 	a.st.searchErr = "boom"
 	a.mu.Unlock()
 
@@ -288,7 +296,9 @@ func TestSearchStaleResultKeepsNewerLoading(t *testing.T) {
 	assert.Nil(t, res, "stale query's results survived the edit")
 
 	// The stale handler's release must not resurrect anything either.
-	gate1 <- []navidrome.Track{{ID: "old"}}
+	gate1 <- []navidrome.Track{
+		{ID: "old"},
+	}
 	time.Sleep(20 * time.Millisecond)
 	a.mu.Lock()
 	loading, res = a.st.searchLoading, a.st.searchResults
@@ -304,7 +314,9 @@ func TestSearchStaleResultKeepsNewerLoading(t *testing.T) {
 			return s.searchRequests.Load() == 2
 		},
 	)
-	gate2 <- []navidrome.Track{{ID: "new"}}
+	gate2 <- []navidrome.Track{
+		{ID: "new"},
+	}
 	waitFor(
 		t,
 		"second query answered",
@@ -340,7 +352,9 @@ func TestSearchCloseCancelsPendingTimerAndInFlight(t *testing.T) {
 
 	time.Sleep(60 * time.Millisecond) // well past the debounce
 	assert.EqualValues(t, 1, s.searchRequests.Load(), "search requests (close cancelled both)")
-	gate <- []navidrome.Track{{ID: "late"}}
+	gate <- []navidrome.Track{
+		{ID: "late"},
+	}
 	time.Sleep(20 * time.Millisecond)
 	assert.Nil(t, searchResultsStored(a), "results must be gone after close")
 	assert.False(t, stateOf(a, func(st *state) bool { return st.searchLoading }), "search stuck loading after close")
@@ -409,7 +423,9 @@ func TestSearchReopenSearchesRetainedQuery(t *testing.T) {
 func TestSearchPlayRejectsPreviousSessionSnapshot(t *testing.T) {
 	a, _ := newSearchApp(t)
 	a.mu.Lock()
-	a.st.searchResults = []navidrome.Track{{ID: "old-session", Title: "Old"}}
+	a.st.searchResults = []navidrome.Track{
+		{ID: "old-session", Title: "Old"},
+	}
 	a.mu.Unlock()
 	a.snapshotState()
 	a.mu.Lock()
@@ -438,11 +454,15 @@ func TestSearchActionsUseDisplayedSnapshot(t *testing.T) {
 	// different results into the live state. The action must act on what
 	// was displayed, not on the async-mutated index.
 	a.mu.Lock()
-	a.st.searchResults = []navidrome.Track{{ID: "shown", Title: "Shown"}}
+	a.st.searchResults = []navidrome.Track{
+		{ID: "shown", Title: "Shown"},
+	}
 	a.mu.Unlock()
 	a.snapshotState()
 	a.mu.Lock()
-	a.st.searchResults = []navidrome.Track{{ID: "newer", Title: "Newer"}}
+	a.st.searchResults = []navidrome.Track{
+		{ID: "newer", Title: "Newer"},
+	}
 	a.mu.Unlock()
 
 	type hand struct {
@@ -477,7 +497,9 @@ func TestSearchActionsUseDisplayedSnapshot(t *testing.T) {
 
 	// The queue action follows the same snapshot discipline.
 	a.mu.Lock()
-	a.st.searchResults = []navidrome.Track{{ID: "shown2"}}
+	a.st.searchResults = []navidrome.Track{
+		{ID: "shown2"},
+	}
 	a.mu.Unlock()
 	a.snapshotState()
 	pnHands := make(chan []player.Track, 1)
@@ -505,7 +527,9 @@ func TestSearchActionsUseDisplayedSnapshot(t *testing.T) {
 	// A snapshot from before a reconnect carries a stale generation: the
 	// append is dropped rather than resolved against the new session.
 	a.mu.Lock()
-	a.st.searchResults = []navidrome.Track{{ID: "stale"}}
+	a.st.searchResults = []navidrome.Track{
+		{ID: "stale"},
+	}
 	a.mu.Unlock()
 	a.snapshotState()
 	a.mu.Lock()
@@ -653,7 +677,12 @@ func TestQueueTracksNextSerializesAndIndexes(t *testing.T) {
 	// Three rapid queue clicks from the table: all three append, in click
 	// order, through the pump.
 	for i := range 3 {
-		a.queueTracksNext([]navidrome.Track{{ID: fmt.Sprintf("t%d", i), Title: fmt.Sprintf("T%d", i)}}, 1)
+		a.queueTracksNext(
+			[]navidrome.Track{
+				{ID: fmt.Sprintf("t%d", i), Title: fmt.Sprintf("T%d", i)},
+			},
+			1,
+		)
 	}
 	waitFor(
 		t,
@@ -692,7 +721,9 @@ func TestQueueTracksNextGuards(t *testing.T) {
 		return nil
 	}
 
-	tracks := []navidrome.Track{{ID: "t1", Title: "One"}}
+	tracks := []navidrome.Track{
+		{ID: "t1", Title: "One"},
+	}
 
 	// Stale generation (the tracks were read under an older session).
 	a.queueTracksNext(tracks, 2)
@@ -729,7 +760,9 @@ func TestQueueTracksNextGuards(t *testing.T) {
 func TestSearchOverlayOpenClose(t *testing.T) {
 	a := newTestApp(t, config.Config{})
 	a.mu.Lock()
-	a.st.searchResults = []navidrome.Track{{ID: "s1"}}
+	a.st.searchResults = []navidrome.Track{
+		{ID: "s1"},
+	}
 	a.st.searchErr = "boom"
 	a.mu.Unlock()
 
@@ -797,10 +830,22 @@ func TestSearchResultSub(t *testing.T) {
 		tr   navidrome.Track
 		want string
 	}{
-		{navidrome.Track{Artist: "A", Album: "B", Duration: 200}, "A — B — 3:20"},
-		{navidrome.Track{Artist: "A"}, "A"},
-		{navidrome.Track{Duration: 61}, "1:01"},
-		{navidrome.Track{}, ""},
+		{
+			navidrome.Track{Artist: "A", Album: "B", Duration: 200},
+			"A — B — 3:20",
+		},
+		{
+			navidrome.Track{Artist: "A"},
+			"A",
+		},
+		{
+			navidrome.Track{Duration: 61},
+			"1:01",
+		},
+		{
+			navidrome.Track{},
+			"",
+		},
 	}
 	for i, c := range cases {
 		assert.Equal(t, c.want, searchResultSub(c.tr), "case %d", i)

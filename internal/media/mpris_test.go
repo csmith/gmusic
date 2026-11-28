@@ -105,7 +105,14 @@ func TestSetRatingCallsController(t *testing.T) {
 	r := &ratingIface{svc: New("gmusic", ctrl, testLogger())}
 	assert.Nil(t, r.SetRating(trackObjectPath("tr-1"), 4))
 	assert.Nil(t, r.SetRating(trackObjectPath("tr-1"), 0))
-	assert.Equal(t, []rated{{"tr-1", 4}, {"tr-1", 0}}, ctrl.rated)
+	assert.Equal(
+		t,
+		[]rated{
+			{"tr-1", 4},
+			{"tr-1", 0},
+		},
+		ctrl.rated,
+	)
 }
 
 func TestSetRatingErrors(t *testing.T) {

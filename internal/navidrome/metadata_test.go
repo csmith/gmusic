@@ -22,7 +22,8 @@ func TestPlaylistTrackMetadata(t *testing.T) {
 					map[string]any{
 						"status": "ok",
 						"playlist": map[string]any{
-							"id": "pl-1", "name": "Favourites",
+							"id":   "pl-1",
+							"name": "Favourites",
 							"entry": []map[string]any{
 								{
 									// Rated and loved by the current user; other

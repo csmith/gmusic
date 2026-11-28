@@ -215,7 +215,11 @@ func TestSpaceInTheBrowserTogglesPlaybackOverAFocusedButton(t *testing.T) {
 func TestSpaceActivatesTheFocusedOverlayButton(t *testing.T) {
 	h := newOverlayHarness(t)
 	h.key("K", key.ModCtrl)
-	h.a.update(func(s *state) { s.searchResults = []navidrome.Track{{ID: "r1"}} })
+	h.a.update(func(s *state) {
+		s.searchResults = []navidrome.Track{
+			{ID: "r1"},
+		}
+	})
 	h.frame()
 	h.frame()
 	h.tab(false)

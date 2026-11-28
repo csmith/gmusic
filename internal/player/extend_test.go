@@ -62,7 +62,9 @@ func TestExtendDuringRunMayReplaceResumeCursor(t *testing.T) {
 	require.NoError(t, env.p.Next(ctx))
 	waitFor(t, env.p, "temp playing", func(s State) bool { return s.PlayNextActive && s.Playing && !s.Loading })
 
-	replacement := []Track{{ID: "r0", URL: "http://media.invalid/r0.mp3"}}
+	replacement := []Track{
+		{ID: "r0", URL: "http://media.invalid/r0.mp3"},
+	}
 	require.NoError(t, env.p.Extend(ctx, 1, replacement))
 	st := env.p.Snapshot()
 	assert.Equal(t, []string{"t0", "r0"}, trackIDs(st.Queue))
@@ -99,7 +101,9 @@ func TestExtendRestartsPlayerAfterRunDrainedQueue(t *testing.T) {
 	env.mpv.EndFile("eof")
 	waitFor(t, env.p, "ran out", func(s State) bool { return !s.PlayNextActive && !s.Playing && !s.Loading })
 
-	require.NoError(t, env.p.Extend(ctx, 1, []Track{{ID: "r0", URL: "http://media.invalid/r0.mp3"}}))
+	require.NoError(t, env.p.Extend(ctx, 1, []Track{
+		{ID: "r0", URL: "http://media.invalid/r0.mp3"},
+	}))
 	waitFor(t, env.p, "playing again", func(s State) bool { return s.Playing && !s.Loading })
 	assertCurrent(t, env.p.Snapshot(), "r0", false)
 }

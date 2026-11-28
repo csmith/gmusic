@@ -1217,7 +1217,10 @@ func (p *Player) handleIPC(b []byte) {
 		// inside this dispatch, and it is guarded by the load sequence so a
 		// replacement load landing meanwhile drops it.
 		if seek >= 0 {
-			p.deferred = append(p.deferred, event{kind: evCueSeek, cue: cueSeek{pos: seek, loadSeq: p.loadSeq}})
+			p.deferred = append(p.deferred, event{
+				kind: evCueSeek,
+				cue:  cueSeek{pos: seek, loadSeq: p.loadSeq},
+			})
 		}
 	case "idle":
 		// Note: loadPending is deliberately not cleared here. It is only set
@@ -1256,7 +1259,10 @@ func (p *Player) handleIPC(b []byte) {
 				p.curCached = ""
 				p.deferred = append(
 					p.deferred,
-					event{kind: evRetry, retry: streamRetry{track: p.curTrack, loadSeq: p.loadSeq}},
+					event{
+						kind:  evRetry,
+						retry: streamRetry{track: p.curTrack, loadSeq: p.loadSeq},
+					},
 				)
 				break
 			}
@@ -1816,7 +1822,10 @@ func (p *Player) startPrefetch() {
 			for _, j := range jobs {
 				err := p.dl.fetch(ctx, j.url, j.key)
 				select {
-				case p.events <- event{kind: evPrefetch, pref: prefetchResult{gen: gen, key: j.key, err: err}}:
+				case p.events <- event{
+					kind: evPrefetch,
+					pref: prefetchResult{gen: gen, key: j.key, err: err},
+				}:
 				case <-p.closedCtx.Done():
 					return
 				}

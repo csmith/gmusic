@@ -41,7 +41,9 @@ func newScrobbleApp(t *testing.T) (*App, *fakeServer, *scrobbleClock) {
 	t.Helper()
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
 		map[string][]navidrome.Track{
 			"a": {
 				{ID: "t1", Title: "One", Duration: 300, CoverArt: "cv-1"},
@@ -196,7 +198,14 @@ func TestScrobbleNowPlayingOnStartThenSubmissionOnce(t *testing.T) {
 	assert.EqualValues(t, 1, s.npRequests.Load(), "now-playing after continued listening")
 
 	log := s.scrobbleLog()
-	assert.Equal(t, []scrobbleRec{{id: "t1"}, {id: "t1", submission: true}}, log)
+	assert.Equal(
+		t,
+		[]scrobbleRec{
+			{id: "t1"},
+			{id: "t1", submission: true},
+		},
+		log,
+	)
 }
 
 func TestScrobblePauseResumeIsOnePlay(t *testing.T) {
@@ -424,7 +433,9 @@ func TestScrobbleEligibilityRules(t *testing.T) {
 	a, s, clk := newScrobbleApp(t)
 
 	// A track of exactly 30 s is not eligible, but its start is announced.
-	thirty := []player.Track{{ID: "t30", Title: "Short", Duration: 30}}
+	thirty := []player.Track{
+		{ID: "t30", Title: "Short", Duration: 30},
+	}
 	a.scrobbleTick(player.State{Queue: thirty, Index: 0, Playing: true, Position: 1, Duration: 30, PlaySeq: 1})
 	waitFor(t, "now-playing for a 30 s track", func() bool { return s.npRequests.Load() == 1 })
 	for pos := 2.0; pos <= 29; pos++ {
@@ -434,7 +445,9 @@ func TestScrobbleEligibilityRules(t *testing.T) {
 	assert.Zero(t, s.subRequests.Load(), "30-second track was submitted")
 
 	// A 31 s track: threshold 15.5 s of listening.
-	short := []player.Track{{ID: "t31", Title: "Edge", Duration: 31}}
+	short := []player.Track{
+		{ID: "t31", Title: "Edge", Duration: 31},
+	}
 	a.scrobbleTick(player.State{Queue: short, Index: 0, Playing: true, Position: 1, Duration: 31, PlaySeq: 2})
 	waitFor(t, "now-playing for the 31 s track", func() bool { return s.npRequests.Load() == 2 })
 	for pos := 2.0; pos <= 16; pos++ {
@@ -454,7 +467,9 @@ func TestScrobbleEligibilityRules(t *testing.T) {
 	// Unknown duration anywhere: listening accumulates but nothing
 	// submits. The player-reported duration (31) is what made the
 	// previous play eligible; here neither source knows better.
-	mystery := []player.Track{{ID: "tm", Title: "Mystery"}}
+	mystery := []player.Track{
+		{ID: "tm", Title: "Mystery"},
+	}
 	a.scrobbleTick(player.State{Queue: mystery, Index: 0, Playing: true, Position: 1, PlaySeq: 3})
 	waitFor(
 		t,
@@ -652,9 +667,11 @@ func TestScrobbleCoversPlayNextTempTracks(t *testing.T) {
 
 	ps := func(pos float64) player.State {
 		return player.State{
-			Queue:          scrobbleQueue(),
-			Index:          0, // the source cursor, parked during the run
-			PlayNext:       []player.Track{{ID: "x1", Title: "Temp", Duration: 300}},
+			Queue: scrobbleQueue(),
+			Index: 0, // the source cursor, parked during the run
+			PlayNext: []player.Track{
+				{ID: "x1", Title: "Temp", Duration: 300},
+			},
 			PlayNextPos:    0,
 			PlayNextActive: true,
 			Playing:        true,
@@ -669,7 +686,14 @@ func TestScrobbleCoversPlayNextTempTracks(t *testing.T) {
 	a.scrobbleTick(ps(1))
 	waitFor(t, "now-playing for the temp track", func() bool { return s.npRequests.Load() == 1 })
 	log := s.scrobbleLog()
-	require.Equal(t, []scrobbleRec{{id: "x1"}}, log, "want [now-playing x1]")
+	require.Equal(
+		t,
+		[]scrobbleRec{
+			{id: "x1"},
+		},
+		log,
+		"want [now-playing x1]",
+	)
 
 	// Listening credit accumulates across the temp track's snapshots.
 	for i := 2; listenedOf(a) < 150; i++ {

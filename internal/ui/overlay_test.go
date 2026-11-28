@@ -255,7 +255,11 @@ func TestOnlyOneOverlayAtATime(t *testing.T) {
 	for _, chord := range []struct {
 		name key.Name
 		mod  key.Modifiers
-	}{{"K", key.ModCtrl}, {"F", key.ModCtrl}, {"/", 0}} {
+	}{
+		{"K", key.ModCtrl},
+		{"F", key.ModCtrl},
+		{"/", 0},
+	} {
 		h.key(chord.name, chord.mod)
 		assert.False(t, h.a.searchOpen, "%s opened search over the mix config", chord.name)
 		assert.True(t, h.a.mixConfigOpen)
@@ -471,7 +475,11 @@ func TestOverlaysSurviveTinyWindows(t *testing.T) {
 			func(t *testing.T) {
 				h := newOverlayHarness(t)
 				kind.open(h)
-				for _, sz := range []image.Point{{X: 700, Y: 300}, {X: 300, Y: 160}, {X: 40, Y: 40}} {
+				for _, sz := range []image.Point{
+					{X: 700, Y: 300},
+					{X: 300, Y: 160},
+					{X: 40, Y: 40},
+				} {
 					assert.Equal(t, sz, frameApp(h.a, sz.X, sz.Y).Size)
 				}
 			},
@@ -488,7 +496,9 @@ func (h *overlayHarness) tab(back bool) {
 		mod, dir = key.ModShift, key.FocusBackward
 	}
 	h.r.WakeupTime() // a redraw the window would already have made
-	h.r.Queue(input.SystemEvent{Event: key.Event{Name: key.NameTab, Modifiers: mod, State: key.Press}})
+	h.r.Queue(input.SystemEvent{
+		Event: key.Event{Name: key.NameTab, Modifiers: mod, State: key.Press},
+	})
 	if _, handled := h.r.WakeupTime(); !handled {
 		h.r.MoveFocus(dir)
 	}
@@ -508,7 +518,12 @@ func TestTabStaysInTheSearchPanel(t *testing.T) {
 	for _, back := range []bool{false, true} {
 		h := newOverlayHarness(t)
 		h.key("K", key.ModCtrl)
-		h.a.update(func(s *state) { s.searchResults = []navidrome.Track{{ID: "r1"}, {ID: "r2"}} })
+		h.a.update(func(s *state) {
+			s.searchResults = []navidrome.Track{
+				{ID: "r1"},
+				{ID: "r2"},
+			}
+		})
 		h.frame()
 		h.frame()
 		stops := []event.Tag{

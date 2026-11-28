@@ -266,7 +266,9 @@ func TestRestartPastQueueEnd(t *testing.T) {
 			ranOut(t, env)
 			require.NoError(
 				t,
-				env.p.PlayNext(context.Background(), []Track{{ID: "y0", URL: "http://media.invalid/y0.mp3"}}),
+				env.p.PlayNext(context.Background(), []Track{
+					{ID: "y0", URL: "http://media.invalid/y0.mp3"},
+				}),
 			)
 
 			st := restartPlaying(t, env)

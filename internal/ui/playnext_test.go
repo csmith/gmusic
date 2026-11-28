@@ -64,16 +64,34 @@ func TestQueueNextRejectedAfterInterveningPlay(t *testing.T) {
 	}
 
 	// Click 1: its append is picked up and parks inside the handover.
-	a.queueTracksNext([]navidrome.Track{{ID: "t1"}}, 1)
+	a.queueTracksNext(
+		[]navidrome.Track{
+			{ID: "t1"},
+		},
+		1,
+	)
 	<-entered
 
 	// Click 2: queued while the pump is busy, so it carries the play
 	// handover counter from before the play below.
-	a.queueTracksNext([]navidrome.Track{{ID: "t2"}}, 1)
+	a.queueTracksNext(
+		[]navidrome.Track{
+			{ID: "t2"},
+		},
+		1,
+	)
 
 	// The user presses Play: the play handover counter moves before
 	// anything reaches the player.
-	a.playTracks([]navidrome.Track{{ID: "p1"}}, "pl1", 0, 0, 1)
+	a.playTracks(
+		[]navidrome.Track{
+			{ID: "p1"},
+		},
+		"pl1",
+		0,
+		0,
+		1,
+	)
 
 	// Release the parked append. The play handover must wait for it
 	// (serialization), install the new programme — replacing the run the
@@ -130,7 +148,12 @@ func TestQueueNextEstablishesEmptyProgrammeOwnership(t *testing.T) {
 	// No queue has ever been handed over: playGen is still zero. The
 	// queued-only run is still a programme the live session resolved, so
 	// ownership must be established for scrobbling, art and edits.
-	a.queueTracksNext([]navidrome.Track{{ID: "t1", Title: "One"}}, 1)
+	a.queueTracksNext(
+		[]navidrome.Track{
+			{ID: "t1", Title: "One"},
+		},
+		1,
+	)
 	<-done // the handover seam only runs after ownership was committed
 
 	a.mu.Lock()
@@ -153,7 +176,13 @@ func TestQueueNextPreservesOriginBeforeWatcherCatchesUp(t *testing.T) {
 		called = true
 		return nil
 	}
-	a.applyPlayNext(pnAppend{tracks: []player.Track{{ID: "next"}}, gen: a.st.gen, playSeq: a.playSeq})
+	a.applyPlayNext(pnAppend{
+		tracks: []player.Track{
+			{ID: "next"},
+		},
+		gen:     a.st.gen,
+		playSeq: a.playSeq,
+	})
 	require.True(t, called, "append not handed over")
 	require.Equal(t, "source-playlist", a.st.playPlaylist, "source origin must survive a lagging watcher")
 }
@@ -167,7 +196,12 @@ func TestQueueNextRejectsUnownedProgramme(t *testing.T) {
 	// extend a programme the live session does not own.
 	a.mu.Lock()
 	a.st.gen = 2
-	a.st.ps = player.State{Queue: []player.Track{{ID: "old", Title: "Old"}}, Playing: true}
+	a.st.ps = player.State{
+		Queue: []player.Track{
+			{ID: "old", Title: "Old"},
+		},
+		Playing: true,
+	}
 	a.mu.Unlock()
 
 	var calls atomic.Int32
@@ -178,7 +212,13 @@ func TestQueueNextRejectsUnownedProgramme(t *testing.T) {
 	a.mu.Lock()
 	seq := a.playSeq
 	a.mu.Unlock()
-	a.applyPlayNext(pnAppend{tracks: []player.Track{{ID: "new"}}, gen: 2, playSeq: seq})
+	a.applyPlayNext(pnAppend{
+		tracks: []player.Track{
+			{ID: "new"},
+		},
+		gen:     2,
+		playSeq: seq,
+	})
 
 	time.Sleep(30 * time.Millisecond)
 	require.Zero(t, calls.Load(), "append landed on a programme the live session does not own")
@@ -198,7 +238,13 @@ func TestApplyPlayNextRejectsAfterPlayHandover(t *testing.T) {
 		calls.Add(1)
 		return nil
 	}
-	a.applyPlayNext(pnAppend{tracks: []player.Track{{ID: "late"}}, gen: 1, playSeq: 6})
+	a.applyPlayNext(pnAppend{
+		tracks: []player.Track{
+			{ID: "late"},
+		},
+		gen:     1,
+		playSeq: 6,
+	})
 	time.Sleep(30 * time.Millisecond)
 	require.Zero(t, calls.Load(), "stale append reached the player after an intervening play")
 }
@@ -212,7 +258,13 @@ func TestApplyPlayNextStopsAtShutdown(t *testing.T) {
 		return nil
 	}
 	a.cancel() // shutdown
-	a.applyPlayNext(pnAppend{tracks: []player.Track{{ID: "t1"}}, gen: 1, playSeq: 0})
+	a.applyPlayNext(pnAppend{
+		tracks: []player.Track{
+			{ID: "t1"},
+		},
+		gen:     1,
+		playSeq: 0,
+	})
 	time.Sleep(30 * time.Millisecond)
 	require.Zero(t, calls.Load(), "append reached the player after shutdown")
 }
@@ -225,7 +277,9 @@ func TestQueueNextPreservesKnownMetadata(t *testing.T) {
 	// result is an older snapshot and must not overwrite it. Unknown t2
 	// must still be indexed.
 	a.mu.Lock()
-	a.metaByID = map[string]navidrome.Track{"t1": {ID: "t1", Title: "One", Rating: 4}}
+	a.metaByID = map[string]navidrome.Track{
+		"t1": {ID: "t1", Title: "One", Rating: 4},
+	}
 	a.mu.Unlock()
 
 	done := make(chan struct{})

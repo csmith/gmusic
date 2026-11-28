@@ -155,8 +155,14 @@ func TestSaveFailureSurfacesInUI(t *testing.T) {
 
 	s := startFakeServer(t)
 	s.setLibrary(
-		[]navidrome.Playlist{{ID: "a", Name: "Alpha"}},
-		map[string][]navidrome.Track{"a": {{ID: "t1", Title: "One"}}},
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
+		map[string][]navidrome.Track{
+			"a": {
+				{ID: "t1", Title: "One"},
+			},
+		},
 	)
 
 	a := newTestAppAt(t, config.Config{Volume: 10}, store)

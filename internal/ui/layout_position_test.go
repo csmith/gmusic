@@ -293,12 +293,19 @@ func TestSidebarDegradesGracefullyAtSmallHeights(t *testing.T) {
 	}
 
 	// Full frames at small sizes fill the window exactly, queue present…
-	for _, sz := range []image.Point{{X: 700, Y: 500}, {X: 700, Y: 300}, {X: 700, Y: 160}} {
+	for _, sz := range []image.Point{
+		{X: 700, Y: 500},
+		{X: 700, Y: 300},
+		{X: 700, Y: 160},
+	} {
 		assert.Equal(t, sz, frameApp(a, sz.X, sz.Y).Size, "frame with queue at %v", sz)
 	}
 	// …and idle.
 	queuePendingRun(a, 0)
-	for _, sz := range []image.Point{{X: 700, Y: 300}, {X: 700, Y: 160}} {
+	for _, sz := range []image.Point{
+		{X: 700, Y: 300},
+		{X: 700, Y: 160},
+	} {
 		assert.Equal(t, sz, frameApp(a, sz.X, sz.Y).Size, "frame without queue at %v", sz)
 	}
 }

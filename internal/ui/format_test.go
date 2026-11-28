@@ -67,14 +67,22 @@ func TestTrackPositionTag(t *testing.T) {
 }
 
 func TestSumDurations(t *testing.T) {
-	tracks := []navidrome.Track{{Duration: 10}, {Duration: 65}, {}}
+	tracks := []navidrome.Track{
+		{Duration: 10},
+		{Duration: 65},
+		{},
+	}
 	assert.Equal(t, 75, sumDurations(tracks), "sumDurations")
 	assert.Equal(t, 0, sumDurations(nil), "sumDurations(nil)")
 }
 
 func TestClamp01(t *testing.T) {
 	cases := []struct{ in, want float64 }{
-		{-1, 0}, {0, 0}, {0.5, 0.5}, {1, 1}, {1.5, 1},
+		{-1, 0},
+		{0, 0},
+		{0.5, 0.5},
+		{1, 1},
+		{1.5, 1},
 	}
 	for _, c := range cases {
 		assert.InDelta(t, c.want, clamp01(c.in), 1e-9, "clamp01(%v)", c.in)
@@ -102,7 +110,11 @@ func TestVolumePercent(t *testing.T) {
 		in   float64
 		want int
 	}{
-		{0, 0}, {69.5, 70}, {100, 100}, {-3, 0}, {142, 100},
+		{0, 0},
+		{69.5, 70},
+		{100, 100},
+		{-3, 0},
+		{142, 100},
 	}
 	for _, c := range cases {
 		assert.Equal(t, c.want, volumePercent(c.in), "volumePercent(%v)", c.in)
@@ -128,7 +140,10 @@ func TestValidateConnectInput(t *testing.T) {
 
 func TestRedactURLs(t *testing.T) {
 	cases := []struct{ in, want string }{
-		{"no urls here", "no urls here"},
+		{
+			"no urls here",
+			"no urls here",
+		},
 		{
 			"open failed: https://host/rest/stream?id=1&t=secret&s=salt busy",
 			"open failed: <url> busy",
@@ -137,13 +152,22 @@ func TestRedactURLs(t *testing.T) {
 			"two: http://a.b/c?x=1 and https://d.e/f",
 			"two: <url> and <url>",
 		},
-		{"trailing https://host/token-at-end", "trailing <url>"},
+		{
+			"trailing https://host/token-at-end",
+			"trailing <url>",
+		},
 		{
 			"quoted \"https://h/x?y=z\" end",
 			"quoted \"<url>\" end",
 		},
-		{"http without url", "http without url"},
-		{"https only word", "https only word"},
+		{
+			"http without url",
+			"http without url",
+		},
+		{
+			"https only word",
+			"https only word",
+		},
 	}
 	for _, c := range cases {
 		assert.Equal(t, c.want, redactURLs(c.in), "redactURLs(%q)", c.in)
@@ -167,7 +191,10 @@ func TestFriendlyPlayerError(t *testing.T) {
 func TestNowPlayingText(t *testing.T) {
 	empty := player.State{}
 	assert.Equal(t, "Nothing playing", nowPlayingText(empty), "nowPlayingText(empty)")
-	q := []player.Track{{Title: "Song", Artist: "Duo"}, {Title: "Next", Artist: ""}}
+	q := []player.Track{
+		{Title: "Song", Artist: "Duo"},
+		{Title: "Next", Artist: ""},
+	}
 	assert.Equal(t, "Song — Duo", nowPlayingText(player.State{Queue: q, Index: 0, Playing: true}), "nowPlayingText")
 	assert.Equal(t, "Next", nowPlayingText(player.State{Queue: q, Index: 1, Paused: true}), "nowPlayingText(no artist)")
 	// Out-of-range and idle states show nothing rather than a track.
@@ -183,7 +210,14 @@ func TestNowPlayingText(t *testing.T) {
 }
 
 func TestNowPlayingID(t *testing.T) {
-	ps := player.State{Queue: []player.Track{{ID: "a"}, {ID: "b"}}, Index: 1, Playing: true}
+	ps := player.State{
+		Queue: []player.Track{
+			{ID: "a"},
+			{ID: "b"},
+		},
+		Index:   1,
+		Playing: true,
+	}
 	assert.Equal(t, "b", nowPlayingID(ps), "nowPlayingID")
 	ps.Index = -1
 	assert.Empty(t, nowPlayingID(ps), "nowPlayingID(index -1)")
@@ -198,11 +232,26 @@ func TestProgressRatio(t *testing.T) {
 		ps   player.State
 		want float32
 	}{
-		{player.State{}, 0},
-		{player.State{Duration: 0, Position: 10}, 0},
-		{player.State{Duration: 100, Position: 25}, 0.25},
-		{player.State{Duration: 100, Position: 130}, 1}, // buffered past end
-		{player.State{Duration: 100, Position: -5}, 0},
+		{
+			player.State{},
+			0,
+		},
+		{
+			player.State{Duration: 0, Position: 10},
+			0,
+		},
+		{
+			player.State{Duration: 100, Position: 25},
+			0.25,
+		},
+		{
+			player.State{Duration: 100, Position: 130},
+			1,
+		}, // buffered past end
+		{
+			player.State{Duration: 100, Position: -5},
+			0,
+		},
 	}
 	for i, c := range cases {
 		assert.InDelta(t, c.want, progressRatio(c.ps), 1e-6, "case %d: progressRatio", i)
@@ -212,7 +261,11 @@ func TestProgressRatio(t *testing.T) {
 func TestTransportErrPrecedence(t *testing.T) {
 	s := snapshot{}
 	assert.Empty(t, s.transportErr(), "transportErr(empty)")
-	s = snapshot{playerErr: "mpv missing", opErr: "play: boom", ps: player.State{Error: "player err"}}
+	s = snapshot{
+		playerErr: "mpv missing",
+		opErr:     "play: boom",
+		ps:        player.State{Error: "player err"},
+	}
 	assert.Equal(t, "play: boom", s.transportErr(), "transportErr precedence")
 	s.opErr = ""
 	assert.Equal(t, "mpv missing", s.transportErr(), "transportErr fallback")
@@ -238,9 +291,13 @@ func TestNowPlayingTempRun(t *testing.T) {
 	// While stopped, the parked entry keeps the transport bar and desktop
 	// surfaces showing the last track.
 	ps := player.State{
-		Queue:       []player.Track{{ID: "t1", Title: "One", Artist: "Duo"}},
-		Index:       0,
-		PlayNext:    []player.Track{{ID: "x1", Title: "Temp", Artist: "Guest"}},
+		Queue: []player.Track{
+			{ID: "t1", Title: "One", Artist: "Duo"},
+		},
+		Index: 0,
+		PlayNext: []player.Track{
+			{ID: "x1", Title: "Temp", Artist: "Guest"},
+		},
 		PlayNextPos: 0,
 		Playing:     true,
 	}
@@ -287,6 +344,22 @@ func TestTrackLine(t *testing.T) {
 
 func TestHasProgramme(t *testing.T) {
 	assert.False(t, hasProgramme(player.State{}), "empty state has no programme")
-	assert.True(t, hasProgramme(player.State{Queue: []player.Track{{}}}), "queue is a programme")
-	assert.True(t, hasProgramme(player.State{PlayNext: []player.Track{{}}}), "an armed play-next run is a programme")
+	assert.True(
+		t,
+		hasProgramme(player.State{
+			Queue: []player.Track{
+				{},
+			},
+		}),
+		"queue is a programme",
+	)
+	assert.True(
+		t,
+		hasProgramme(player.State{
+			PlayNext: []player.Track{
+				{},
+			},
+		}),
+		"an armed play-next run is a programme",
+	)
 }
