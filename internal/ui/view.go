@@ -1772,27 +1772,10 @@ const (
 	searchPanelHeightDp = 480
 )
 
-// layoutOverlay dims the browser and centers a panel over the whole window. A
-// clip area alone doesn't stop gio's hit testing, so the backdrop's click handler
-// is what keeps pointer events from the browser. It's the panel's sibling, not
-// its parent, as parents also receive their children's events.
+// layoutOverlay dims the browser and centers a panel over the whole window.
 func (a *App) layoutOverlay(gtx layout.Context, panel layout.Widget) layout.Dimensions {
-	// Dim the whole browser behind the panel.
-	defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-	paint.Fill(gtx.Ops, a.cols.overlay)
-	// Direction.Center centres a child within its *minimum* constraints,
-	// and a Stack's Stacked child gets its minimum zeroed — so without
-	// lifting Min the panel landed in the window's top-left corner. Lift
-	// it to the full window so the dialog centres over everything,
-	// transport bar included.
-	gtx.Constraints.Min = gtx.Constraints.Max
-	a.w.overlayBackdrop.Layout(
-		gtx,
-		func(gtx layout.Context) layout.Dimensions {
-			return layout.Dimensions{Size: gtx.Constraints.Max}
-		},
-	)
-	return layout.Center.Layout(gtx, panel)
+	a.w.overlay.Scrim = a.cols.overlay
+	return a.w.overlay.Layout(gtx, panel)
 }
 
 func (a *App) layoutSearchPanel(gtx layout.Context) layout.Dimensions {
@@ -1814,7 +1797,6 @@ func (a *App) layoutDialog(gtx layout.Context, widthDp, heightDp unit.Dp, body l
 		gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
-			event.Op(gtx.Ops, &a.w.overlayPanel)
 			paint.Fill(gtx.Ops, a.cols.surface)
 			return layout.UniformInset(unit.Dp(12)).Layout(gtx, body)
 		},

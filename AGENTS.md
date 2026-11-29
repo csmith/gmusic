@@ -213,11 +213,10 @@ binary, icon and desktop entry (`assets/`) are staged only by `package()`.
   (search results about to play or queue) merge into the metadata index
   without overwriting entries the session already knows
 - Overlays are modal, one at a time, and share `layoutOverlay`/`layoutDialog`:
-  Escape or a click on the dim backdrop closes them, as does the connection
-  form appearing (they don't return when it's dismissed). Gio's hit testing passes
-  through areas without a handler, so the backdrop's click handler and a tag on
-  the panel are what keep pointer events from the browser beneath; the panel is
-  the backdrop's sibling, as a parent also gets its children's events. While
+  Escape or a press on the dim backdrop closes them, as does the connection
+  form appearing (they don't return when it's dismissed). The backdrop and the
+  panel's placement over it are x's `gio.Modal`, which keeps presses and wheel
+  scrolls from the browser beneath. While
   one is up Tab cycles through the panel's own widgets and any focus outside
   them is dropped. Global shortcuts stand down while one is up, so Space
   activates the focused button there

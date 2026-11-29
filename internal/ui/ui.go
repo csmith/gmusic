@@ -205,10 +205,8 @@ type widgets struct {
 	// overlayStop is the open overlay's last focused Tab stop, so Tab carries
 	// on from it once scrolling has dropped focus.
 	overlayStop event.Tag
-	// The modal overlays' shared input areas: the dim backdrop, and a tag that
-	// stops pointer events on the panel from reaching whatever lies beneath it.
-	overlayBackdrop widget.Clickable
-	overlayPanel    struct{ _ byte }
+	// overlay places the open overlay's panel over a dimmed browser.
+	overlay xgio.Modal
 	// Keyboard focus bookkeeping; see focus.go. shownStops holds the browser
 	// Tab stops the last frame laid out enabled, browserStop the last one
 	// focused, and sidebarAt and tableAt where focus last sat in each list.
@@ -813,7 +811,7 @@ func (a *App) handleButtons(gtx layout.Context) {
 	for a.w.mixConfigBtn.Clicked(gtx) {
 		a.openMixConfig(gtx)
 	}
-	for a.w.overlayBackdrop.Clicked(gtx) {
+	if a.w.overlay.PressedOutside(gtx) {
 		a.closeOverlay()
 	}
 	for a.w.refreshBtn.Clicked(gtx) {
