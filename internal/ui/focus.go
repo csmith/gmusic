@@ -451,8 +451,7 @@ func (a *App) handleOverlayFocus(gtx layout.Context) {
 		gtx.Execute(key.FocusCmd{})
 		cur = slices.Index(stops, a.w.overlayStop)
 	}
-	cur = tabCycle(
-		gtx,
+	cur = tabCycle(gtx,
 		stops,
 		cur,
 		func(stop event.Tag) {

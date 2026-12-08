@@ -38,8 +38,7 @@ func (a *App) layoutRoot(gtx layout.Context) layout.Dimensions {
 	default:
 		return a.layoutBrowser(gtx)
 	}
-	return layout.Stack{Alignment: layout.NW}.Layout(
-		gtx,
+	return layout.Stack{Alignment: layout.NW}.Layout(gtx,
 		layout.Expanded(a.layoutBrowser),
 		layout.Stacked(
 			func(gtx layout.Context) layout.Dimensions {
@@ -52,16 +51,14 @@ func (a *App) layoutRoot(gtx layout.Context) layout.Dimensions {
 // layoutBrowser is the online main view: sidebar + track table over a
 // transport bar. An overlay stacks over it when open.
 func (a *App) layoutBrowser(gtx layout.Context) layout.Dimensions {
-	return layout.Flex{Axis: layout.Vertical}.Layout(
-		gtx,
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Flexed(1, a.layoutMain),
 		layout.Rigid(a.layoutTransport),
 	)
 }
 
 func (a *App) layoutMain(gtx layout.Context) layout.Dimensions {
-	return layout.Flex{Axis: layout.Horizontal}.Layout(
-		gtx,
+	return layout.Flex{Axis: layout.Horizontal}.Layout(gtx,
 		layout.Rigid(a.layoutSidebar),
 		layout.Flexed(
 			1,
@@ -86,8 +83,7 @@ func backgroundFill(gtx layout.Context, col color.NRGBA) layout.Dimensions {
 
 func (a *App) layoutForm(gtx layout.Context) layout.Dimensions {
 	gtx.Constraints.Min = gtx.Constraints.Max
-	return layout.Center.Layout(
-		gtx,
+	return layout.Center.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			w := gtx.Dp(400)
 			gtx.Constraints.Min.X = w
@@ -100,8 +96,7 @@ func (a *App) layoutForm(gtx layout.Context) layout.Dimensions {
 func (a *App) layoutFormBody(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
 	inset := layout.UniformInset(unit.Dp(4))
-	return layout.Flex{Axis: layout.Vertical}.Layout(
-		gtx,
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(
 			func(gtx layout.Context) layout.Dimensions {
 				t := material.H6(a.theme, "Connect to Navidrome")
@@ -150,8 +145,7 @@ func (a *App) layoutFormBody(gtx layout.Context) layout.Dimensions {
 		layout.Rigid(spacer(8)),
 		layout.Rigid(
 			func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Alignment: layout.Middle}.Layout(
-					gtx,
+				return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 					layout.Rigid(
 						func(gtx layout.Context) layout.Dimensions {
 							if s.connecting {
@@ -189,8 +183,7 @@ func (a *App) layoutFormBody(gtx layout.Context) layout.Dimensions {
 
 // labeledEditor is a caption, a bordered single-line editor, and some air.
 func (a *App) labeledEditor(gtx layout.Context, ed *widget.Editor, label, hint string) layout.Dimensions {
-	return layout.Flex{Axis: layout.Vertical}.Layout(
-		gtx,
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(
 			func(gtx layout.Context) layout.Dimensions {
 				t := material.Caption(a.theme, label)
@@ -213,29 +206,27 @@ func (a *App) borderedEditor(gtx layout.Context, ed *widget.Editor, hint string)
 		Color:        a.cols.divider,
 		Width:        unit.Dp(1),
 		CornerRadius: unit.Dp(4),
-	}.Layout(
-		gtx,
+	}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Background{}.Layout(
-				gtx,
-				func(gtx layout.Context) layout.Dimensions {
-					area := image.Rectangle{Max: gtx.Constraints.Min}
-					if gtx.Focused(ed) {
-						paint.FillShape(gtx.Ops, a.cols.selectedBg, clip.UniformRRect(area, gtx.Dp(4)).Op(gtx.Ops))
-					}
-					return layout.Dimensions{Size: area.Max}
-				},
-				func(gtx layout.Context) layout.Dimensions {
-					return layout.UniformInset(unit.Dp(8)).Layout(
-						gtx,
-						func(gtx layout.Context) layout.Dimensions {
-							e := material.Editor(a.theme, ed, hint)
-							e.Color = a.cols.primary
-							return e.Layout(gtx)
-						},
-					)
-				},
-			)
+			return layout.Background{}.
+				Layout(gtx,
+					func(gtx layout.Context) layout.Dimensions {
+						area := image.Rectangle{Max: gtx.Constraints.Min}
+						if gtx.Focused(ed) {
+							paint.FillShape(gtx.Ops, a.cols.selectedBg, clip.UniformRRect(area, gtx.Dp(4)).Op(gtx.Ops))
+						}
+						return layout.Dimensions{Size: area.Max}
+					},
+					func(gtx layout.Context) layout.Dimensions {
+						return layout.UniformInset(unit.Dp(8)).Layout(gtx,
+							func(gtx layout.Context) layout.Dimensions {
+								e := material.Editor(a.theme, ed, hint)
+								e.Color = a.cols.primary
+								return e.Layout(gtx)
+							},
+						)
+					},
+				)
 		},
 	)
 }
@@ -243,8 +234,7 @@ func (a *App) borderedEditor(gtx layout.Context, ed *widget.Editor, hint string)
 func (a *App) layoutSidebar(gtx layout.Context) layout.Dimensions {
 	w := gtx.Dp(sidebarWidthDp)
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-	return layout.Stack{Alignment: layout.NW}.Layout(
-		gtx,
+	return layout.Stack{Alignment: layout.NW}.Layout(gtx,
 		layout.Expanded(
 			func(gtx layout.Context) layout.Dimensions {
 				return backgroundFill(gtx, a.cols.surface)
@@ -323,8 +313,7 @@ func (a *App) layoutPlayNext(gtx layout.Context) layout.Dimensions {
 	if len(pending) == 0 {
 		return layout.Dimensions{}
 	}
-	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(2), Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(
-		gtx,
+	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(2), Left: unit.Dp(14), Right: unit.Dp(14)}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			n := min(len(pending), playNextShowLimit)
 			children := make([]layout.FlexChild, 0, n+2)
@@ -389,8 +378,7 @@ func (a *App) layoutNowPlayingArt(gtx layout.Context) layout.Dimensions {
 	if gtx.Constraints.Max.Y < gtx.Dp(12+artPlaceholderDp) {
 		return layout.Dimensions{}
 	}
-	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(
-		gtx,
+	return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(4), Left: unit.Dp(12), Right: unit.Dp(12)}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			side := min(gtx.Dp(artDisplayDp), gtx.Constraints.Max.Y)
 			// Direction.Center centres a child within its *minimum*
@@ -401,8 +389,7 @@ func (a *App) layoutNowPlayingArt(gtx layout.Context) layout.Dimensions {
 			// still reports the square-plus-inset footprint.
 			gtx.Constraints.Min.X = gtx.Constraints.Max.X
 			gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = side, side
-			return layout.Center.Layout(
-				gtx,
+			return layout.Center.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
 					return a.layoutArtSquare(gtx, side)
 				},
@@ -425,8 +412,7 @@ func (a *App) layoutArtSquare(gtx layout.Context, side int) layout.Dimensions {
 	}
 	// paintIcon reports only its glyph box, so centre it in the square
 	// explicitly.
-	return layout.Center.Layout(
-		gtx,
+	return layout.Center.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			return paintIcon(gtx, a.cols.divider, unit.Dp(artPlaceholderDp), iconDisc)
 		},
@@ -459,8 +445,7 @@ func (a *App) layoutSidebarError(gtx layout.Context) layout.Dimensions {
 	if a.snap.playlistsErr == "" {
 		return layout.Dimensions{}
 	}
-	return layout.UniformInset(unit.Dp(8)).Layout(
-		gtx,
+	return layout.UniformInset(unit.Dp(8)).Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			t := material.Caption(a.theme, a.snap.playlistsErr)
 			t.Color = a.cols.danger
@@ -471,11 +456,9 @@ func (a *App) layoutSidebarError(gtx layout.Context) layout.Dimensions {
 }
 
 func (a *App) layoutSidebarHeader(gtx layout.Context) layout.Dimensions {
-	return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(4), Left: unit.Dp(14), Right: unit.Dp(8)}.Layout(
-		gtx,
+	return layout.Inset{Top: unit.Dp(10), Bottom: unit.Dp(4), Left: unit.Dp(14), Right: unit.Dp(8)}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(
-				gtx,
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(
 					1,
 					func(gtx layout.Context) layout.Dimensions {
@@ -530,8 +513,7 @@ func (a *App) layoutPlaylistList(gtx layout.Context) layout.Dimensions {
 		if s.playlistsLoading {
 			return layout.Center.Layout(gtx, material.Loader(a.theme).Layout)
 		}
-		return layout.Center.Layout(
-			gtx,
+		return layout.Center.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				t := material.Caption(a.theme, "No playlists")
 				t.Color = a.cols.secondary
@@ -539,13 +521,11 @@ func (a *App) layoutPlaylistList(gtx layout.Context) layout.Dimensions {
 			},
 		)
 	}
-	return layoutWheelList(
-		gtx,
+	return layoutWheelList(gtx,
 		&a.w.plWheel,
 		&a.w.plList,
 		func(gtx layout.Context) layout.Dimensions {
-			return material.List(a.theme, &a.w.plList).Layout(
-				gtx,
+			return material.List(a.theme, &a.w.plList).Layout(gtx,
 				len(s.playlists),
 				func(gtx layout.Context, i int) layout.Dimensions {
 					return a.layoutPlaylistRow(gtx, i, s.playlists[i])
@@ -556,8 +536,7 @@ func (a *App) layoutPlaylistList(gtx layout.Context) layout.Dimensions {
 }
 
 func (a *App) layoutPlaylistRow(gtx layout.Context, i int, pl navidrome.Playlist) layout.Dimensions {
-	return a.layoutSidebarRow(
-		gtx,
+	return a.layoutSidebarRow(gtx,
 		&a.w.plRows[i],
 		a.snap.selected == i,
 		pl.Name,
@@ -597,20 +576,16 @@ func (a *App) layoutSidebarRow(
 	case cl.Hovered():
 		bg = a.cols.hoverBg
 	}
-	return cl.Layout(
-		gtx,
+	return cl.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			return a.fillRow(
-				gtx,
+			return a.fillRow(gtx,
 				bg,
 				gtx.Focused(cl),
 				func(gtx layout.Context) layout.Dimensions {
 					return layout.Inset{Top: unit.Dp(7), Bottom: unit.Dp(7), Left: unit.Dp(14), Right: unit.Dp(14)}.
-						Layout(
-							gtx,
+						Layout(gtx,
 							func(gtx layout.Context) layout.Dimensions {
-								return layout.Flex{Axis: layout.Vertical}.Layout(
-									gtx,
+								return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 									layout.Rigid(
 										func(gtx layout.Context) layout.Dimensions {
 											t := material.Body1(a.theme, title)
@@ -648,8 +623,7 @@ func (a *App) layoutMix(gtx layout.Context) layout.Dimensions {
 				1,
 				func(gtx layout.Context) layout.Dimensions {
 					a.markStop(gtx, &a.w.tableAt)
-					return layoutWheelList(
-						gtx,
+					return layoutWheelList(gtx,
 						&a.w.mixWheel,
 						&a.w.mixList,
 						func(gtx layout.Context) layout.Dimensions {
@@ -665,16 +639,13 @@ func (a *App) layoutMix(gtx layout.Context) layout.Dimensions {
 
 func (a *App) layoutMixHeader(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
-	return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(8), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(
-		gtx,
+	return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(8), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(
-				gtx,
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(
 					1,
 					func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(
-							gtx,
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(
 								func(gtx layout.Context) layout.Dimensions {
 									t := material.H6(a.theme, "Mix")
@@ -736,13 +707,11 @@ const (
 )
 
 func (a *App) layoutMixConfigPanel(gtx layout.Context) layout.Dimensions {
-	return a.layoutDialog(
-		gtx,
+	return a.layoutDialog(gtx,
 		mixConfigPanelWidthDp,
 		mixConfigPanelHeightDp,
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Axis: layout.Vertical}.Layout(
-				gtx,
+			return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 				layout.Rigid(
 					func(gtx layout.Context) layout.Dimensions {
 						t := material.H6(a.theme, "Mix weights")
@@ -754,8 +723,7 @@ func (a *App) layoutMixConfigPanel(gtx layout.Context) layout.Dimensions {
 					1,
 					func(gtx layout.Context) layout.Dimensions {
 						a.w.mixConfigView = gtx.Constraints.Max.Y
-						return material.List(a.theme, &a.w.mixConfigList).Layout(
-							gtx,
+						return material.List(a.theme, &a.w.mixConfigList).Layout(gtx,
 							1,
 							func(gtx layout.Context, _ int) layout.Dimensions {
 								return a.layoutMixSliders(gtx)
@@ -772,8 +740,7 @@ func (a *App) layoutMixSliders(gtx layout.Context) layout.Dimensions {
 	if gtx.Constraints.Max.X < gtx.Dp(2*mixColumnMinWidthDp+mixColumnGapDp) {
 		return a.layoutMixColumn(gtx, 0, len(mixSliders))
 	}
-	return layout.Flex{Spacing: layout.SpaceBetween}.Layout(
-		gtx,
+	return layout.Flex{Spacing: layout.SpaceBetween}.Layout(gtx,
 		layout.Flexed(
 			1,
 			func(gtx layout.Context) layout.Dimensions { return a.layoutMixColumn(gtx, 0, mixColumnBreak) },
@@ -829,8 +796,7 @@ func (a *App) mixGroupHeading(title string, first bool) layout.Widget {
 		top = 0
 	}
 	return func(gtx layout.Context) layout.Dimensions {
-		return layout.Inset{Top: top, Bottom: unit.Dp(4)}.Layout(
-			gtx,
+		return layout.Inset{Top: top, Bottom: unit.Dp(4)}.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				t := material.Body2(a.theme, title)
 				t.Color = a.cols.primary
@@ -842,8 +808,7 @@ func (a *App) mixGroupHeading(title string, first bool) layout.Widget {
 
 func (a *App) layoutMixSlider(gtx layout.Context, i int) layout.Dimensions {
 	s := mixSliders[i]
-	return layout.Flex{Alignment: layout.Middle}.Layout(
-		gtx,
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(
 			rigidWidth(
 				gtx.Dp(84),
@@ -897,16 +862,14 @@ func (a *App) layoutFocusableSlider(gtx layout.Context, f *widget.Float) layout.
 
 func (a *App) layoutTracks(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
-	return layout.Flex{Axis: layout.Vertical}.Layout(
-		gtx,
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(a.layoutTracksHeader),
 		layout.Rigid(
 			func(gtx layout.Context) layout.Dimensions {
 				if s.tracksErr == "" {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(16)}.Layout(
-					gtx,
+				return layout.Inset{Top: unit.Dp(4), Bottom: unit.Dp(4), Left: unit.Dp(16)}.Layout(gtx,
 					func(gtx layout.Context) layout.Dimensions {
 						t := material.Caption(a.theme, s.tracksErr)
 						t.Color = a.cols.danger
@@ -928,16 +891,13 @@ func (a *App) layoutTracksHeader(gtx layout.Context) layout.Dimensions {
 	if title == "" {
 		title = "gmusic"
 	}
-	return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(8), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(
-		gtx,
+	return layout.Inset{Top: unit.Dp(12), Bottom: unit.Dp(8), Left: unit.Dp(16), Right: unit.Dp(16)}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Flex{Alignment: layout.Middle}.Layout(
-				gtx,
+			return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 				layout.Flexed(
 					1,
 					func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Axis: layout.Vertical}.Layout(
-							gtx,
+						return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 							layout.Rigid(
 								func(gtx layout.Context) layout.Dimensions {
 									t := material.H6(a.theme, title)
@@ -1012,8 +972,7 @@ const rowEditTargetDp = 24
 // tableColumns lays out the columns shared by the header and rows, so the two
 // always align. cells holds exactly eight widgets in column order.
 func tableColumns(gtx layout.Context, cells ...layout.Widget) layout.Dimensions {
-	return layout.Flex{Alignment: layout.Middle}.Layout(
-		gtx,
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Flexed(0.37, cells[0]),
 		layout.Flexed(0.30, cells[1]),
 		layout.Flexed(0.30, cells[2]),
@@ -1034,8 +993,7 @@ func rigidWidth(w int, inner layout.Widget) layout.Widget {
 }
 
 func (a *App) layoutTableHeader(gtx layout.Context) layout.Dimensions {
-	return tableInset.Layout(
-		gtx,
+	return tableInset.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			return tableColumns(gtx, a.tableHeaderCells()...)
 		},
@@ -1051,16 +1009,14 @@ func (a *App) tableHeaderCells() []layout.Widget {
 		a.headerCell("Artist", text.Start),
 		a.headerCell("Album", text.Start),
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(
-				gtx,
+			return layout.Center.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
 					return paintIcon(gtx, a.cols.secondary, unit.Dp(11), iconHeart)
 				},
 			)
 		},
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(
-				gtx,
+			return layout.Center.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
 					return a.layoutStars(gtx, -1, a.cols.secondary)
 				},
@@ -1069,8 +1025,7 @@ func (a *App) tableHeaderCells() []layout.Widget {
 		a.headerCell("Plays", text.End),
 		a.headerCell("Time", text.End),
 		func(gtx layout.Context) layout.Dimensions {
-			return layout.Center.Layout(
-				gtx,
+			return layout.Center.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
 					return paintIcon(gtx, a.cols.secondary, unit.Dp(11), iconPlus)
 				},
@@ -1093,8 +1048,7 @@ func (a *App) headerCell(s string, align text.Alignment) layout.Widget {
 func (a *App) layoutTableRows(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
 	if len(s.tracks) == 0 {
-		return layout.Center.Layout(
-			gtx,
+		return layout.Center.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				if s.tracksLoading {
 					return material.Loader(a.theme).Layout(gtx)
@@ -1113,8 +1067,7 @@ func (a *App) layoutTableRows(gtx layout.Context) layout.Dimensions {
 		)
 	}
 	a.markStop(gtx, &a.w.tableAt)
-	return layoutWheelList(
-		gtx,
+	return layoutWheelList(gtx,
 		&a.w.tableWheel,
 		&a.w.trackList,
 		func(gtx layout.Context) layout.Dimensions {
@@ -1140,19 +1093,15 @@ func (a *App) layoutTrackRow(gtx layout.Context, i int) layout.Dimensions {
 	case cl.Hovered():
 		bg = a.cols.hoverBg
 	}
-	return cl.Layout(
-		gtx,
+	return cl.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
-			return a.fillRow(
-				gtx,
+			return a.fillRow(gtx,
 				bg,
 				gtx.Focused(cl),
 				func(gtx layout.Context) layout.Dimensions {
-					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(
-						gtx,
+					return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(6)}.Layout(gtx,
 						func(gtx layout.Context) layout.Dimensions {
-							return tableInset.Layout(
-								gtx,
+							return tableInset.Layout(gtx,
 								func(gtx layout.Context) layout.Dimensions {
 									return tableColumns(gtx, a.tableRowCells(i)...)
 								},
@@ -1207,8 +1156,7 @@ func (a *App) tableRowCells(i int) []layout.Widget {
 // temporary play-next run without disturbing the source queue.
 func (a *App) rowQueueCell(i int) layout.Widget {
 	return func(gtx layout.Context) layout.Dimensions {
-		return a.tableEditControl(
-			gtx,
+		return a.tableEditControl(gtx,
 			&a.w.rowQueueBtns[i],
 			iconPlus,
 			editStarDp,
@@ -1243,8 +1191,7 @@ func (a *App) albumCell(album string, trackNum int, col color.NRGBA) layout.Widg
 			t.Truncator = "…"
 			return t.Layout(gtx)
 		}
-		return cellPad.Layout(
-			gtx,
+		return cellPad.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				children := make([]layout.FlexChild, 0, 2)
 				if album == "" {
@@ -1296,8 +1243,7 @@ func (a *App) rowStarsCell(i int, tr navidrome.Track) layout.Widget {
 				layout.Flexed(
 					1,
 					func(gtx layout.Context) layout.Dimensions {
-						return a.tableEditControl(
-							gtx,
+						return a.tableEditControl(gtx,
 							&a.w.rowStarsBtns[i][k],
 							iconStar,
 							editStarDp,
@@ -1360,8 +1306,7 @@ func (a *App) tableCell(s string, col color.NRGBA) layout.Widget {
 
 func (a *App) layoutTransport(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
-	return layout.Stack{Alignment: layout.NW}.Layout(
-		gtx,
+	return layout.Stack{Alignment: layout.NW}.Layout(gtx,
 		layout.Expanded(
 			func(gtx layout.Context) layout.Dimensions {
 				return backgroundFill(gtx, a.cols.surface)
@@ -1369,61 +1314,64 @@ func (a *App) layoutTransport(gtx layout.Context) layout.Dimensions {
 		),
 		layout.Stacked(
 			func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: unit.Dp(8), Bottom: unit.Dp(10), Left: unit.Dp(12), Right: unit.Dp(16)}.Layout(
-					gtx,
+				return layout.Inset{
+					Top:    unit.Dp(8),
+					Bottom: unit.Dp(10),
+					Left:   unit.Dp(12),
+					Right:  unit.Dp(16),
+				}.Layout(gtx,
 					func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Alignment: layout.Middle}.Layout(
-							gtx,
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 							layout.Rigid(
 								func(gtx layout.Context) layout.Dimensions {
-									return layout.Flex{}.Layout(
-										gtx,
-										layout.Rigid(
-											func(gtx layout.Context) layout.Dimensions {
-												if !s.playerReady || !canGoPrevious(s.ps) {
-													gtx = gtx.Disabled()
-												}
-												return a.iconButton(gtx,
-													&a.w.prevBtn,
-													iconPrev,
-													a.cols.primary,
-													"Previous track",
-												)
-											},
-										),
-										layout.Rigid(spacer(2)),
-										layout.Rigid(
-											func(gtx layout.Context) layout.Dimensions {
-												if !s.playerReady || !hasProgramme(s.ps) {
-													gtx = gtx.Disabled()
-												}
-												kind := iconPlay
-												if toggleWouldPause(s.ps) {
-													kind = iconPause
-												}
-												return a.iconButton(gtx,
-													&a.w.pauseBtn,
-													kind,
-													a.cols.accent,
-													"Play or pause",
-												)
-											},
-										),
-										layout.Rigid(spacer(2)),
-										layout.Rigid(
-											func(gtx layout.Context) layout.Dimensions {
-												if !s.playerReady || !hasProgramme(s.ps) {
-													gtx = gtx.Disabled()
-												}
-												return a.iconButton(gtx,
-													&a.w.nextBtn,
-													iconNext,
-													a.cols.primary,
-													"Next track",
-												)
-											},
-										),
-									)
+									return layout.Flex{}.
+										Layout(gtx,
+											layout.Rigid(
+												func(gtx layout.Context) layout.Dimensions {
+													if !s.playerReady || !canGoPrevious(s.ps) {
+														gtx = gtx.Disabled()
+													}
+													return a.iconButton(gtx,
+														&a.w.prevBtn,
+														iconPrev,
+														a.cols.primary,
+														"Previous track",
+													)
+												},
+											),
+											layout.Rigid(spacer(2)),
+											layout.Rigid(
+												func(gtx layout.Context) layout.Dimensions {
+													if !s.playerReady || !hasProgramme(s.ps) {
+														gtx = gtx.Disabled()
+													}
+													kind := iconPlay
+													if toggleWouldPause(s.ps) {
+														kind = iconPause
+													}
+													return a.iconButton(gtx,
+														&a.w.pauseBtn,
+														kind,
+														a.cols.accent,
+														"Play or pause",
+													)
+												},
+											),
+											layout.Rigid(spacer(2)),
+											layout.Rigid(
+												func(gtx layout.Context) layout.Dimensions {
+													if !s.playerReady || !hasProgramme(s.ps) {
+														gtx = gtx.Disabled()
+													}
+													return a.iconButton(gtx,
+														&a.w.nextBtn,
+														iconNext,
+														a.cols.primary,
+														"Next track",
+													)
+												},
+											),
+										)
 								},
 							),
 							layout.Rigid(spacer(14)),
@@ -1457,8 +1405,7 @@ func (a *App) layoutTransportMeta(gtx layout.Context) layout.Dimensions {
 	if a.snap.curMeta.IsStarred() {
 		heartCol = a.cols.love
 	}
-	return layout.Flex{Alignment: layout.Middle}.Layout(
-		gtx,
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(
 			func(gtx layout.Context) layout.Dimensions {
 				return a.editControl(gtx, &a.w.loveBtn, iconHeart, editHeartDp, heartCol, "Toggle loved")
@@ -1480,8 +1427,7 @@ func (a *App) layoutTransportMeta(gtx layout.Context) layout.Dimensions {
 						children,
 						layout.Rigid(
 							func(gtx layout.Context) layout.Dimensions {
-								return a.editControl(
-									gtx,
+								return a.editControl(gtx,
 									&a.w.ratingBtns[k],
 									iconStar,
 									editStarDp,
@@ -1517,16 +1463,14 @@ func (a *App) editControl(
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = sz, sz
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = sz, sz
 	a.markStop(gtx, cl)
-	return cl.Layout(
-		gtx,
+	return cl.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			bg := a.controlBg(gtx, cl)
 			defer clip.UniformRRect(image.Rectangle{Max: image.Pt(sz, sz)}, gtx.Dp(5)).Push(gtx.Ops).Pop()
 			semantic.DescriptionOp(description).Add(gtx.Ops)
 			semantic.Button.Add(gtx.Ops)
 			paint.Fill(gtx.Ops, bg)
-			return layout.Center.Layout(
-				gtx,
+			return layout.Center.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
 					return paintIcon(gtx, col, unit.Dp(iconDp), kind)
 				},
@@ -1550,16 +1494,14 @@ func (a *App) tableEditControl(
 ) layout.Dimensions {
 	h := gtx.Dp(rowEditTargetDp)
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = h, h
-	return cl.Layout(
-		gtx,
+	return cl.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			bg := a.controlBg(gtx, cl)
 			defer clip.UniformRRect(image.Rectangle{Max: gtx.Constraints.Max}, gtx.Dp(4)).Push(gtx.Ops).Pop()
 			semantic.DescriptionOp(description).Add(gtx.Ops)
 			semantic.Button.Add(gtx.Ops)
 			paint.Fill(gtx.Ops, bg)
-			return layout.Center.Layout(
-				gtx,
+			return layout.Center.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
 					return paintIcon(gtx, col, unit.Dp(iconDp), kind)
 				},
@@ -1572,8 +1514,7 @@ func (a *App) tableEditControl(
 // precedence — whatever went wrong, so failures are always readable.
 func (a *App) layoutTransportInfo(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
-	return layout.Flex{Axis: layout.Vertical}.Layout(
-		gtx,
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(
 			func(gtx layout.Context) layout.Dimensions {
 				if msg := s.transportErr(); msg != "" {
@@ -1583,32 +1524,32 @@ func (a *App) layoutTransportInfo(gtx layout.Context) layout.Dimensions {
 					t.Truncator = "…"
 					return t.Layout(gtx)
 				}
-				return layout.Flex{}.Layout(
-					gtx,
-					layout.Flexed(
-						1,
-						func(gtx layout.Context) layout.Dimensions {
-							t := material.Body2(a.theme, nowPlayingText(s.ps))
-							t.Color = a.cols.primary
-							t.MaxLines = 1
-							t.Truncator = "…"
-							return t.Layout(gtx)
-						},
-					),
-					layout.Rigid(
-						func(gtx layout.Context) layout.Dimensions {
-							if _, ok := currentOrParkedTrack(s.ps); !ok {
-								return layout.Dimensions{}
-							}
-							t := material.Caption(
-								a.theme,
-								formatDuration(int(s.ps.Position))+" / "+formatDuration(int(s.ps.Duration)),
-							)
-							t.Color = a.cols.secondary
-							return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, t.Layout)
-						},
-					),
-				)
+				return layout.Flex{}.
+					Layout(gtx,
+						layout.Flexed(
+							1,
+							func(gtx layout.Context) layout.Dimensions {
+								t := material.Body2(a.theme, nowPlayingText(s.ps))
+								t.Color = a.cols.primary
+								t.MaxLines = 1
+								t.Truncator = "…"
+								return t.Layout(gtx)
+							},
+						),
+						layout.Rigid(
+							func(gtx layout.Context) layout.Dimensions {
+								if _, ok := currentOrParkedTrack(s.ps); !ok {
+									return layout.Dimensions{}
+								}
+								t := material.Caption(
+									a.theme,
+									formatDuration(int(s.ps.Position))+" / "+formatDuration(int(s.ps.Duration)),
+								)
+								t.Color = a.cols.secondary
+								return layout.Inset{Left: unit.Dp(12)}.Layout(gtx, t.Layout)
+							},
+						),
+					)
 			},
 		),
 		layout.Rigid(
@@ -1616,8 +1557,7 @@ func (a *App) layoutTransportInfo(gtx layout.Context) layout.Dimensions {
 				if _, ok := currentOrParkedTrack(s.ps); !ok {
 					return layout.Dimensions{}
 				}
-				return layout.Inset{Top: unit.Dp(6)}.Layout(
-					gtx,
+				return layout.Inset{Top: unit.Dp(6)}.Layout(gtx,
 					func(gtx layout.Context) layout.Dimensions {
 						bar := material.ProgressBar(a.theme, progressRatio(s.ps))
 						bar.Color = a.cols.accent
@@ -1630,8 +1570,7 @@ func (a *App) layoutTransportInfo(gtx layout.Context) layout.Dimensions {
 }
 
 func (a *App) layoutVolume(gtx layout.Context) layout.Dimensions {
-	return layout.Flex{Alignment: layout.Middle}.Layout(
-		gtx,
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Rigid(
 			func(gtx layout.Context) layout.Dimensions {
 				t := material.Caption(a.theme, "Vol")
@@ -1676,8 +1615,7 @@ func (a *App) iconButton(
 	gtx.Constraints.Min.X, gtx.Constraints.Max.X = size, size
 	gtx.Constraints.Min.Y, gtx.Constraints.Max.Y = size, size
 	a.markStop(gtx, cl)
-	return cl.Layout(
-		gtx,
+	return cl.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			bg := a.controlBg(gtx, cl)
 			defer clip.UniformRRect(image.Rectangle{Max: image.Pt(size, size)}, gtx.Dp(6)).Push(gtx.Ops).Pop()
@@ -1687,8 +1625,7 @@ func (a *App) iconButton(
 			if !gtx.Enabled() {
 				col = a.cols.secondary
 			}
-			return layout.Center.Layout(
-				gtx,
+			return layout.Center.Layout(gtx,
 				func(gtx layout.Context) layout.Dimensions {
 					return paintIcon(gtx, col, unit.Dp(iconSizeDp), kind)
 				},
@@ -1740,8 +1677,7 @@ func (a *App) controlBg(gtx layout.Context, cl *widget.Clickable) color.NRGBA {
 // rings the row while it has keyboard focus: a tint alone would be lost on a
 // selected or playing row's background.
 func (a *App) fillRow(gtx layout.Context, bg color.NRGBA, focused bool, w layout.Widget) layout.Dimensions {
-	return layout.Stack{Alignment: layout.NW}.Layout(
-		gtx,
+	return layout.Stack{Alignment: layout.NW}.Layout(gtx,
 		layout.Expanded(
 			func(gtx layout.Context) layout.Dimensions {
 				return backgroundFill(gtx, bg)
@@ -1793,8 +1729,7 @@ func (a *App) layoutDialog(gtx layout.Context, widthDp, heightDp unit.Dp, body l
 		Color:        a.cols.divider,
 		Width:        unit.Dp(1),
 		CornerRadius: unit.Dp(8),
-	}.Layout(
-		gtx,
+	}.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			defer clip.Rect{Max: gtx.Constraints.Max}.Push(gtx.Ops).Pop()
 			paint.Fill(gtx.Ops, a.cols.surface)
@@ -1807,8 +1742,7 @@ func (a *App) layoutDialog(gtx layout.Context, widthDp, heightDp unit.Dp, body l
 // line and the scrolling result list.
 func (a *App) layoutSearchBody(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
-	return layout.Flex{Axis: layout.Vertical}.Layout(
-		gtx,
+	return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 		layout.Rigid(
 			func(gtx layout.Context) layout.Dimensions {
 				t := material.H6(a.theme, "Search tracks")
@@ -1823,11 +1757,9 @@ func (a *App) layoutSearchBody(gtx layout.Context) layout.Dimensions {
 		),
 		layout.Rigid(
 			func(gtx layout.Context) layout.Dimensions {
-				return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(2)}.Layout(
-					gtx,
+				return layout.Inset{Top: unit.Dp(6), Bottom: unit.Dp(2)}.Layout(gtx,
 					func(gtx layout.Context) layout.Dimensions {
-						return layout.Flex{Alignment: layout.Middle}.Layout(
-							gtx,
+						return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 							layout.Flexed(
 								1,
 								func(gtx layout.Context) layout.Dimensions {
@@ -1871,8 +1803,7 @@ func (a *App) layoutSearchBody(gtx layout.Context) layout.Dimensions {
 func (a *App) layoutSearchResults(gtx layout.Context) layout.Dimensions {
 	s := &a.snap
 	if len(s.searchResults) == 0 {
-		return layout.Center.Layout(
-			gtx,
+		return layout.Center.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				msg := "Type to search the library"
 				if strings.TrimSpace(a.w.searchEd.Text()) != "" && !s.searchLoading && s.searchErr == "" {
@@ -1884,13 +1815,11 @@ func (a *App) layoutSearchResults(gtx layout.Context) layout.Dimensions {
 			},
 		)
 	}
-	return layoutWheelList(
-		gtx,
+	return layoutWheelList(gtx,
 		&a.w.searchWheel,
 		&a.w.searchList,
 		func(gtx layout.Context) layout.Dimensions {
-			return material.List(a.theme, &a.w.searchList).Layout(
-				gtx,
+			return material.List(a.theme, &a.w.searchList).Layout(gtx,
 				len(s.searchResults),
 				func(gtx layout.Context, i int) layout.Dimensions {
 					return a.layoutSearchResult(gtx, i, s.searchResults[i])
@@ -1903,13 +1832,11 @@ func (a *App) layoutSearchResults(gtx layout.Context) layout.Dimensions {
 // layoutSearchResult renders one result row: title over its secondary
 // line, then the explicit Play and Queue actions.
 func (a *App) layoutSearchResult(gtx layout.Context, i int, tr navidrome.Track) layout.Dimensions {
-	return layout.Flex{Alignment: layout.Middle}.Layout(
-		gtx,
+	return layout.Flex{Alignment: layout.Middle}.Layout(gtx,
 		layout.Flexed(
 			1,
 			func(gtx layout.Context) layout.Dimensions {
-				return layout.Flex{Axis: layout.Vertical}.Layout(
-					gtx,
+				return layout.Flex{Axis: layout.Vertical}.Layout(gtx,
 					layout.Rigid(
 						func(gtx layout.Context) layout.Dimensions {
 							t := material.Body2(a.theme, tr.Title)
@@ -1933,8 +1860,7 @@ func (a *App) layoutSearchResult(gtx layout.Context, i int, tr navidrome.Track) 
 		),
 		layout.Rigid(
 			func(gtx layout.Context) layout.Dimensions {
-				return a.iconButton(
-					gtx,
+				return a.iconButton(gtx,
 					&a.w.searchPlayBtns[i],
 					iconPlay,
 					a.cols.accent,
@@ -1945,8 +1871,7 @@ func (a *App) layoutSearchResult(gtx layout.Context, i int, tr navidrome.Track) 
 		layout.Rigid(spacer(2)),
 		layout.Rigid(
 			func(gtx layout.Context) layout.Dimensions {
-				return a.iconButton(
-					gtx,
+				return a.iconButton(gtx,
 					&a.w.searchQueueBtns[i],
 					iconPlus,
 					a.cols.secondary,

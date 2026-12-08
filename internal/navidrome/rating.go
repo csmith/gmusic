@@ -17,8 +17,7 @@ func (c *Client) SetRating(ctx context.Context, id string, rating int) error {
 	if rating < 0 || rating > 5 {
 		return fmt.Errorf("navidrome: rating %d is out of range 0..5", rating)
 	}
-	return c.post(
-		ctx,
+	return c.post(ctx,
 		"setRating",
 		url.Values{
 			"id":     []string{id},

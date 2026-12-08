@@ -258,8 +258,7 @@ func TestFillRowListElementSize(t *testing.T) {
 		Max: image.Pt(836, layoutListInf), // tracks area width, list main axis
 	}
 	for _, focused := range []bool{false, true} {
-		d := a.fillRow(
-			gtx,
+		d := a.fillRow(gtx,
 			a.cols.selectedBg,
 			focused,
 			func(gtx layout.Context) layout.Dimensions {
@@ -409,8 +408,7 @@ func TestTableHeaderAlignsWithRows(t *testing.T) {
 		}
 		var ops op.Ops
 		gtx := tableAreaContext(&ops, tableW)
-		return tableInset.Layout(
-			gtx,
+		return tableInset.Layout(gtx,
 			func(gtx layout.Context) layout.Dimensions {
 				return tableColumns(gtx, wrapped...)
 			},
@@ -466,8 +464,7 @@ func TestAlbumCell(t *testing.T) {
 	}
 	var ops op.Ops
 	gtx := tableAreaContext(&ops, tableW)
-	tableInset.Layout(
-		gtx,
+	tableInset.Layout(gtx,
 		func(gtx layout.Context) layout.Dimensions {
 			return tableColumns(gtx, wrapped...)
 		},
@@ -645,8 +642,7 @@ func TestRootFrameNarrowLayouts(t *testing.T) {
 					}
 					var ops op.Ops
 					gtx := tableAreaContext(&ops, tableW)
-					return tableInset.Layout(
-						gtx,
+					return tableInset.Layout(gtx,
 						func(gtx layout.Context) layout.Dimensions {
 							return tableColumns(gtx, wrapped...)
 						},

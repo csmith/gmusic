@@ -557,8 +557,7 @@ func (p *Player) Play(ctx context.Context, tracks []Track, index int) error {
 	}
 	q := make([]Track, len(tracks))
 	copy(q, tracks)
-	return p.call(
-		ctx,
+	return p.call(ctx,
 		func() error {
 			p.cancelPrefetch()
 			// Play replaces the whole programme: the previous queue, cursor and
@@ -611,8 +610,7 @@ func (p *Player) Cue(ctx context.Context, tracks []Track, index int, position fl
 	}
 	q := make([]Track, len(tracks))
 	copy(q, tracks)
-	return p.call(
-		ctx,
+	return p.call(ctx,
 		func() error {
 			// mpv keeps its pause property across loadfile; make sure the cued
 			// file really comes up paused, whatever played before. Checked
@@ -657,8 +655,7 @@ func (p *Player) Cue(ctx context.Context, tracks []Track, index int, position fl
 // loaded or loading, or when the engine already reports the requested
 // state.
 func (p *Player) SetPaused(ctx context.Context, paused bool) error {
-	return p.call(
-		ctx,
+	return p.call(ctx,
 		func() error {
 			p.mu.RLock()
 			playing, loading, current := p.st.Playing, p.st.Loading, p.st.Paused
@@ -682,8 +679,7 @@ func (p *Player) SetPaused(ctx context.Context, paused bool) error {
 // a stream-failure diagnosis still in flight is always cancelled, so a
 // stopped session can never gain a late refined error.
 func (p *Player) Stop(ctx context.Context) error {
-	return p.call(
-		ctx,
+	return p.call(ctx,
 		func() error {
 			// Kill any stream-failure diagnosis still in flight, even when the
 			// guard below returns early: an already-idle player (mpv parks there
@@ -715,8 +711,7 @@ func (p *Player) Stop(ctx context.Context) error {
 // record all carry on. It is a no-op while anything is loaded or loading, and
 // fails when there is nothing to play.
 func (p *Player) Restart(ctx context.Context) error {
-	return p.call(
-		ctx,
+	return p.call(ctx,
 		func() error {
 			p.mu.RLock()
 			index, n := p.st.Index, len(p.st.Queue)
@@ -758,8 +753,7 @@ func (p *Player) Restart(ctx context.Context) error {
 // the source resumes at its cursor, or the player stops if nothing is left.
 // At the end of the source queue with no run, Next is a no-op.
 func (p *Player) Next(ctx context.Context) error {
-	return p.call(
-		ctx,
+	return p.call(ctx,
 		func() error {
 			p.mu.RLock()
 			index, n := p.st.Index, len(p.st.Queue)
@@ -795,8 +789,7 @@ func (p *Player) Next(ctx context.Context) error {
 // track, ahead of any armed tracks. At the run's start with no earlier source
 // track (no source queue, or cursor at 0) the current Play-Next track restarts.
 func (p *Player) Previous(ctx context.Context) error {
-	return p.call(
-		ctx,
+	return p.call(ctx,
 		func() error {
 			p.mu.RLock()
 			index, n := p.st.Index, len(p.st.Queue)
@@ -884,8 +877,7 @@ func (p *Player) PlayNext(ctx context.Context, tracks []Track) error {
 	}
 	q := make([]Track, len(tracks))
 	copy(q, tracks)
-	return p.call(
-		ctx,
+	return p.call(ctx,
 		func() error {
 			if p.pnRun == nil {
 				p.pnRun, p.pnPos = q, 0
@@ -917,8 +909,7 @@ func (p *Player) Extend(ctx context.Context, from int, tracks []Track) error {
 	}
 	q := make([]Track, len(tracks))
 	copy(q, tracks)
-	return p.call(
-		ctx,
+	return p.call(ctx,
 		func() error {
 			p.mu.RLock()
 			queue, index := p.st.Queue, p.st.Index
@@ -952,8 +943,7 @@ func (p *Player) Extend(ctx context.Context, from int, tracks []Track) error {
 
 // SetVolume sets the output volume, clamped to [0, 100].
 func (p *Player) SetVolume(ctx context.Context, volume float64) error {
-	return p.call(
-		ctx,
+	return p.call(ctx,
 		func() error {
 			v := clampVolume(volume)
 			if _, err := p.command(p.tune.cmdTimeout, "set_property", "volume", v); err != nil {

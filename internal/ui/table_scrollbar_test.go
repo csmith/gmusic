@@ -20,8 +20,7 @@ func TestTrackListPreservesHeaderWidth(t *testing.T) {
 		list := a.trackListStyle(&a.w.trackList)
 		require.LessOrEqual(t, gtx.Dp(list.Width()), gtx.Dp(tableInset.Right), "scrollbar width exceeds table gutter")
 		rows := 0
-		list.Layout(
-			gtx,
+		list.Layout(gtx,
 			50,
 			func(row layout.Context, _ int) layout.Dimensions {
 				rows++

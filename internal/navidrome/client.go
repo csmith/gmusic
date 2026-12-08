@@ -165,8 +165,7 @@ func (c *Client) Scrobble(ctx context.Context, id string, submission bool) error
 	if id == "" {
 		return errors.New("navidrome: track id is empty")
 	}
-	return c.post(
-		ctx,
+	return c.post(ctx,
 		"scrobble",
 		url.Values{
 			"id":         []string{id},
@@ -196,8 +195,7 @@ func (c *Client) SearchTracks(ctx context.Context, query string, count int) ([]T
 	if count > maxSearchCount {
 		count = maxSearchCount
 	}
-	r, err := c.get(
-		ctx,
+	r, err := c.get(ctx,
 		"search3",
 		url.Values{
 			"query":       []string{query},
@@ -222,8 +220,7 @@ func (c *Client) LibrarySongs(ctx context.Context) ([]Track, error) {
 	var songs []Track
 	seen := make(map[string]bool)
 	for offset := 0; ; offset += libraryPageSize {
-		r, err := c.get(
-			ctx,
+		r, err := c.get(ctx,
 			"search3",
 			url.Values{
 				"query":       []string{""},
