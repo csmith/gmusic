@@ -30,10 +30,16 @@ binary, icon and desktop entry (`assets/`) are staged only by `package()`.
 
 - `main.go` — entrypoint; config load, logger, UI wiring
 - `internal/config/` — private YAML config (`~/.config/gmusic/config.yml`,
-  via `github.com/csmith/config`):
-  server URL, credentials, volume (0–100), mix weights and the last playback
-  position (`resume`). The resume record is scoped to server+account, so it never
-  restores into another session. Missing file = defaults (volume 70).
+  via `github.com/csmith/config`) holding what the user sets: server URL,
+  credentials and mix weights. What gmusic remembers by itself — volume
+  (0–100) and the last playback position (`resume`) — lives in a separate
+  state file (`$XDG_STATE_HOME/gmusic/state.yml`, else
+  `~/.local/state/gmusic/state.yml`), so `config.yml` only changes when a
+  setting does: each file is rewritten only when its contents differ from
+  what was last loaded or saved. Without a state file, the volume and resume
+  record an older version kept in `config.yml` are carried over; those keys
+  are otherwise ignored. The resume record is scoped to server+account, so it never
+  restores into another session. Missing files = defaults (volume 70).
   Saved atomically, dir 0700 (when created) / file
   0600, **password in plaintext by design**. `password_file` is instead the path of a
   file holding just the password, read once at startup (an unreadable one
@@ -288,8 +294,8 @@ binary, icon and desktop entry (`assets/`) are staged only by `package()`.
   refetch that landed meanwhile (an accepted edit re-applies just its
   field on top of the fresher rows); failures surface in the transport bar
 - Volume slider changes are debounced (150 ms) before reaching mpv and
-  again (1 s) before persisting to the config; debounce timers are stopped
-  during shutdown so no save outlives the window. All config saves are
+  again (1 s) before persisting to the state file; debounce timers are stopped
+  during shutdown so no save outlives the window. All config and state saves are
   serialized through one lock and snapshot the newest state while holding
   it, and save failures surface in the transport bar, not just the log
 - Playback position persistence (`internal/ui/resume.go`): player

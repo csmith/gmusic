@@ -17,11 +17,11 @@ import (
 func newSignalApp(t *testing.T) (*App, *config.Store) {
 	t.Helper()
 	store := testStore(t)
-	a := newTestAppAt(t, config.Config{Volume: 70}, store)
+	a := newTestAppAt(t, config.Config{}, store)
 	a.mu.Lock()
 	a.st.player = nil
 	a.st.playerReady = false
-	a.st.creds.Volume = 33
+	a.st.state.Volume = 33
 	a.mu.Unlock()
 	require.Nil(t, a.window)
 	return a, store
@@ -46,7 +46,7 @@ func TestSignalFlushesConfigThenExits(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		require.Fail(t, "signal did not exit")
 	}
-	saved, err := store.Load()
+	saved, err := store.LoadState()
 	require.NoError(t, err)
 	assert.InDelta(t, 33, saved.Volume, 0, "final flush must land before exit")
 	assert.Error(t, a.ctx.Err(), "shutdown must have run")
@@ -112,7 +112,7 @@ func TestShutdownFlushesBeforeWaitingForPlayerStartup(t *testing.T) {
 	require.Eventually(
 		t,
 		func() bool {
-			saved, err := store.Load()
+			saved, err := store.LoadState()
 			return err == nil && saved.Volume == 33
 		},
 		5*time.Second,

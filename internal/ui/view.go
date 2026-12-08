@@ -1652,7 +1652,7 @@ func (a *App) layoutVolume(gtx layout.Context) layout.Dimensions {
 			func(gtx layout.Context) layout.Dimensions {
 				w := gtx.Dp(38)
 				gtx.Constraints.Min.X, gtx.Constraints.Max.X = w, w
-				t := material.Caption(a.theme, itoa(volumePercent(a.snap.creds.Volume))+"%")
+				t := material.Caption(a.theme, itoa(volumePercent(a.snap.volume))+"%")
 				t.Color = a.cols.secondary
 				t.Alignment = text.End
 				return t.Layout(gtx)

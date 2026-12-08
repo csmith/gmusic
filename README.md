@@ -73,6 +73,10 @@ password_file: /home/alice/.secrets/navidrome
 gmusic reads the password from that file at startup (a trailing newline is
 ignored) and never writes a `password` back into `config.yml`.
 
+gmusic only writes `config.yml` when you change a setting. What it remembers
+by itself, like the volume and where playback stopped, goes in
+`~/.local/state/gmusic/state.yml` (or under `$XDG_STATE_HOME`).
+
 ## Development
 
 Building needs Go 1.27 or newer, with CGO, and the libraries

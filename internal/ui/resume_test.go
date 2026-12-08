@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"os"
+	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -45,19 +47,26 @@ func (c *cueSink) recorded() []cueRec {
 	return append([]cueRec(nil), c.cues...)
 }
 
-// resumeConfig builds a config with a resume record for the given account.
-func resumeConfig(serverURL, username, playlistID string, index int, trackID string, pos float64) config.Config {
-	return config.Config{
-		Volume: 50,
-		Resume: &config.Resume{
-			ServerURL:    serverURL,
-			Username:     username,
-			PlaylistID:   playlistID,
-			TrackIndex:   index,
-			TrackID:      trackID,
-			PositionSecs: pos,
+// resumeApp builds an app whose saved state holds a resume record for the
+// given account.
+func resumeApp(t *testing.T, serverURL, username, playlistID string, index int, trackID string, pos float64) *App {
+	t.Helper()
+	return newTestAppWithState(
+		t,
+		config.Config{},
+		config.State{
+			Volume: 50,
+			Resume: &config.Resume{
+				ServerURL:    serverURL,
+				Username:     username,
+				PlaylistID:   playlistID,
+				TrackIndex:   index,
+				TrackID:      trackID,
+				PositionSecs: pos,
+			},
 		},
-	}
+		testStore(t),
+	)
 }
 
 func TestResumeCuesSavedTrackAtSavedPosition(t *testing.T) {
@@ -77,7 +86,7 @@ func TestResumeCuesSavedTrackAtSavedPosition(t *testing.T) {
 	)
 
 	var sink cueSink
-	a := newTestApp(t, resumeConfig(s.URL(), "alice", "a", 1, "t2", 42))
+	a := resumeApp(t, s.URL(), "alice", "a", 1, "t2", 42)
 	sink.install(a)
 
 	a.connect(s.URL(), "alice", "")
@@ -143,7 +152,7 @@ func TestResumeMismatchedTrackResetsToPlaylistStart(t *testing.T) {
 	)
 
 	var sink cueSink
-	a := newTestApp(t, resumeConfig(s.URL(), "alice", "a", 1, "t2", 42))
+	a := resumeApp(t, s.URL(), "alice", "a", 1, "t2", 42)
 	sink.install(a)
 
 	a.connect(s.URL(), "alice", "")
@@ -178,7 +187,7 @@ func TestResumeVanishedPlaylistRestoresNothing(t *testing.T) {
 	)
 
 	var sink cueSink
-	a := newTestApp(t, resumeConfig(s.URL(), "alice", "gone", 0, "t9", 42))
+	a := resumeApp(t, s.URL(), "alice", "gone", 0, "t9", 42)
 	sink.install(a)
 
 	a.connect(s.URL(), "alice", "")
@@ -209,7 +218,7 @@ func TestResumeScopedToAccount(t *testing.T) {
 	)
 
 	var sink cueSink
-	a := newTestApp(t, resumeConfig(s.URL(), "bob", "a", 1, "t2", 33))
+	a := resumeApp(t, s.URL(), "bob", "a", 1, "t2", 33)
 	sink.install(a)
 
 	a.connect(s.URL(), "alice", "")
@@ -261,7 +270,7 @@ func TestResumeSkippedWhenPlayerAlreadyHasQueue(t *testing.T) {
 	)
 
 	var sink cueSink
-	a := newTestApp(t, resumeConfig(s.URL(), "alice", "a", 1, "t2", 42))
+	a := resumeApp(t, s.URL(), "alice", "a", 1, "t2", 42)
 	sink.install(a)
 
 	// The player already holds a queue from earlier this run.
@@ -302,7 +311,7 @@ func TestExplicitPlayConsumesPendingResume(t *testing.T) {
 	)
 
 	var sink cueSink
-	a := newTestApp(t, resumeConfig(s.URL(), "alice", "a", 1, "t2", 42))
+	a := resumeApp(t, s.URL(), "alice", "a", 1, "t2", 42)
 	sink.install(a)
 	a.mu.Lock()
 	a.st.playerReady = false
@@ -342,7 +351,7 @@ func TestExplicitPlayConsumesPendingResume(t *testing.T) {
 
 func TestResumeTickRecordsAndPersists(t *testing.T) {
 	store := testStore(t)
-	a := newTestAppAt(t, config.Config{Volume: 50}, store)
+	a := newTestAppAt(t, config.Config{}, store)
 	a.resumeSaveInterval = 10 * time.Millisecond
 
 	// A live session owning a queue from playlist "a".
@@ -369,7 +378,7 @@ func TestResumeTickRecordsAndPersists(t *testing.T) {
 
 	// A moved restore point flushes immediately.
 	a.mu.Lock()
-	r := a.st.creds.Resume
+	r := a.st.state.Resume
 	a.mu.Unlock()
 	require.Equal(
 		t,
@@ -384,7 +393,7 @@ func TestResumeTickRecordsAndPersists(t *testing.T) {
 		r,
 		"resume record",
 	)
-	cfg, err := store.Load()
+	cfg, err := store.LoadState()
 	require.NoError(t, err)
 	if assert.NotNil(t, cfg.Resume, "persisted resume") {
 		assert.Equal(t, "t2", cfg.Resume.TrackID, "persisted resume track")
@@ -393,12 +402,12 @@ func TestResumeTickRecordsAndPersists(t *testing.T) {
 	// A moving position is throttled, not immediate — but lands.
 	ps.Position = 45
 	a.resumeTick(ps)
-	assert.InDelta(t, 45, a.st.creds.Resume.PositionSecs, 1e-9, "in-memory record position")
+	assert.InDelta(t, 45, a.st.state.Resume.PositionSecs, 1e-9, "in-memory record position")
 	waitFor(
 		t,
 		"throttled position save",
 		func() bool {
-			cfg, err := store.Load()
+			cfg, err := store.LoadState()
 			return err == nil && cfg.Resume != nil && cfg.Resume.PositionSecs == 45
 		},
 	)
@@ -417,7 +426,7 @@ func TestResumeTickRecordsAndPersists(t *testing.T) {
 		t,
 		"end-of-queue record saved",
 		func() bool {
-			cfg, err := store.Load()
+			cfg, err := store.LoadState()
 			return err == nil &&
 				cfg.Resume != nil &&
 				cfg.Resume.TrackIndex == 2 &&
@@ -445,14 +454,14 @@ func TestResumeTickRequiresOwnedQueueWithPlaylist(t *testing.T) {
 
 	// No playlist identity.
 	a.resumeTick(ps)
-	assert.Nil(t, a.st.creds.Resume, "recorded without a known playlist")
+	assert.Nil(t, a.st.state.Resume, "recorded without a known playlist")
 
 	// Stale session generation (queue resolved by an older client).
 	a.mu.Lock()
 	a.st.playPlaylist = "a"
 	a.mu.Unlock()
 	a.resumeTick(ps)
-	assert.Nil(t, a.st.creds.Resume, "recorded for a queue the live session did not resolve")
+	assert.Nil(t, a.st.state.Resume, "recorded for a queue the live session did not resolve")
 
 	// Live session: now it records.
 	a.mu.Lock()
@@ -460,12 +469,12 @@ func TestResumeTickRequiresOwnedQueueWithPlaylist(t *testing.T) {
 	a.st.client = &navidrome.Client{}
 	a.mu.Unlock()
 	a.resumeTick(ps)
-	require.NotNil(t, a.st.creds.Resume, "live-session queue was not recorded")
-	assert.Equal(t, "t1", a.st.creds.Resume.TrackID, "live-session queue was not recorded")
+	require.NotNil(t, a.st.state.Resume, "live-session queue was not recorded")
+	assert.Equal(t, "t1", a.st.state.Resume.TrackID, "live-session queue was not recorded")
 
 	// Out-of-range index (no track under the cursor) changes nothing.
 	a.resumeTick(player.State{Queue: ps.Queue, Index: 5})
-	assert.Zero(t, a.st.creds.Resume.TrackIndex, "recorded an out-of-range index")
+	assert.Zero(t, a.st.state.Resume.TrackIndex, "recorded an out-of-range index")
 }
 
 func TestFoldFinalResumeGuarded(t *testing.T) {
@@ -481,7 +490,7 @@ func TestFoldFinalResumeGuarded(t *testing.T) {
 	a.foldFinalResumeLocked(&player.Player{})
 	a.mu.Unlock()
 
-	assert.Nil(t, a.st.creds.Resume, "fold recorded from an empty snapshot")
+	assert.Nil(t, a.st.state.Resume, "fold recorded from an empty snapshot")
 }
 
 func TestPlayFromCommitsPlaylistIdentity(t *testing.T) {
@@ -503,7 +512,7 @@ func TestPlayFromCommitsPlaylistIdentity(t *testing.T) {
 	)
 
 	var played atomic.Bool
-	a := newTestApp(t, config.Config{Volume: 50})
+	a := newTestApp(t, config.Config{})
 	a.playQueue = func(p *player.Player, queue []player.Track, index int) error {
 		played.Store(true)
 		return nil
@@ -557,7 +566,7 @@ func TestPlayFromCommitsPlaylistIdentity(t *testing.T) {
 		},
 	)
 	a.mu.Lock()
-	r := a.st.creds.Resume
+	r := a.st.state.Resume
 	a.mu.Unlock()
 	if assert.NotNil(t, r, "resume record") {
 		assert.Equal(t, "a", r.PlaylistID, "resume record must keep the queue's origin")
@@ -579,7 +588,7 @@ func resumeOwnedState(a *App) {
 func TestResumeTickSkipsWhilePlayNextActive(t *testing.T) {
 	// While a temporary track plays, Queue[Index] is not loaded and the source
 	// cursor has not played.
-	a := newTestAppAt(t, config.Config{Volume: 50}, testStore(t))
+	a := newTestAppAt(t, config.Config{}, testStore(t))
 	resumeOwnedState(a)
 
 	ps := player.State{
@@ -599,7 +608,7 @@ func TestResumeTickSkipsWhilePlayNextActive(t *testing.T) {
 	a.resumeTick(ps)
 	require.Nil(
 		t,
-		a.st.creds.Resume,
+		a.st.state.Resume,
 		"recorded while a temporary track was current; the source cursor was never played",
 	)
 
@@ -607,7 +616,7 @@ func TestResumeTickSkipsWhilePlayNextActive(t *testing.T) {
 	ps.PlayNextActive = false
 	ps.Position = 3
 	a.resumeTick(ps)
-	r := a.st.creds.Resume
+	r := a.st.state.Resume
 	require.NotNil(t, r, "record after drain")
 	require.Equal(t, "t2", r.TrackID, "record after drain must be the source track")
 	require.Equal(t, 1, r.TrackIndex, "record after drain must be at the source cursor")
@@ -617,7 +626,7 @@ func TestResumeTickSkipsStoppedMidRun(t *testing.T) {
 	// Current()'s temp flag is gone after the stop, but the run is still armed
 	// and the source cursor has still not played. PlayNextActive survives the
 	// stop.
-	a := newTestAppAt(t, config.Config{Volume: 50}, testStore(t))
+	a := newTestAppAt(t, config.Config{}, testStore(t))
 	resumeOwnedState(a)
 
 	ps := player.State{
@@ -634,7 +643,7 @@ func TestResumeTickSkipsStoppedMidRun(t *testing.T) {
 	}
 	ps.PlayNextActive = true
 	a.resumeTick(ps)
-	require.Nil(t, a.st.creds.Resume, "recorded for a stop mid-run; the parked source track was never played")
+	require.Nil(t, a.st.state.Resume, "recorded for a stop mid-run; the parked source track was never played")
 }
 
 func TestResumeRestoreSkipsPlayNextRun(t *testing.T) {
@@ -652,7 +661,7 @@ func TestResumeRestoreSkipsPlayNextRun(t *testing.T) {
 	)
 
 	var sink cueSink
-	a := newTestApp(t, resumeConfig(s.URL(), "alice", "a", 0, "t1", 0))
+	a := resumeApp(t, s.URL(), "alice", "a", 0, "t1", 0)
 	sink.install(a)
 
 	a.mu.Lock()
@@ -748,4 +757,67 @@ func TestResumeCueInFlightYieldsToPlayNextRun(t *testing.T) {
 
 	time.Sleep(20 * time.Millisecond)
 	assert.Empty(t, sink.recorded(), "an in-flight cue landed over a play-next run")
+}
+
+func TestSessionLeavesConfigFileUntouched(t *testing.T) {
+	s := startFakeServer(t)
+	s.setLibrary(
+		[]navidrome.Playlist{
+			{ID: "a", Name: "Alpha"},
+		},
+		map[string][]navidrome.Track{
+			"a": {
+				{ID: "t1"},
+				{ID: "t2"},
+			},
+		},
+	)
+	configHome := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", configHome)
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
+	configPath := filepath.Join(configHome, "gmusic", "config.yml")
+	require.NoError(t, os.MkdirAll(filepath.Dir(configPath), 0o700))
+	original := "# managed elsewhere\nserver_url: " + s.URL() + "\nusername: alice\npassword: pw-alice\n"
+	require.NoError(t, os.WriteFile(configPath, []byte(original), 0o600))
+
+	store, err := config.Open()
+	require.NoError(t, err)
+	cfg, err := store.Load()
+	require.NoError(t, err)
+	st, err := store.LoadState()
+	require.NoError(t, err)
+	a := newTestAppWithState(t, cfg, st, store)
+	a.connect(cfg.ServerURL, cfg.Username, cfg.Password)
+	waitFor(t, "online", func() bool { return stateOf(a, func(s *state) bool { return s.conn == connOnline }) })
+
+	// Play from playlist "a", change the volume, then quit.
+	a.mu.Lock()
+	a.st.player, a.st.playerReady = nil, false
+	a.st.playGen = a.st.gen
+	a.st.playPlaylist = "a"
+	a.mu.Unlock()
+	a.resumeTick(player.State{
+		Queue: []player.Track{
+			{ID: "t1"},
+			{ID: "t2"},
+		},
+		Index:    1,
+		Playing:  true,
+		Position: 30,
+	})
+	a.applyVolume(40)
+	a.shutdown()
+
+	b, err := os.ReadFile(configPath)
+	require.NoError(t, err)
+	assert.Equal(t, original, string(b))
+
+	next, err := config.Open()
+	require.NoError(t, err)
+	saved, err := next.LoadState()
+	require.NoError(t, err)
+	assert.InDelta(t, 40, saved.Volume, 0)
+	require.NotNil(t, saved.Resume)
+	assert.Equal(t, "t2", saved.Resume.TrackID)
+	assert.InDelta(t, 30, saved.Resume.PositionSecs, 0)
 }

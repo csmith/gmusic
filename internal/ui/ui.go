@@ -46,7 +46,7 @@ const (
 	playTimeout     = 60 * time.Second
 
 	// Volume changes are debounced before reaching mpv, and persisted to
-	// the config only after the slider has settled.
+	// the state file only after the slider has settled.
 	volumeCmdDelay  = 150 * time.Millisecond
 	volumeSaveDelay = time.Second
 
@@ -68,7 +68,8 @@ type state struct {
 	conn       connState
 	connecting bool          // a connect or reconnect attempt is in flight
 	formErr    string        // connection form error
-	creds      config.Config // working credential set (incl. live volume)
+	creds      config.Config // working credential set
+	state      config.State  // live volume and resume record
 
 	client *navidrome.Client
 	gen    int // connection generation; bumped on every successful connect
@@ -129,6 +130,7 @@ type snapshot struct {
 	settingsOpen     bool
 	formErr          string
 	creds            config.Config
+	volume           float64
 	gen              int
 	playlists        []navidrome.Playlist
 	playlistsErr     string
@@ -241,7 +243,7 @@ type App struct {
 	stopOnce sync.Once
 
 	mu           sync.Mutex
-	saveMu       sync.Mutex // serializes config saves; each takes its snapshot under it
+	saveMu       sync.Mutex // serializes config and state saves; each takes its snapshot under it
 	st           state
 	snap         snapshot
 	shown        snapshot // the previous frame's snap, which pointer events landed on
@@ -286,8 +288,8 @@ type App struct {
 	cueQueue func(p *player.Player, queue []player.Track, index int, position float64) error
 
 	// Resume persistence and restore (all mu-guarded). resumePending is
-	// the startup restore request loaded from the config (nil when the
-	// config had none); resumeSaveTimer throttles position-only record
+	// the startup restore request loaded from the state (nil when the
+	// state had none); resumeSaveTimer throttles position-only record
 	// saves; resumeSaveInterval bounds that throttle and is shrunk by
 	// tests.
 	resumePending      *config.Resume
@@ -382,9 +384,9 @@ type App struct {
 	artFiles map[string]string
 }
 
-// New creates the app. cfg holds the persisted settings, loaded from store,
-// which saves them again.
-func New(cfg config.Config, store *config.Store, log *slog.Logger) *App {
+// New creates the app. cfg and st hold the persisted settings and state,
+// loaded from store, which saves them again.
+func New(cfg config.Config, st config.State, store *config.Store, log *slog.Logger) *App {
 	ctx, cancel := context.WithCancel(context.Background())
 	a := &App{
 		log:            log,
@@ -419,6 +421,7 @@ func New(cfg config.Config, store *config.Store, log *slog.Logger) *App {
 		cfg.Password = pw
 	}
 	a.st.creds = cfg
+	a.st.state = st
 	a.st.mixWeights = mix.DefaultWeights()
 	if cfg.Mix != nil {
 		a.st.mixWeights = *cfg.Mix
@@ -452,7 +455,7 @@ func New(cfg config.Config, store *config.Store, log *slog.Logger) *App {
 	a.w.urlEd.SetText(cfg.ServerURL)
 	a.w.userEd.SetText(cfg.Username)
 	a.w.passEd.SetText(cfg.Password)
-	a.w.volume.Value = float32(clamp01(cfg.Volume / 100))
+	a.w.volume.Value = float32(clamp01(st.Volume / 100))
 	a.media = media.New("gmusic", &mediaAdapter{app: a}, log)
 	go a.pumpMedia()
 	a.transportPlayPause = func() {
@@ -496,8 +499,8 @@ func New(cfg config.Config, store *config.Store, log *slog.Logger) *App {
 		return p.Cue(ctx, queue, index, position)
 	}
 	a.resumeSaveInterval = defaultResumeSaveInterval
-	if cfg.Resume != nil {
-		r := *cfg.Resume
+	if st.Resume != nil {
+		r := *st.Resume
 		a.resumePending = &r
 	}
 	return a
@@ -659,6 +662,7 @@ func (a *App) snapshotState() {
 		settingsOpen:     a.settingsOpen,
 		formErr:          a.st.formErr,
 		creds:            a.st.creds,
+		volume:           a.st.state.Volume,
 		gen:              a.st.gen,
 		playlists:        a.st.playlists,
 		playlistsErr:     a.st.playlistsErr,
@@ -866,7 +870,7 @@ func (a *App) handleBrowserEvents(gtx layout.Context) {
 	a.handleTableRowEvents(gtx)
 
 	// The slider is the source of truth while it moves; the debounced
-	// timers carry the value out to mpv and the config file.
+	// timers carry the value out to mpv and the state file.
 	if updateFocusableSlider(gtx, &a.w.volume, volumeStep) {
 		a.applyVolume(sliderToVolume(a.w.volume.Value))
 	}
@@ -1115,7 +1119,7 @@ func (a *App) fetchPlaylists() {
 			// First selection of a session whose mix was playing at shutdown.
 		case len(pl) > 0:
 			// First selection of a fresh session: restore the saved playback
-			// position when the config holds one for this server/account,
+			// position when the state holds one for this server/account,
 			// otherwise start at the first playlist.
 			if ri, ok := a.resumeSelectionLocked(pl); ok {
 				action = func() { a.selectPlaylist(ri) }
@@ -1386,7 +1390,7 @@ func (a *App) ensurePlayer() {
 	}
 	a.ensuring = true
 	a.ensureWG.Add(1)
-	vol := a.st.creds.Volume
+	vol := a.st.state.Volume
 	a.mu.Unlock()
 
 	go func() {
@@ -1467,10 +1471,10 @@ func (a *App) playerOp(name string, fn func(*player.Player, context.Context) err
 }
 
 // applyVolume records a slider change (0..100), schedules the debounced
-// mpv update and the debounced config save. Called on the frame goroutine.
+// mpv update and the debounced state save. Called on the frame goroutine.
 func (a *App) applyVolume(v float64) {
 	a.mu.Lock()
-	a.st.creds.Volume = v
+	a.st.state.Volume = v
 	if a.volumeCmdTimer != nil {
 		a.volumeCmdTimer.Stop()
 	}
@@ -1489,7 +1493,7 @@ func (a *App) pushVolume() {
 		return
 	}
 	a.mu.Lock()
-	vol, p, ready := a.st.creds.Volume, a.st.player, a.st.playerReady
+	vol, p, ready := a.st.state.Volume, a.st.player, a.st.playerReady
 	a.mu.Unlock()
 	if !ready {
 		return
@@ -1509,22 +1513,27 @@ func (a *App) saveConfig() {
 	a.saveNow()
 }
 
-// saveNow persists the newest settings. Saves are serialized and snapshot the
+// saveNow persists the newest settings and state; the store skips a file
+// whose contents have not changed. Saves are serialized and snapshot the
 // state under saveMu, so a slower save never overwrites newer values.
 func (a *App) saveNow() {
 	a.saveMu.Lock()
 	defer a.saveMu.Unlock()
 	a.mu.Lock()
-	cfg := a.st.creds
+	cfg, st := a.st.creds, a.st.state
 	a.mu.Unlock()
 	if err := a.cfgStore.Save(cfg); err != nil {
 		a.log.Error("saving config", "err", err)
 		a.setOpErr("could not save settings: " + sanitizeErr(err))
 	}
+	if err := a.cfgStore.SaveState(st); err != nil {
+		a.log.Error("saving state", "err", err)
+		a.setOpErr("could not save state: " + sanitizeErr(err))
+	}
 }
 
-// shutdown releases the player and flushes the config exactly once. Pending
-// debounce timers are stopped so no save outlives the window with stale data.
+// shutdown releases the player and flushes the config and state, once,
+// stopping debounce timers so no stale save outlives the window.
 func (a *App) shutdown() {
 	a.stopOnce.Do(a.teardown)
 }

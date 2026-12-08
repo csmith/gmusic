@@ -57,7 +57,13 @@ func main() {
 		os.Exit(1)
 	}
 
-	app := ui.New(cfg, store, logger)
+	st, err := store.LoadState()
+	if err != nil {
+		slog.Error("loading state", "err", err)
+		os.Exit(1)
+	}
+
+	app := ui.New(cfg, st, store, logger)
 	// Activation requests are consumed as they come; the window may not
 	// exist yet, in which case ui.App queues the request until it does.
 	if activations := inst.Activations(); activations != nil {

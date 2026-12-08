@@ -630,7 +630,7 @@ func TestConnectPersistsCredentialsAndLoadsLibrary(t *testing.T) {
 		},
 	)
 
-	a := newTestApp(t, config.Config{Volume: 55})
+	a := newTestAppWithState(t, config.Config{}, config.State{Volume: 55}, testStore(t))
 	a.connect(s.URL(), "alice", "pw-alice")
 
 	waitFor(
@@ -659,7 +659,9 @@ func TestConnectPersistsCredentialsAndLoadsLibrary(t *testing.T) {
 	assert.Equal(t, s.URL(), cfg.ServerURL, "persisted server URL")
 	assert.Equal(t, "alice", cfg.Username, "persisted username")
 	assert.Equal(t, "pw-alice", cfg.Password, "persisted password")
-	assert.InDelta(t, 55.0, cfg.Volume, 1e-9, "persisted volume")
+	st, err := a.cfgStore.LoadState()
+	require.NoError(t, err)
+	assert.InDelta(t, 55.0, st.Volume, 1e-9, "persisted volume")
 }
 
 func TestConnectBadCredentialsShowsFormError(t *testing.T) {

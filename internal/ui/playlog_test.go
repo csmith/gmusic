@@ -97,7 +97,7 @@ func (c *logCapture) last(msg string) capturedLog {
 func newPlaylogApp(t *testing.T) (*App, *logCapture) {
 	t.Helper()
 	lc := &logCapture{}
-	a := New(config.Config{}, testStore(t), slog.New(lc))
+	a := New(config.Config{}, config.DefaultState(), testStore(t), slog.New(lc))
 	t.Cleanup(a.cancel)
 	return a, lc
 }
@@ -376,7 +376,7 @@ func TestConnectAndBrowsingLogged(t *testing.T) {
 		},
 	)
 	lc := &logCapture{}
-	a := New(config.Config{}, testStore(t), slog.New(lc))
+	a := New(config.Config{}, config.DefaultState(), testStore(t), slog.New(lc))
 	t.Cleanup(a.cancel)
 
 	serverURL, err := url.Parse(s.URL())
@@ -424,7 +424,7 @@ func TestRestorePositionLogged(t *testing.T) {
 		},
 	)
 	lc := &logCapture{}
-	a := New(config.Config{}, testStore(t), slog.New(lc))
+	a := New(config.Config{}, config.DefaultState(), testStore(t), slog.New(lc))
 	t.Cleanup(a.cancel)
 	a.cueQueue = func(_ *player.Player, _ []player.Track, _ int, _ float64) error {
 		return nil
@@ -467,7 +467,7 @@ func TestRestorePositionLogged(t *testing.T) {
 
 func TestQueueNextLogged(t *testing.T) {
 	lc := &logCapture{}
-	a := New(config.Config{}, testStore(t), slog.New(lc))
+	a := New(config.Config{}, config.DefaultState(), testStore(t), slog.New(lc))
 	t.Cleanup(a.cancel)
 	cl, err := navidrome.New("https://music.example.com", "alice", "")
 	require.NoError(t, err)

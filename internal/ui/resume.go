@@ -10,7 +10,7 @@ import (
 )
 
 // defaultResumeSaveInterval bounds how often a moving playback position is
-// written to the config file. New copies it into the App so tests can
+// written to the state file. New copies it into the App so tests can
 // shrink it.
 const defaultResumeSaveInterval = 5 * time.Second
 
@@ -26,7 +26,7 @@ func sameAccount(r *config.Resume, creds config.Config) bool {
 }
 
 // resumeRecordLocked folds one player snapshot into the resume record
-// (a.st.creds.Resume). It records only while the queue the player is
+// (a.st.state.Resume). It records only while the queue the player is
 // running was resolved by the live session AND belongs to a known playlist
 // — a queue left over from an older session has no trustworthy playlist
 // identity and would persist cross-session confusion. Call with a.mu held.
@@ -40,10 +40,10 @@ func (a *App) resumeRecordLocked(ps player.State) (changed, moved bool) {
 	if a.st.playMix {
 		// A mix has no position worth restoring, only the fact it was playing.
 		r := &config.Resume{ServerURL: a.st.creds.ServerURL, Username: a.st.creds.Username, Mix: true}
-		if old := a.st.creds.Resume; old != nil && *old == *r {
+		if old := a.st.state.Resume; old != nil && *old == *r {
 			return false, false
 		}
-		a.st.creds.Resume = r
+		a.st.state.Resume = r
 		return true, true
 	}
 	if a.st.playPlaylist == "" {
@@ -78,12 +78,12 @@ func (a *App) resumeRecordLocked(ps player.State) (changed, moved bool) {
 		TrackID:      id,
 		PositionSecs: pos,
 	}
-	old := a.st.creds.Resume
+	old := a.st.state.Resume
 	if old != nil && *old == *r {
 		return false, false
 	}
 	moved = old == nil || old.PlaylistID != r.PlaylistID || old.TrackIndex != r.TrackIndex || old.TrackID != r.TrackID
-	a.st.creds.Resume = r
+	a.st.state.Resume = r
 	return true, moved
 }
 

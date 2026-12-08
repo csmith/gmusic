@@ -28,17 +28,23 @@ func testLogger() *slog.Logger {
 func testStore(t *testing.T) *config.Store {
 	t.Helper()
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	store, err := config.Open()
 	require.NoError(t, err)
 	return store
 }
 
-// newTestAppAt builds an App whose config lives in store and whose player is
-// pre-marked ready, so no test ever spawns a real mpv process (the tests
-// never invoke player methods, only assert on UI state and resolved URLs).
+// newTestAppAt builds an App saving to store, with a player pre-marked ready
+// so no test ever spawns mpv.
 func newTestAppAt(t *testing.T, cfg config.Config, store *config.Store) *App {
 	t.Helper()
-	a := New(cfg, store, testLogger())
+	return newTestAppWithState(t, cfg, config.DefaultState(), store)
+}
+
+// newTestAppWithState is newTestAppAt starting from the saved state st.
+func newTestAppWithState(t *testing.T, cfg config.Config, st config.State, store *config.Store) *App {
+	t.Helper()
+	a := New(cfg, st, store, testLogger())
 	// New starts background pumps (the play-next handover queue); cancel
 	// the context so they exit when the test ends.
 	t.Cleanup(a.cancel)
@@ -61,9 +67,8 @@ func TestNewPrefillsFormAndPalette(t *testing.T) {
 		ServerURL: "https://music.example.com",
 		Username:  "chris",
 		Password:  "secret",
-		Volume:    42,
 	}
-	a := New(cfg, testStore(t), testLogger())
+	a := New(cfg, config.State{Volume: 42}, testStore(t), testLogger())
 
 	assert.Equal(t, cfg.ServerURL, a.w.urlEd.Text(), "server editor")
 	assert.Equal(t, cfg.Username, a.w.userEd.Text(), "username editor")
@@ -101,9 +106,9 @@ func TestUnreadablePasswordFileShowsFormWithoutConnecting(t *testing.T) {
 }
 
 func TestSaveSequencingPersistsLatestSnapshot(t *testing.T) {
-	a := newTestApp(t, config.Config{Volume: 50})
+	a := newTestApp(t, config.Config{})
 	a.mu.Lock()
-	a.st.creds.Volume = 50
+	a.st.state.Volume = 50
 	a.mu.Unlock()
 
 	// Another save is in flight and holds the save lock…
@@ -119,18 +124,18 @@ func TestSaveSequencingPersistsLatestSnapshot(t *testing.T) {
 	// ends up with the newer value — not the pre-change snapshot an
 	// eager implementation would have taken and persisted last.
 	a.mu.Lock()
-	a.st.creds.Volume = 60
+	a.st.state.Volume = 60
 	a.mu.Unlock()
 	a.saveMu.Unlock()
 	<-done
 
-	cfg, err := a.cfgStore.Load()
+	st, err := a.cfgStore.LoadState()
 	require.NoError(t, err)
-	assert.InDelta(t, 60, cfg.Volume, 1e-9, "persisted volume must be the latest value")
+	assert.InDelta(t, 60, st.Volume, 1e-9, "persisted volume must be the latest value")
 }
 
 func TestConcurrentSavesPersistFinalState(t *testing.T) {
-	a := newTestApp(t, config.Config{Volume: 0})
+	a := newTestApp(t, config.Config{})
 
 	var wg sync.WaitGroup
 	for range 8 {
@@ -144,7 +149,7 @@ func TestConcurrentSavesPersistFinalState(t *testing.T) {
 	}
 	for v := 1; v <= 50; v++ {
 		a.mu.Lock()
-		a.st.creds.Volume = float64(v)
+		a.st.state.Volume = float64(v)
 		a.mu.Unlock()
 		runtime.Gosched()
 	}
@@ -153,13 +158,13 @@ func TestConcurrentSavesPersistFinalState(t *testing.T) {
 	// Whatever interleaving happened, a final save must persist the
 	// newest state — and the -race build must stay quiet throughout.
 	a.mu.Lock()
-	a.st.creds.Volume = 77
+	a.st.state.Volume = 77
 	a.mu.Unlock()
 	a.saveNow()
 
-	cfg, err := a.cfgStore.Load()
+	st, err := a.cfgStore.LoadState()
 	require.NoError(t, err)
-	assert.InDelta(t, 77, cfg.Volume, 1e-9, "persisted volume")
+	assert.InDelta(t, 77, st.Volume, 1e-9, "persisted volume")
 }
 
 func TestSaveFailureSurfacesInUI(t *testing.T) {
@@ -183,7 +188,7 @@ func TestSaveFailureSurfacesInUI(t *testing.T) {
 		},
 	)
 
-	a := newTestAppAt(t, config.Config{Volume: 10}, store)
+	a := newTestAppAt(t, config.Config{}, store)
 	a.connect(s.URL(), "alice", "")
 	waitFor(
 		t,

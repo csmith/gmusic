@@ -170,7 +170,7 @@ func TestArrowKeysMoveThroughTheSidebar(t *testing.T) {
 }
 
 func TestArrowKeysAdjustTheFocusedVolume(t *testing.T) {
-	h := newBrowserHarness(t, config.Config{Volume: 70}, 3)
+	h := newBrowserHarness(t, config.Config{}, 3)
 	h.a.w.volume.Value = 0.7
 	h.tab(true)
 	require.True(t, h.focusedOn(&h.a.w.volume))
@@ -178,11 +178,11 @@ func TestArrowKeysAdjustTheFocusedVolume(t *testing.T) {
 	h.key(key.NameRightArrow, 0)
 	h.key(key.NameUpArrow, 0)
 	h.a.mu.Lock()
-	assert.InDelta(t, 80, h.a.st.creds.Volume, 1e-9)
+	assert.InDelta(t, 80, h.a.st.state.Volume, 1e-9)
 	h.a.mu.Unlock()
 	h.key(key.NameDownArrow, 0)
 	h.a.mu.Lock()
-	assert.InDelta(t, 75, h.a.st.creds.Volume, 1e-9)
+	assert.InDelta(t, 75, h.a.st.state.Volume, 1e-9)
 	h.a.mu.Unlock()
 	assert.True(t, h.focusedOn(&h.a.w.volume), "the arrows stay with the slider")
 }

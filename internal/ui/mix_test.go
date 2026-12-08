@@ -685,9 +685,9 @@ func TestResumeRecordsThatMixWasPlaying(t *testing.T) {
 	defer h.a.mu.Unlock()
 	changed, moved := h.a.resumeRecordLocked(h.state())
 	assert.True(t, changed && moved)
-	require.NotNil(t, h.a.st.creds.Resume)
-	assert.True(t, h.a.st.creds.Resume.Mix)
-	assert.Empty(t, h.a.st.creds.Resume.PlaylistID)
+	require.NotNil(t, h.a.st.state.Resume)
+	assert.True(t, h.a.st.state.Resume.Mix)
+	assert.Empty(t, h.a.st.state.Resume.PlaylistID)
 
 	changed, _ = h.a.resumeRecordLocked(h.state())
 	assert.False(t, changed, "position changes are not worth a save")
@@ -1129,11 +1129,13 @@ func TestPlaylistRefreshKeepsMixSelected(t *testing.T) {
 
 func TestStartupRestoresMixSelectionWithoutPlaying(t *testing.T) {
 	s := mixTestServer(t)
-	a := newTestApp(
+	a := newTestAppWithState(
 		t,
-		config.Config{
+		config.Config{},
+		config.State{
 			Resume: &config.Resume{ServerURL: s.URL(), Username: "alice", Mix: true},
 		},
+		testStore(t),
 	)
 	played := make(chan struct{}, 1)
 	a.playQueue = func(*player.Player, []player.Track, int) error {
