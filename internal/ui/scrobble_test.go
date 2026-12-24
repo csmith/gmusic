@@ -318,6 +318,49 @@ func TestScrobbleAutoAdvanceWithCoalescedLoading(t *testing.T) {
 	assert.Equal(t, scrobbleRec{id: "t2", submission: true}, s.scrobbleLog()[len(s.scrobbleLog())-1], "last scrobble")
 }
 
+func TestScrobbleIgnoresNewCursorBeforeItsLoad(t *testing.T) {
+	a, s, clk := newScrobbleApp(t)
+	queue := []player.Track{
+		{ID: "long", Duration: 360},
+		{ID: "short", Duration: 180},
+	}
+	tick := func(seq uint64, index int, pos float64) {
+		clk.Advance(time.Second)
+		a.scrobbleTick(
+			player.State{
+				Queue: queue, Index: index, Playing: true,
+				Position: pos, Duration: float64(queue[index].Duration), PlaySeq: seq,
+			},
+		)
+	}
+	submitted := func() bool {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		return a.scr.submitted
+	}
+
+	// 120 s is short of the long track's threshold but past the short one's.
+	for pos := 0.0; pos <= 120; pos++ {
+		tick(1, 0, pos)
+	}
+	require.InDelta(t, 120.0, listenedOf(a), 1e-9)
+
+	// Next publishes the new cursor before the load bumps PlaySeq.
+	tick(1, 1, 0)
+	require.False(t, submitted(), "short track submitted with the long track's listening time")
+
+	// Once loaded, the short track needs its own 90 s.
+	for pos := 0.0; pos < 90; pos++ {
+		tick(2, 1, pos)
+	}
+	require.False(t, submitted(), "short track submitted before its threshold")
+	tick(2, 1, 90)
+	require.True(t, submitted())
+
+	waitFor(t, "short track submitted", func() bool { return s.subRequests.Load() == 1 })
+	assert.Contains(t, s.scrobbleLog(), scrobbleRec{id: "short", submission: true})
+}
+
 func TestScrobbleReplaySameTrackIsNewPlay(t *testing.T) {
 	a, s, clk := newScrobbleApp(t)
 

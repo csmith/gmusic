@@ -32,6 +32,7 @@ const scrobbleRetryDelay = 30 * time.Second
 // submission launch, so a late result can never apply to the wrong play.
 type scrobbler struct {
 	seq        uint64    // player PlaySeq of the current play occurrence
+	id         string    // track the current play occurrence began with
 	seen       bool      // any snapshot processed since the last reset
 	npFor      uint64    // PlaySeq the now-playing notice was sent for
 	started    time.Time // when the current play first actually played; zero until then
@@ -64,6 +65,11 @@ func (a *App) scrobbleTickLocked(ps player.State) {
 	s := &a.scr
 	now := s.clock()
 
+	// Current covers the whole effective programme — a temporary play-next
+	// track scrobbles like any other, its ID being an ordinary server
+	// track ID.
+	tr, _, ok := ps.Current()
+
 	// A change of the player's playback sequence — or the first snapshot
 	// after a player replacement — starts a new play occurrence: reset the
 	// listening credit, the submission state and the retry timer. A failed
@@ -71,6 +77,7 @@ func (a *App) scrobbleTickLocked(ps player.State) {
 	if !s.seen || ps.PlaySeq != s.seq {
 		s.seen = true
 		s.seq = ps.PlaySeq
+		s.id = tr.ID
 		s.started = time.Time{}
 		s.listened = 0
 		s.lastPos = ps.Position
@@ -80,15 +87,16 @@ func (a *App) scrobbleTickLocked(ps player.State) {
 		s.tok++
 	}
 
-	// Current covers the whole effective programme — a temporary play-next
-	// track scrobbles like any other, its ID being an ordinary server
-	// track ID. A stopped player (Player.Stop) keeps its queue and index
-	// but clears the playing/paused/loading flags: such snapshots belong
-	// to no active play, so they earn no credit and never announce or
-	// submit. The play's submission already earned stays final; a stopped
-	// play simply stops accumulating.
-	tr, _, ok := ps.Current()
-	if !ok || tr.ID == "" {
+	// A stopped player (Player.Stop) keeps its queue and index but clears
+	// the playing/paused/loading flags: such snapshots belong to no active
+	// play, so they earn no credit and never announce or submit. The play's
+	// submission already earned stays final; a stopped play simply stops
+	// accumulating.
+	//
+	// The player also moves its cursor before the load that bumps PlaySeq.
+	// Until then the new track has not begun, and the credit here belongs to
+	// the old one.
+	if !ok || tr.ID == "" || tr.ID != s.id {
 		s.lastPos, s.lastAt = ps.Position, now
 		return
 	}
