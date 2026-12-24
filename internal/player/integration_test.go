@@ -276,10 +276,11 @@ func pcmSamples(seconds, freq float64) []byte {
 // wavFile wraps raw PCM payload in a RIFF/WAVE container, optionally
 // appending an extra chunk (e.g. an ID3 metadata chunk).
 func wavFile(pcm, extra []byte) []byte {
+	const dataChunkID = "data"
 	buf := &bytes.Buffer{}
 	le16 := func(v uint16) { _ = binary.Write(buf, binary.LittleEndian, v) }
 	le32 := func(v uint32) { _ = binary.Write(buf, binary.LittleEndian, v) }
-	body := len("WAVEfmt ") + 16 + len("data") + 4 + len(pcm)
+	body := len("WAVEfmt ") + 16 + len(dataChunkID) + 4 + len(pcm)
 	pad := len(extra) & 1
 	buf.WriteString("RIFF")
 	le32(uint32(body + 8 + len(extra) + pad))
@@ -289,9 +290,9 @@ func wavFile(pcm, extra []byte) []byte {
 	le16(1)    // mono
 	le32(8000) // sample rate
 	le32(8000 * 2)
-	le16(2)                 // block align
-	le16(16)                // bits per sample
-	buf.WriteString("data") //nolint:revive // RIFF chunk id
+	le16(2)  // block align
+	le16(16) // bits per sample
+	buf.WriteString(dataChunkID)
 	le32(uint32(len(pcm)))
 	buf.Write(pcm)
 	if len(extra) > 0 {
