@@ -281,7 +281,9 @@ binary, icon and desktop entry (`assets/`) are staged only by `package()`.
   load the player starts): any change is a new play occurrence — now-playing
   (`scrobble`, submission=false) fires once the track actually plays,
   and the play is recorded (submission=true) once actually listened to for
-  min(50% duration, 4 minutes), tracks ≤30s ineligible. Listening credit is
+  min(50% duration, 4 minutes), tracks ≤30s ineligible. Both
+  carry the time the play first actually played, which pauses, seeks and
+  retries keep. Listening credit is
   position advance that does not outrun elapsed wall time, so seeks, pauses
   and wake-from-sleep jumps earn nothing; submissions retry throttled while
   the play is current, are dropped when superseded or across a reconnect

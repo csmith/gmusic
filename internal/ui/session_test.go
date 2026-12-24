@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -70,6 +71,7 @@ type fakeServer struct {
 
 	scrMu          sync.Mutex
 	scrLog         []scrobbleRec
+	subTimes       []string // the time parameter of each submission
 	failNowPlaying atomic.Bool
 	failSubmission atomic.Bool
 	// badScrobbleReqs counts scrobble requests that violate the POST form
@@ -429,6 +431,12 @@ func (s *fakeServer) handlePlaylists(w http.ResponseWriter) {
 	)
 }
 
+func (s *fakeServer) submissionTimes() []string {
+	s.scrMu.Lock()
+	defer s.scrMu.Unlock()
+	return slices.Clone(s.subTimes)
+}
+
 func (s *fakeServer) handleScrobble(w http.ResponseWriter, r *http.Request) {
 	// gmusic posts scrobbles: every parameter — token auth included —
 	// is form-encoded in the body and the URL query stays empty.
@@ -460,6 +468,9 @@ func (s *fakeServer) handleScrobble(w http.ResponseWriter, r *http.Request) {
 	}
 	s.scrMu.Lock()
 	s.scrLog = append(s.scrLog, rec)
+	if rec.submission {
+		s.subTimes = append(s.subTimes, body.Get("time"))
+	}
 	s.scrMu.Unlock()
 	ok := true
 	if gate != nil {

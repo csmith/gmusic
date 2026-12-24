@@ -31,9 +31,10 @@ const scrobbleRetryDelay = 30 * time.Second
 // All fields are guarded by a.mu. tok is bumped by every play change and
 // submission launch, so a late result can never apply to the wrong play.
 type scrobbler struct {
-	seq        uint64 // player PlaySeq of the current play occurrence
-	seen       bool   // any snapshot processed since the last reset
-	npFor      uint64 // PlaySeq the now-playing notice was sent for
+	seq        uint64    // player PlaySeq of the current play occurrence
+	seen       bool      // any snapshot processed since the last reset
+	npFor      uint64    // PlaySeq the now-playing notice was sent for
+	started    time.Time // when the current play first actually played; zero until then
 	listened   float64
 	lastPos    float64
 	lastAt     time.Time // monotonic timestamp of the previous snapshot
@@ -70,6 +71,7 @@ func (a *App) scrobbleTickLocked(ps player.State) {
 	if !s.seen || ps.PlaySeq != s.seq {
 		s.seen = true
 		s.seq = ps.PlaySeq
+		s.started = time.Time{}
 		s.listened = 0
 		s.lastPos = ps.Position
 		s.lastAt = now
@@ -92,12 +94,18 @@ func (a *App) scrobbleTickLocked(ps player.State) {
 	}
 	id := tr.ID
 
+	// Genuinely playing: loaded, unpaused and error-free.
+	playing := ps.Playing && !ps.Paused && !ps.Loading && ps.Error == ""
+	if playing && s.started.IsZero() {
+		s.started = now
+	}
+
 	// Credit listening: forward position advance that does not outrun the
 	// elapsed wall time, only while genuinely playing. Pauses freeze the
 	// position; seeks and wake-from-sleep jumps outrun the clock and are
 	// ignored. lastPos/lastAt always advance so the next comparison spans
 	// only the newest gap.
-	if ps.Playing && !ps.Paused && !ps.Loading && ps.Error == "" {
+	if playing {
 		wall := now.Sub(s.lastAt).Seconds()
 		if delta := ps.Position - s.lastPos; delta > 0 && delta <= wall+scrobbleSeekToleranceSeconds {
 			s.listened += delta
@@ -106,13 +114,13 @@ func (a *App) scrobbleTickLocked(ps player.State) {
 	s.lastPos, s.lastAt = ps.Position, now
 
 	// Now playing: once per play occurrence, and only once the track is
-	// loaded, unpaused and error-free. A failed load never announces. A skip
-	// while paused waits for the resume. Without a live session the gate stays
-	// open for a later snapshot.
-	if s.npFor != ps.PlaySeq && ps.Playing && !ps.Paused && !ps.Loading && ps.Error == "" && a.sessionOwnsQueue() {
+	// genuinely playing. A failed load never announces. A skip while paused
+	// waits for the resume. Without a live session the gate stays open for a
+	// later snapshot.
+	if s.npFor != ps.PlaySeq && playing && a.sessionOwnsQueue() {
 		s.npFor = ps.PlaySeq
 		client, gen := a.st.client, a.st.gen
-		go a.sendScrobble(client, gen, id, false, s.tok)
+		go a.sendScrobble(client, gen, id, s.started, false, s.tok)
 	}
 
 	// Play submission: once per play occurrence, when the accumulated
@@ -132,17 +140,17 @@ func (a *App) scrobbleTickLocked(ps player.State) {
 	s.retryAt = time.Time{} // a fresh attempt is no longer waiting on the throttle
 	s.tok++
 	client, gen, tok := a.st.client, a.st.gen, s.tok
-	go a.sendScrobble(client, gen, id, true, tok)
+	go a.sendScrobble(client, gen, id, s.started, true, tok)
 }
 
 // sendScrobble issues one scrobble request off the UI thread. The client
 // and generation are captured at launch: the request always goes to the
 // session the play belongs to, and the result is applied only if neither
 // the play nor the session has moved on by the time it lands.
-func (a *App) sendScrobble(client *navidrome.Client, gen int, id string, submission bool, tok int) {
+func (a *App) sendScrobble(client *navidrome.Client, gen int, id string, started time.Time, submission bool, tok int) {
 	ctx, cancel := context.WithTimeout(a.ctx, requestTimeout)
 	defer cancel()
-	err := client.Scrobble(ctx, id, submission)
+	err := client.Scrobble(ctx, id, started, submission)
 
 	if !submission {
 		// Now-playing is advisory and instantly stale: log the outcome,

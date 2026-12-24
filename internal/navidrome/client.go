@@ -159,9 +159,9 @@ func (c *Client) Playlist(ctx context.Context, id string) ([]Track, error) {
 }
 
 // Scrobble marks the track "now playing" (submission false) or records a
-// play at the current time (submission true). Auth goes in the POST body,
-// never the URL.
-func (c *Client) Scrobble(ctx context.Context, id string, submission bool) error {
+// play (submission true). started is when the play began. Auth goes in the
+// POST body, never the URL.
+func (c *Client) Scrobble(ctx context.Context, id string, started time.Time, submission bool) error {
 	if id == "" {
 		return errors.New("navidrome: track id is empty")
 	}
@@ -169,7 +169,7 @@ func (c *Client) Scrobble(ctx context.Context, id string, submission bool) error
 		"scrobble",
 		url.Values{
 			"id":         []string{id},
-			"time":       []string{strconv.FormatInt(time.Now().UnixMilli(), 10)},
+			"time":       []string{strconv.FormatInt(started.UnixMilli(), 10)},
 			"submission": []string{strconv.FormatBool(submission)},
 		},
 	)

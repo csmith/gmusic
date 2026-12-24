@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -335,6 +336,57 @@ func TestScrobbleReplaySameTrackIsNewPlay(t *testing.T) {
 	// A submitted first play does not block the replay's own submission.
 	listenUntil(clk, a, 2, 0, 0.5, 150)
 	waitFor(t, "second submission", func() bool { return s.subRequests.Load() == 2 })
+}
+
+func TestScrobbleSubmitsFirstPlaybackTime(t *testing.T) {
+	a, s, clk := newScrobbleApp(t)
+	a.mu.Lock()
+	a.scr.retryDelay = 0 // tests need not wait out the production throttle
+	a.mu.Unlock()
+	millis := func() string { return strconv.FormatInt(clk.Now().UnixMilli(), 10) }
+
+	// Neither loading nor sitting paused starts the play.
+	a.scrobbleTick(player.State{Queue: scrobbleQueue(), Loading: true, PlaySeq: 1})
+	clk.Advance(5 * time.Second)
+	a.scrobbleTick(player.State{Queue: scrobbleQueue(), Playing: true, Paused: true, Duration: 300, PlaySeq: 1})
+
+	listen(clk, a, 1, 0, 1)
+	first := millis()
+	listenUntil(clk, a, 1, 0, 1, 60)
+
+	// A pause, then a seek back to the beginning, keep the original start.
+	clk.Advance(time.Minute)
+	a.scrobbleTick(
+		player.State{
+			Queue: scrobbleQueue(), Playing: true, Paused: true,
+			Position: 60, Duration: 300, PlaySeq: 1,
+		},
+	)
+	listen(clk, a, 1, 0, 0)
+
+	// So does retrying a rejected submission.
+	s.setFailSubmission(true)
+	pos := listenUntil(clk, a, 1, 0, 0, 150)
+	waitFor(
+		t,
+		"retry scheduled",
+		func() bool {
+			a.mu.Lock()
+			defer a.mu.Unlock()
+			return !a.scr.submitted && !a.scr.retryAt.IsZero()
+		},
+	)
+	s.setFailSubmission(false)
+	listen(clk, a, 1, 0, pos+1)
+	waitFor(t, "retried submission", func() bool { return len(s.submissionTimes()) == 2 })
+
+	// A replay of the same track has its own start.
+	listen(clk, a, 2, 0, 0.5)
+	replay := millis()
+	listenUntil(clk, a, 2, 0, 0.5, 150)
+	waitFor(t, "replay submission", func() bool { return len(s.submissionTimes()) == 3 })
+
+	assert.Equal(t, []string{first, first, replay}, s.submissionTimes())
 }
 
 func TestScrobbleSeeksEarnNoCredit(t *testing.T) {

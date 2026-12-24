@@ -4,6 +4,7 @@
 
 - Keep the volume and playback position in `~/.local/state/gmusic/state.yml`,
   so `config.yml` only changes when a setting does
+- Scrobbles are now timestamped when playback started, not when they were sent
 
 ## v1.0.0 - 2026-11-29
 
