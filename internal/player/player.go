@@ -174,6 +174,7 @@ type Player struct {
 	startProc procStarter
 	dialIPC   func(ctx context.Context, socket string) (ipcConn, error)
 	extraArgs []string
+	findTail  func(ctx context.Context, mpvPath, path string) (silentTail, error)
 
 	// ipc / engine plumbing
 	conn        ipcConn
@@ -190,7 +191,7 @@ type Player struct {
 	mu sync.RWMutex
 	st State
 
-	// prefetchWG tracks background download goroutines so Close can join
+	// prefetchWG tracks background download and scan goroutines so Close can join
 	// them. Add happens only on the engine goroutine (which is also the only
 	// Wait caller), so Add can never race Wait.
 	prefetchWG sync.WaitGroup
@@ -248,6 +249,10 @@ type Player struct {
 	// as opposed to a user Stop, so Extend knows to pick playback back up.
 	// Engine goroutine only.
 	drained bool
+
+	// tail is the search for the loaded track's silent tail; nil until it is
+	// first paused. Engine goroutine only.
+	tail *tailScan
 }
 
 // tuning holds internal bounds; tests shrink them to keep tests fast.
@@ -348,6 +353,7 @@ type seams struct {
 	tune       tuning
 	extraArgs  []string // appended to the mpv command line (e.g. --ao=null)
 	socketPath string   // override the derived IPC socket path (tests)
+	findTail   func(ctx context.Context, mpvPath, path string) (silentTail, error)
 }
 
 func defaultSeams(t tuning) seams {
@@ -372,6 +378,10 @@ func newPlayer(ctx context.Context, opts Options, s seams) (*Player, error) {
 	dialIPC := s.dialIPC
 	if dialIPC == nil {
 		dialIPC = unixDialer
+	}
+	findTail := s.findTail
+	if findTail == nil {
+		findTail = decodeTail
 	}
 
 	// Cache directory.
@@ -423,6 +433,7 @@ func newPlayer(ctx context.Context, opts Options, s seams) (*Player, error) {
 		startProc:    startProc,
 		dialIPC:      dialIPC,
 		extraArgs:    s.extraArgs,
+		findTail:     findTail,
 		socketPath:   socketPath,
 		cleanupDirs:  cleanupDirs,
 		events:       make(chan event, 128),
@@ -653,7 +664,8 @@ func (p *Player) Cue(ctx context.Context, tracks []Track, index int, position fl
 // up paused" or "this must end up playing") cannot invert the state
 // between its decision and the command. It is a no-op when nothing is
 // loaded or loading, or when the engine already reports the requested
-// state.
+// state. Resuming where only silence is known to be left of the track moves on
+// to the next one instead.
 func (p *Player) SetPaused(ctx context.Context, paused bool) error {
 	return p.call(ctx,
 		func() error {
@@ -663,10 +675,19 @@ func (p *Player) SetPaused(ctx context.Context, paused bool) error {
 			if (!playing && !loading) || current == paused {
 				return nil
 			}
-			if _, err := p.command(p.tune.cmdTimeout, "set_property", "pause", paused); err != nil {
+			if !paused && p.inSilentTail() {
+				// Still paused, so the old track can't also end by itself.
+				if err := p.advance(); err != nil {
+					return err
+				}
+			}
+			if err := p.setPause(paused); err != nil {
 				return err
 			}
 			p.mutate(func(st *State) { st.Paused = paused })
+			if paused {
+				p.scanTail()
+			}
 			return nil
 		},
 	)
@@ -1029,6 +1050,7 @@ const (
 	evDiagnose                  // stream-failure probe found the server's error
 	evCueSeek                   // apply a cued restore seek after file-loaded
 	evRetry                     // stream a track whose cached file failed to play
+	evTail                      // background search for a silent tail finished
 )
 
 type event struct {
@@ -1039,6 +1061,7 @@ type event struct {
 	diag  diagResult
 	cue   cueSeek
 	retry streamRetry
+	tail  tailResult
 	err   error
 }
 
@@ -1121,6 +1144,10 @@ func (p *Player) dispatch(ev event) {
 	case evRetry:
 		if ev.retry.loadSeq == p.loadSeq && p.closedCtx.Err() == nil {
 			p.retryStream(ev.retry.track)
+		}
+	case evTail:
+		if ev.tail.scan == p.tail {
+			p.tail.result = ev.tail.tail
 		}
 	case evDiagnose:
 		// Stale results are dropped: any newer load bumped loadSeq, and a
@@ -1212,6 +1239,7 @@ func (p *Player) handleIPC(b []byte) {
 				cue:  cueSeek{pos: seek, loadSeq: p.loadSeq},
 			})
 		}
+		p.scanTail()
 	case "idle":
 		// Note: loadPending is deliberately not cleared here. It is only set
 		// after a successful loadfile reply, and mpv then always delivers
@@ -1342,15 +1370,12 @@ func (p *Player) handleProperty(name string, raw json.RawMessage) {
 		}
 		if p.prefetchArmed {
 			p.releasePrefetchHold()
+			p.scanTail()
 		}
 	}
 }
 
-// advanceEOF moves to the next track in effective play order after a natural
-// end of file, or stops cleanly at the end. A pending Play-Next run always
-// has priority: a source track's end starts (or continues) the run, and the
-// run's own end either resumes the source at the preserved cursor or idles
-// like end-of-queue when the source is exhausted or empty.
+// advanceEOF advances after a natural end of file, at most once per file.
 func (p *Player) advanceEOF() {
 	if p.eofConsumed {
 		return // this file already ended once; never double-advance
@@ -1358,11 +1383,22 @@ func (p *Player) advanceEOF() {
 	p.eofConsumed = true
 	p.mu.RLock()
 	playing, loading := p.st.Playing, p.st.Loading
-	index, n := p.st.Index, len(p.st.Queue)
 	p.mu.RUnlock()
 	if !playing || loading || p.loadPending {
 		return // stale or a replacement load is already going somewhere
 	}
+	_ = p.advance() // a failed load is on display in State.Error
+}
+
+// advance moves to the next track in effective play order as if the current
+// one had ended, or stops cleanly at the end. A pending Play-Next run always
+// has priority: a source track's end starts (or continues) the run, and the
+// run's own end either resumes the source at the preserved cursor or idles
+// like end-of-queue when the source is exhausted or empty.
+func (p *Player) advance() error {
+	p.mu.RLock()
+	index, n := p.st.Index, len(p.st.Queue)
+	p.mu.RUnlock()
 	switch {
 	case p.pnRun != nil && p.pnActive:
 		// A Play-Next track finished. Its successors play before the source;
@@ -1377,8 +1413,7 @@ func (p *Player) advanceEOF() {
 					st.Duration = 0
 				},
 			)
-			_ = p.loadTemp()
-			return
+			return p.loadTemp()
 		}
 		p.retireRun(index)
 		if index >= 0 && index < n {
@@ -1389,8 +1424,7 @@ func (p *Player) advanceEOF() {
 					st.Duration = 0
 				},
 			)
-			_ = p.loadCurrent()
-			return
+			return p.loadCurrent()
 		}
 		p.drained = true
 		p.mutate(
@@ -1404,7 +1438,7 @@ func (p *Player) advanceEOF() {
 	case p.pnRun != nil:
 		// The source track ended with a run armed: the run plays next.
 		p.startRun(index, n)
-		_ = p.loadTemp()
+		return p.loadTemp()
 	default:
 		if index+1 >= n {
 			p.drained = true
@@ -1415,7 +1449,7 @@ func (p *Player) advanceEOF() {
 					st.Duration = 0
 				},
 			)
-			return
+			return nil
 		}
 		p.mutate(
 			func(st *State) {
@@ -1424,8 +1458,9 @@ func (p *Player) advanceEOF() {
 				st.Duration = 0
 			},
 		)
-		_ = p.loadCurrent()
+		return p.loadCurrent()
 	}
+	return nil
 }
 
 // nextInRun is Next while a Play-Next run exists. stopped reports that
@@ -1554,6 +1589,7 @@ func (p *Player) stopIntoIdle() error {
 	// past cancellation.
 	p.cancelProbe()
 	p.loadSeq++
+	p.dropTail()
 	if _, err := p.command(p.tune.cmdTimeout, "stop"); err != nil {
 		return err
 	}
@@ -1613,6 +1649,7 @@ func (p *Player) retryStream(t Track) {
 
 func (p *Player) load(t Track, useCache bool) error {
 	p.drained = false
+	p.dropTail()
 	p.cancelProbe()    // a new load invalidates any in-flight failure diagnosis
 	p.pendingSeek = -1 // a plain load never inherits an armed cued seek
 

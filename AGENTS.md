@@ -103,6 +103,14 @@ binary, icon and desktop entry (`assets/`) are staged only by `package()`.
     the track retried once from its stream URL. A failed direct stream
     gets one bounded background probe, so the sanitized server error (e.g.
     a missing file) surfaces in `State.Error` without delaying startup.
+  - Silent endings (`silence.go`): pausing, or cueing paused, decodes the
+    whole track in the background with a second mpv (`--ao=pcm`) to find where
+    its sound ends, downloading it into the cache first if needed. Resuming
+    past that point advances as at a natural end of file. If the result isn't
+    in yet, the decoded length disagrees with mpv's duration, or nothing
+    follows, it resumes normally. Uninterrupted playback never skips. The
+    second mpv only ever gets a cache path, as a stream URL in its arguments
+    would expose the token.
   - ReplayGain track tags are honoured via mpv (`--replaygain=track`).
     Clipping is prevented by lowering the gain, and untagged files fall
     back to 0 dB, so they are never attenuated

@@ -355,9 +355,9 @@ func (p *Player) testGetProperty(name string) (json.RawMessage, error) {
 // mpv can seek within it: real Navidrome file streams support ranges, and
 // the trailing ID3 ReplayGain chunk of a WAV is only read on a seekable
 // stream.
-func rangeHandler(contentType string, data []byte) http.HandlerFunc {
+func rangeHandler(data []byte) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", contentType)
+		w.Header().Set("Content-Type", "audio/wav")
 		w.Header().Set("Accept-Ranges", "bytes")
 		rangeSpec := r.Header.Get("Range")
 		spec := strings.TrimPrefix(rangeSpec, "bytes=")
@@ -394,8 +394,8 @@ func TestIntegrationReplayGainTrackTags(t *testing.T) {
 	tagged := wavWithReplayGain(1.5, 440, "-6.00 dB", "0.500000")
 	plain := wavPCM(1.5, 550)
 	mux := http.NewServeMux()
-	mux.Handle("/tagged", rangeHandler("audio/wav", tagged))
-	mux.Handle("/plain", rangeHandler("audio/wav", plain))
+	mux.Handle("/tagged", rangeHandler(tagged))
+	mux.Handle("/plain", rangeHandler(plain))
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 
