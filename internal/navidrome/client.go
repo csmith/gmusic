@@ -121,6 +121,12 @@ func New(serverURL, username, password string) (*Client, error) {
 	}, nil
 }
 
+// SetTransport replaces how requests are sent, which is otherwise
+// http.DefaultTransport. Call it before the client is first used.
+func (c *Client) SetTransport(rt http.RoundTripper) {
+	c.http.Transport = rt
+}
+
 // Ping verifies that the server is reachable and the credentials are valid.
 func (c *Client) Ping(ctx context.Context) error {
 	_, err := c.get(ctx, "ping", nil)

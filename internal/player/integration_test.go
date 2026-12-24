@@ -247,14 +247,14 @@ func TestIntegrationSubsonicJSONFailureEndToEnd(t *testing.T) {
 	st := waitFor(
 		t,
 		p,
-		"inner server error surfaced",
+		"inner server error surfaced and playback stopped",
 		func(s State) bool {
-			return strings.Contains(s.Error, "no such file or directory")
+			// Playing clears on mpv's idle event, which may trail the error.
+			return strings.Contains(s.Error, "no such file or directory") && !s.Playing
 		},
 	)
 	assert.NotContains(t, st.Error, "http", "State.Error leaks the stream URL")
 	assert.NotContains(t, st.Error, ts.URL, "State.Error leaks the stream URL")
-	assert.False(t, st.Playing, "unexpected state after failure: %+v", st)
 	assert.False(t, st.Loading, "unexpected state after failure: %+v", st)
 	assert.Equal(t, 1, st.Index, "unexpected state after failure: %+v", st)
 	assert.GreaterOrEqual(t, badHits.Load(), int64(2), "/bad hits, want at least prefetch + playback attempt")

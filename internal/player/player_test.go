@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/stretchr/testify/assert"
@@ -482,15 +483,38 @@ func TestEOFIgnoredWhileReplacementLoadInFlight(t *testing.T) {
 }
 
 func TestDoubleEOFDoesNotSkipTwice(t *testing.T) {
-	env := newTestPlayer(t, nil)
-	env.p.Play(context.Background(), sampleQueue("http://media.invalid", 3), 0)
-	waitFor(t, env.p, "playing", func(s State) bool { return s.Playing })
+	synctest.Test(
+		t,
+		func(t *testing.T) {
+			env := newTestPlayer(
+				t,
+				func(cfg *testConfig) {
+					cfg.Seams.client = &http.Client{
+						Transport: roundTripper(
+							func(*http.Request) (*http.Response, error) { return nil, net.ErrClosed },
+						),
+					}
+				},
+			)
+			require.NoError(t, env.p.Play(t.Context(), sampleQueue("http://media.invalid", 3), 0))
+			synctest.Wait()
+			require.True(t, env.p.Snapshot().Playing)
 
-	env.mpv.EndFile("eof")
-	env.mpv.EndFile("eof") // duplicate for the same file
-	waitFor(t, env.p, "advanced to 1", func(s State) bool { return s.Index == 1 && env.mpv.LoadedCount() == 2 })
-	time.Sleep(80 * time.Millisecond)
-	assert.Equal(t, 1, env.p.Snapshot().Index, "duplicate eof must not skip twice")
+			// Hold the replacement load, so both ends belong to the first file.
+			env.mpv.SetAutoLoad(false)
+			env.mpv.holdReplies()
+			env.mpv.EndFile("eof")
+			env.mpv.EndFile("eof")
+			synctest.Wait()
+			env.mpv.releaseReplies()
+			synctest.Wait()
+			env.mpv.LoadNow()
+			synctest.Wait()
+
+			assert.Equal(t, 1, env.p.Snapshot().Index, "duplicate eof must not skip twice")
+			assert.Len(t, env.mpv.LoadFiles(), 2)
+		},
+	)
 }
 
 func TestLoadErrorReplyIsSanitized(t *testing.T) {

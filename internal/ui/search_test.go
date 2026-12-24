@@ -2,9 +2,12 @@ package ui
 
 import (
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"gioui.org/io/key"
@@ -40,30 +43,55 @@ func searchResultsStored(a *App) []navidrome.Track {
 	return a.st.searchResults
 }
 
+// handlerTransport answers requests in memory, as synctest needs: a goroutine
+// waiting on a real socket never counts as blocked.
+type handlerTransport http.HandlerFunc
+
+func (h handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	h(rec, r)
+	return rec.Result(), nil
+}
+
 func TestSearchDebounceSendsOneQuery(t *testing.T) {
-	a, s := newSearchApp(t)
-
-	a.w.searchEd.SetText("ne")
-	a.scheduleSearch()
-	a.w.searchEd.SetText("neon")
-	a.scheduleSearch()
-	a.w.searchEd.SetText("neon lights")
-	a.scheduleSearch()
-
-	waitFor(
+	synctest.Test(
 		t,
-		"one debounced search request",
-		func() bool {
-			return s.searchRequests.Load() == 1
+		func(t *testing.T) {
+			s := &fakeServer{}
+			cl, err := navidrome.New("https://music.example.com", "alice", "")
+			require.NoError(t, err)
+			cl.SetTransport(handlerTransport(s.handle))
+			a := newTestApp(t, config.Config{})
+			a.mu.Lock()
+			a.st.client = cl
+			a.mu.Unlock()
+
+			// Each keystroke lands just before the previous one's debounce is up.
+			for _, text := range []string{"ne", "neon", "neon lights"} {
+				time.Sleep(a.searchDebounce - time.Nanosecond)
+				synctest.Wait()
+				require.Zero(t, s.searchRequests.Load(), "searched before typing settled")
+				a.w.searchEd.SetText(text)
+				a.scheduleSearch()
+			}
+			time.Sleep(a.searchDebounce - time.Nanosecond)
+			synctest.Wait()
+			require.Zero(t, s.searchRequests.Load(), "searched before the debounce was up")
+
+			time.Sleep(time.Nanosecond)
+			synctest.Wait()
+			assert.Equal(t, []string{"neon lights"}, s.searchLogCopy(), "search log must hold only the settled query")
+			a.mu.Lock()
+			loading, searchErr := a.st.searchLoading, a.st.searchErr
+			a.mu.Unlock()
+			assert.False(t, loading, "search still marked loading after results landed")
+			assert.Empty(t, searchErr)
+
+			time.Sleep(time.Minute)
+			synctest.Wait()
+			assert.EqualValues(t, 1, s.searchRequests.Load(), "search requests (typing must coalesce)")
 		},
 	)
-	time.Sleep(40 * time.Millisecond)
-	assert.EqualValues(t, 1, s.searchRequests.Load(), "search requests (typing must coalesce)")
-	assert.Equal(t, []string{"neon lights"}, s.searchLogCopy(), "search log must hold only the settled query")
-	a.mu.Lock()
-	loading := a.st.searchLoading
-	a.mu.Unlock()
-	assert.False(t, loading, "search still marked loading after results landed")
 }
 
 func TestSearchSubmitSkipsDebounce(t *testing.T) {
@@ -707,54 +735,62 @@ func TestQueueTracksNextSerializesAndIndexes(t *testing.T) {
 }
 
 func TestQueueTracksNextGuards(t *testing.T) {
-	a := newTestApp(t, config.Config{})
-	cl, err := navidrome.New("https://music.example.com", "alice", "")
-	require.NoError(t, err)
-	a.mu.Lock()
-	a.st.client = cl
-	a.st.gen = 3
-	a.mu.Unlock()
+	synctest.Test(
+		t,
+		func(t *testing.T) {
+			a := newTestApp(t, config.Config{})
+			cl, err := navidrome.New("https://music.example.com", "alice", "")
+			require.NoError(t, err)
+			a.mu.Lock()
+			a.st.client = cl
+			a.st.gen = 3
+			a.mu.Unlock()
 
-	var calls atomic.Int32
-	a.playNextHandover = func(_ *player.Player, tracks []player.Track) error {
-		calls.Add(1)
-		return nil
-	}
+			var calls atomic.Int32
+			a.playNextHandover = func(_ *player.Player, tracks []player.Track) error {
+				calls.Add(1)
+				return nil
+			}
 
-	tracks := []navidrome.Track{
-		{ID: "t1", Title: "One"},
-	}
+			tracks := []navidrome.Track{
+				{ID: "t1", Title: "One"},
+			}
 
-	// Stale generation (the tracks were read under an older session).
-	a.queueTracksNext(tracks, 2)
-	// No session at all.
-	a.mu.Lock()
-	a.st.client = nil
-	a.mu.Unlock()
-	a.queueTracksNext(tracks, 3)
-	a.mu.Lock()
-	a.st.client = cl
-	a.mu.Unlock()
-	// Nothing to queue.
-	a.queueTracksNext(nil, 3)
-	time.Sleep(30 * time.Millisecond)
-	require.Zero(t, calls.Load(), "handover ran for stale/session-less/empty appends")
+			// Stale generation (the tracks were read under an older session).
+			a.queueTracksNext(tracks, 2)
+			// No session at all.
+			a.mu.Lock()
+			a.st.client = nil
+			a.mu.Unlock()
+			a.queueTracksNext(tracks, 3)
+			a.mu.Lock()
+			a.st.client = cl
+			a.mu.Unlock()
+			// Nothing to queue.
+			a.queueTracksNext(nil, 3)
+			synctest.Wait()
+			require.Zero(t, calls.Load(), "handover ran for stale/session-less/empty appends")
 
-	// A session replacement between the click and the pump drops the
-	// handover wholesale.
-	a.queueTracksNext(tracks, 3)
-	a.mu.Lock()
-	a.st.gen++ // reconnect lands before the pump applies it
-	a.mu.Unlock()
-	time.Sleep(30 * time.Millisecond)
-	require.Zero(t, calls.Load(), "handover applied for a session that no longer exists")
+			// A session replacement between the click and the pump drops the
+			// handover wholesale.
+			a.handoverMu.Lock() // holds the pump off until the reconnect has landed
+			a.queueTracksNext(tracks, 3)
+			a.mu.Lock()
+			a.st.gen++
+			a.mu.Unlock()
+			a.handoverMu.Unlock()
+			synctest.Wait()
+			require.Zero(t, calls.Load(), "handover applied for a session that no longer exists")
 
-	// Current session and generation: it goes through.
-	a.mu.Lock()
-	gen := a.st.gen
-	a.mu.Unlock()
-	a.queueTracksNext(tracks, gen)
-	waitFor(t, "current-session append applied", func() bool { return calls.Load() == 1 })
+			// Current session and generation: it goes through.
+			a.mu.Lock()
+			gen := a.st.gen
+			a.mu.Unlock()
+			a.queueTracksNext(tracks, gen)
+			synctest.Wait()
+			assert.EqualValues(t, 1, calls.Load(), "current-session append not applied")
+		},
+	)
 }
 
 func TestSearchOverlayOpenClose(t *testing.T) {
